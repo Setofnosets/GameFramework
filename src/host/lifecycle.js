@@ -24,6 +24,7 @@ import { narrateLewdBeat, compileLewdTechniqueWithAi } from './lewd-prose.js';
 import { generateCharacterWithAi, buildQuickStartCampaign } from './character-creator.js';
 import { exportCartridge, validateCartridge, applyCartridgeSelective } from '../core/config/cartridges.js';
 import { createClerkController } from './clerk.js';
+import { shouldAutoTriggerClerk } from '../modules/clerk-protocol.js';
 import { createStateStore } from '../core/store/store.js';
 import { composePromptZones } from '../core/prompt/composer.js';
 import { stripOldCyoaFromChat } from '../core/prompt/cyoa.js';
@@ -66,6 +67,7 @@ import { createCompanionController } from './companion.js';
 import { diffTimeHours } from '../core/time/clock.js';
 import { createTurnLedger } from '../core/scripting/turn-ledger.js';
 import {
+    initializeScriptState,
     runScriptBeforeGenerate,
     runScriptToolCall,
     runScriptAfterGenerate,
@@ -105,8 +107,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     let pendingCombatOutcome = loadChatRuntimeSlot('pendingCombatOutcome', null);
     let lewdCooldownTurns = 0;
     let turnCounter = 0;
+    let clerkArmedForChat = false;
     let activeTurnLedger = createTurnLedger();
     let pendingScriptEvents = [];
+    const initializingScriptIds = new Set();
 
     const getCharKey = () => getActiveCharacterIdentity();
     const getConfig = () => getEffectiveConfig(getCharKey());
@@ -172,6 +176,47 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             }
             return true;
         });
+    }
+
+    async function ensureActiveScriptsInitialized() {
+        const cfg = getConfig();
+        if (!cfg.enabled || !cfg.modules?.scripting) return;
+        const active = getActiveScripts();
+        if (!active.length) return;
+        const existingStates = store.getState('scripts')?.states || {};
+        const batchStates = {};
+        const charName = getContext()?.characters?.[getContext()?.characterId]?.name || '';
+        const worldTime = store.getState('world')?.time || '';
+
+        for (const script of active) {
+            const cur = existingStates[script.id];
+            const hasData = cur?.data && typeof cur.data === 'object' && Object.keys(cur.data).length > 0;
+            if (hasData || initializingScriptIds.has(script.id)) continue;
+            initializingScriptIds.add(script.id);
+            try {
+                const res = await initializeScriptState(
+                    script,
+                    { characterName: charName, worldTime },
+                    { pyodideBaseUrl: cfg.scripts?.pyodideBaseUrl },
+                );
+                batchStates[script.id] = {
+                    data: res.data,
+                    firedEvents: res.firedEvents || [],
+                    portraitUrl: res.portraitUrl || script.portraitUrl || '',
+                    lastError: res.error || null,
+                    updatedAt: Date.now(),
+                };
+            } finally {
+                initializingScriptIds.delete(script.id);
+            }
+        }
+
+        if (Object.keys(batchStates).length) {
+            store.recordUserEdit('scripts', {
+                delta: { batchStates },
+                summary: 'Initialized card script state',
+            });
+        }
     }
 
     async function runScriptCommand(scriptId, cmdText) {
@@ -379,6 +424,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         const config = getConfig();
         if (!config.enabled) return;
 
+        // Arm automatic post-turn Clerk once the user actively triggers a turn in this chat
+        clerkArmedForChat = true;
+
         // 1. Send Guard: wait for any in-flight Clerk update before prompt assembly
         await clerk.waitForPendingClerk(config.workers?.sendGuardTimeoutMs ?? 30000);
 
@@ -528,16 +576,24 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             }
         }
 
-        if (config.workers?.autoRunClerk !== false) {
+        const canAutoRun = shouldAutoTriggerClerk({
+            chat,
+            msgIndex: idx,
+            clerkArmed: clerkArmedForChat,
+        });
+
+        if (config.workers?.autoRunClerk !== false && canAutoRun) {
             clerk.enqueueClerkTurn({
                 msgIndex: idx,
                 swipe: typeof msg.swipe_id === 'number' ? msg.swipe_id : 0,
                 reason: 'message_received',
             });
         }
-        turnCounter += 1;
-        if (config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
-            lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+        if (canAutoRun) {
+            turnCounter += 1;
+            if (config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
+                lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+            }
         }
     }
 
@@ -545,6 +601,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         window.gameFrameworkInterceptor = interceptor;
 
         eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
+        if (event_types.MESSAGE_SENT) {
+            eventSource.on(event_types.MESSAGE_SENT, () => {
+                clerkArmedForChat = true;
+            });
+        }
         eventSource.on(event_types.MESSAGE_RECEIVED, onMessageReceived);
 
         eventSource.on(event_types.MESSAGE_SWIPED, (msgIndex) => {
@@ -574,6 +635,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         });
 
         eventSource.on(event_types.CHAT_CHANGED, () => {
+            clerkArmedForChat = false;
+            turnCounter = 0;
+            initializingScriptIds.clear();
             clerk.stopAll('Chat switched');
             invalidateChatCommitGuards();
             store.invalidateCache();
@@ -588,6 +652,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             setTimeout(() => {
                 uiCallbacks.onDecorateAll?.();
                 refreshAllUi();
+                ensureActiveScriptsInitialized().catch(() => {});
             }, 120);
         });
     }
@@ -646,6 +711,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         startLewdCombat,
         finishLewdCombat,
         getActiveScripts,
+        ensureActiveScriptsInitialized,
         runScriptCommand,
         runScriptDirectCommand: async (scriptId, commandText) => {
             const cfg = getConfig();

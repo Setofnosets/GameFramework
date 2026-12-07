@@ -249,3 +249,17 @@ export function parseClerkResponse(rawText) {
         raw,
     };
 }
+
+/**
+ * Determines whether the automatic post-turn Clerk should trigger on MESSAGE_RECEIVED.
+ * Prevents the Clerk from firing on initial character greetings (index 0), alternate greetings,
+ * or during chat setup/loading before the user has actually sent a message in the conversation.
+ * Manual triggers bypass this check.
+ */
+export function shouldAutoTriggerClerk({ chat = [], msgIndex = -1, clerkArmed = false } = {}) {
+    if (!clerkArmed) return false;
+    if (!Array.isArray(chat) || msgIndex <= 0) return false;
+    const msg = chat[msgIndex];
+    if (!msg || msg.is_user || msg.is_system) return false;
+    return chat.slice(0, msgIndex).some(m => m && m.is_user && !m.is_system);
+}

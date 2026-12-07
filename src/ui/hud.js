@@ -712,6 +712,13 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 container.innerHTML = '<div class="gf-empty">No active card scripts. Open Settings → Scripts & MVU to create or import one.</div>';
                 return container;
             }
+            const needsInit = active.some(s => {
+                const d = scriptStates[s.id]?.data;
+                return !d || typeof d !== 'object' || Object.keys(d).length === 0;
+            });
+            if (needsInit) {
+                runtime.ensureActiveScriptsInitialized?.().catch(() => {});
+            }
             for (const script of active) {
                 const stObj = scriptStates[script.id] || {};
                 const card = renderCustomCardHud({
@@ -932,7 +939,9 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 hudEl.classList.remove('gf-dock-left', 'gf-dock-right');
                 if (next === 'dock-left') hudEl.classList.add('gf-dock-left');
                 if (next === 'dock-right') hudEl.classList.add('gf-dock-right');
+                syncLauncherPosition();
             });
+            hudEl.addEventListener('mouseup', () => syncLauncherPosition());
             hudEl.querySelector('.gf-hud-popout').addEventListener('click', () => openPopout(activeTab));
             hudEl.querySelector('.gf-hud-settings').addEventListener('click', () => onOpenSettings?.());
             hudEl.querySelector('.gf-hud-close').addEventListener('click', () => {
@@ -946,11 +955,22 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         render();
     }
 
+    function syncLauncherPosition() {
+        if (!launcherEl) return;
+        if (hudVisible && hudEl && hudEl.style.display !== 'none' && hudEl.dataset.mode === 'dock-right') {
+            const w = hudEl.offsetWidth || parseInt(hudEl.style.width, 10) || 340;
+            launcherEl.style.right = `${w + 14}px`;
+        } else {
+            launcherEl.style.right = '';
+        }
+    }
+
     function render() {
         if (!hudEl) return;
         const cfg = runtime.getConfig();
         const show = hudVisible && cfg.enabled && cfg.ui?.showHud !== false;
         hudEl.style.display = show ? 'flex' : 'none';
+        syncLauncherPosition();
         if (!show) return;
 
         const bp = BLUEPRINTS[cfg.blueprintId] || BLUEPRINTS.lite_rp;
@@ -988,6 +1008,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         contentEl.appendChild(renderModuleContent(activeTab));
         renderStatusLine();
         renderPopouts();
+        syncLauncherPosition();
     }
 
     function openNpcDossier(name) {

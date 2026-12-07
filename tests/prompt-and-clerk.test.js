@@ -3,7 +3,7 @@ import { createDefaultConfig } from '../src/core/config/blueprints.js';
 import { composePromptZones } from '../src/core/prompt/composer.js';
 import { applyContextBudget } from '../src/core/prompt/budgeter.js';
 import { buildCyoaDirective, parseCyoaChoices, stripOldCyoaFromChat } from '../src/core/prompt/cyoa.js';
-import { buildClerkMessages, parseClerkResponse } from '../src/modules/clerk-protocol.js';
+import { buildClerkMessages, parseClerkResponse, shouldAutoTriggerClerk } from '../src/modules/clerk-protocol.js';
 import { worldModule } from '../src/modules/world.js';
 import { bondsModule } from '../src/modules/bonds.js';
 import { npcsModule } from '../src/modules/npcs.js';
@@ -74,5 +74,31 @@ describe('Batched Clerk Protocol', () => {
         expect(parsed.ok).toBe(true);
         expect(parsed.summary).toBe('Met Elena');
         expect(parsed.updates.world.location).toBe('Cafe');
+    });
+
+    it('guards auto-Clerk against firing on greetings or during chat setup', () => {
+        const greetingOnly = [{ is_user: false, mes: 'Welcome!' }];
+        expect(shouldAutoTriggerClerk({ chat: greetingOnly, msgIndex: 0, clerkArmed: false })).toBe(false);
+        expect(shouldAutoTriggerClerk({ chat: greetingOnly, msgIndex: 0, clerkArmed: true })).toBe(false);
+
+        const activeChat = [
+            { is_user: false, mes: 'Welcome!' },
+            { is_user: true, mes: 'Hello there.' },
+            { is_user: false, mes: 'She waves back.' },
+        ];
+        // Chat loaded/setup before user sends a message -> blocked
+        expect(shouldAutoTriggerClerk({ chat: activeChat, msgIndex: 2, clerkArmed: false })).toBe(false);
+        // Target is user message -> blocked
+        expect(shouldAutoTriggerClerk({ chat: activeChat, msgIndex: 1, clerkArmed: true })).toBe(false);
+        // Armed + assistant reply after a real user message -> allowed
+        expect(shouldAutoTriggerClerk({ chat: activeChat, msgIndex: 2, clerkArmed: true })).toBe(true);
+
+        // No prior non-system user message -> blocked
+        const systemOnlyChat = [
+            { is_user: false, mes: 'Intro' },
+            { is_user: true, is_system: true, mes: 'System note' },
+            { is_user: false, mes: 'Narrator continuation' },
+        ];
+        expect(shouldAutoTriggerClerk({ chat: systemOnlyChat, msgIndex: 2, clerkArmed: true })).toBe(false);
     });
 });

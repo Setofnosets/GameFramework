@@ -25,12 +25,20 @@ function esc(s) {
         .replace(/"/g, '&quot;');
 }
 
+const hudViewPrefs = new Map();
+
 export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', onCommand, onDirectCommand }) {
     const wrap = document.createElement('div');
     wrap.className = 'gf-custom-hud gf-card';
 
-    let useIframe = false;
-    let activeTabIdx = 0;
+    const prefKey = String(script?.id || script?.name || 'default');
+    const savedPrefs = hudViewPrefs.get(prefKey) || {};
+    let useIframe = Boolean(savedPrefs.useIframe);
+    let activeTabIdx = Number.isInteger(savedPrefs.activeTabIdx) ? savedPrefs.activeTabIdx : 0;
+
+    function savePrefs() {
+        hudViewPrefs.set(prefKey, { activeTabIdx, useIframe });
+    }
 
     function fireCmd(cmd, isDirect = false, e = null) {
         if (!cmd) return;
@@ -54,6 +62,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
         `;
         head.querySelector('.gf-toggle-iframe')?.addEventListener('click', () => {
             useIframe = !useIframe;
+            savePrefs();
             draw();
         });
         wrap.appendChild(head);
@@ -91,6 +100,10 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
             wrap.appendChild(img);
         }
 
+        if (activeTabIdx < 0 || activeTabIdx >= resolved.tabs.length) {
+            activeTabIdx = 0;
+        }
+
         if (resolved.tabs.length > 1) {
             const tabRow = document.createElement('div');
             tabRow.className = 'gf-chips';
@@ -99,7 +112,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                 b.type = 'button';
                 b.className = `gf-btn-xs ${idx === activeTabIdx ? 'gf-btn-primary' : ''}`;
                 b.textContent = t.label;
-                b.addEventListener('click', () => { activeTabIdx = idx; draw(); });
+                b.addEventListener('click', () => { activeTabIdx = idx; savePrefs(); draw(); });
                 tabRow.appendChild(b);
             });
             wrap.appendChild(tabRow);
