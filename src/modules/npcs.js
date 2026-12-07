@@ -222,6 +222,12 @@ export const npcsModule = {
             for (const item of delta.create) {
                 const name = String(item?.name || '').trim();
                 if (!name) continue;
+                const lowerName = name.toLowerCase();
+                const pcSet = new Set(['pc', 'you', 'user', 'player', 'hero', 'protagonist', '{{user}}', ...(ctx.userNames || []).map(x => String(x || '').trim().toLowerCase())]);
+                if (ctx.source !== 'user' && pcSet.has(lowerName)) {
+                    notes.push(`Skipped player alias "${name}" from NPC registry`);
+                    continue;
+                }
                 if (state.ignoredNames.some(x => x.toLowerCase() === name.toLowerCase())) continue;
                 const existing = whoIs(state.records, name);
                 if (existing) {

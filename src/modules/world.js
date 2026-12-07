@@ -18,6 +18,20 @@ function slugKey(name) {
         .replace(/^_|_$/g, '') || 'char';
 }
 
+const RESERVED_PC_NAMES = new Set(['pc', 'you', 'user', 'player', 'hero', 'protagonist', '{{user}}']);
+
+export function isPlayerAlias(rawName, ctx = {}) {
+    const clean = String(rawName || '').trim().replace(/^\+\s*/, '').toLowerCase();
+    if (!clean) return false;
+    if (RESERVED_PC_NAMES.has(clean)) return true;
+    const extras = [
+        ...(Array.isArray(ctx.userNames) ? ctx.userNames : []),
+        ctx.userName,
+        ctx.pcName,
+    ].map(n => String(n || '').trim().toLowerCase()).filter(Boolean);
+    return extras.includes(clean);
+}
+
 function removeFromList(list, removals) {
     if (!Array.isArray(list) || !Array.isArray(removals) || !removals.length) return list || [];
     const removeIdx = new Set();
@@ -192,6 +206,10 @@ export const worldModule = {
                 const isNew = String(rawName || '').trim().startsWith('+');
                 const clean = String(rawName || '').trim().replace(/^\+\s*/, '');
                 if (!clean) return null;
+                if (ctx.source !== 'user' && isPlayerAlias(clean, ctx)) {
+                    notes.push(`Skipped player alias "${clean}" from scene cast`);
+                    return null;
+                }
                 let key = whoIs(state.cast, clean, { nickname: true });
                 if (!key) {
                     key = slugKey(clean);
@@ -247,6 +265,16 @@ export const worldModule = {
                 if (!rawName) continue;
                 const isNew = rawName.startsWith('+');
                 const clean = rawName.replace(/^\+\s*/, '');
+                if (ctx.source !== 'user' && isPlayerAlias(clean, ctx)) {
+                    if (typeof item.outfit === 'string' && item.outfit.trim() && !state.pc.outfit) {
+                        state.pc.outfit = item.outfit.trim();
+                    }
+                    if (typeof item.position === 'string' && item.position.trim() && !state.pc.position) {
+                        state.pc.position = item.position.trim();
+                    }
+                    notes.push(`Redirected player alias "${clean}" to PC`);
+                    continue;
+                }
                 let key = whoIs(state.cast, clean, { nickname: true });
                 if (!key) {
                     key = slugKey(clean);

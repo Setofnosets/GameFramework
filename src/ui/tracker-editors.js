@@ -11,6 +11,12 @@
 import { getContext } from '../host/st.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { NPC_DEFAULT_FIELDS, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import {
+    TRACKER_TEMPLATES,
+    TRACKER_FIELD_TYPES,
+    resolveAllTrackers,
+    slugifyTracker,
+} from '../modules/custom-trackers.js';
 
 function esc(str) {
     return String(str ?? '')
@@ -479,28 +485,42 @@ export function openNpcBankEditor(runtime, { focusKey } = {}) {
 }
 
 export function openCustomTrackerEditor(runtime) {
-    const schemas = runtime.getConfig()?.customTrackers?.schemas || [];
-    const state = runtime.store.getState('customTrackers') || { values: {} };
+    const cfg = runtime.getConfig();
+    const state = runtime.store.getState('customTrackers') || { values: {}, dynamicTrackers: {}, meta: {} };
+    const all = resolveAllTrackers(state, cfg).filter(t => t.status !== 'archived');
 
-    const body = schemas.map(s => {
+    const newFieldRow = (i) => `
+        <div class="gf-form-inline gf-ct-new-field">
+            <input class="gf-input gf-nf-label" placeholder="Field ${i + 1} label (e.g. Alert)" style="flex:1;" />
+            <select class="gf-select-xs gf-nf-type">${TRACKER_FIELD_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}</select>
+            <input class="gf-input gf-nf-max" type="number" value="100" style="width:65px;" title="Max (for meter)" />
+        </div>
+    `;
+
+    const body = all.map(s => {
         const val = state.values?.[s.id];
+        const badge = `<span class="gf-badge">${s.scope === 'temporary' ? 'TEMP' : 'PERM'}</span>`;
         if (s.kind === 'text') {
             return `
-                <div style="margin-bottom:10px;">
-                    <label><strong>${esc(s.name)}</strong>
-                        <textarea class="gf-input gf-ct-text" data-tid="${esc(s.id)}" rows="2">${esc(val || '')}</textarea>
-                    </label>
+                <div class="gf-card" style="margin-bottom:8px;">
+                    <div class="gf-card-title"><strong>${esc(s.name)}</strong> ${badge}</div>
+                    <textarea class="gf-input gf-ct-text" data-tid="${esc(s.id)}" rows="2" style="width:100%;margin-top:4px;">${esc(val || '')}</textarea>
                 </div>
             `;
         }
         return `
-            <div class="gf-ct-group" data-tid="${esc(s.id)}" style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:10px;">
-                <strong>${esc(s.name)}</strong>
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;margin-top:6px;">
+            <div class="gf-card gf-ct-group" data-tid="${esc(s.id)}" style="margin-bottom:8px;">
+                <div class="gf-card-title"><strong>${esc(s.name)}</strong> ${badge}</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;margin-top:6px;">
                     ${(s.fields || []).map(f => {
                         const fv = val?.[f.id] ?? '';
-                        const disp = Array.isArray(fv) ? fv.join(', ') : fv;
-                        return `<label>${esc(f.label || f.id)}<input class="gf-input gf-ct-field" data-fid="${esc(f.id)}" data-type="${esc(f.type)}" value="${esc(disp)}"></label>`;
+                        let disp = fv;
+                        if (f.type === 'checklist' && Array.isArray(fv)) {
+                            disp = fv.map(x => `${x.done ? '[x] ' : '[ ] '}${x.label}`).join(', ');
+                        } else if (Array.isArray(fv)) {
+                            disp = fv.join(', ');
+                        }
+                        return `<label class="gf-form-row"><span>${esc(f.label || f.id)} (${esc(f.type)})</span><input class="gf-input gf-ct-field" data-fid="${esc(f.id)}" data-type="${esc(f.type)}" value="${esc(disp)}"></label>`;
                     }).join('')}
                 </div>
             </div>
@@ -508,13 +528,75 @@ export function openCustomTrackerEditor(runtime) {
     }).join('');
 
     const html = `
-        ${body || '<div class="gf-muted">No custom tracker schemas configured.</div>'}
+        <div class="gf-section-label">Quick Templates (1-Click Spawn)</div>
+        <div class="gf-chips" style="margin-bottom:10px;">
+            ${Object.entries(TRACKER_TEMPLATES).map(([k, tpl]) => `<button type="button" class="gf-btn-xs gf-ct-tpl" data-tpl="${k}">+ ${esc(tpl.name)} (${tpl.scope === 'temporary' ? 'Temp' : 'Perm'})</button>`).join('')}
+        </div>
+
+        <details class="gf-card" style="margin-bottom:10px;">
+            <summary style="cursor:pointer;font-weight:600;">+ Create Custom Tracker (Visual Field Builder)</summary>
+            <div class="gf-form-grid" style="margin-top:8px;">
+                <div class="gf-form-row"><label>Tracker Name</label><input id="gf-ctb-name" class="gf-input" placeholder="e.g. Guild Standing, Poison Clock" /></div>
+                <div class="gf-form-row"><label>Scope</label>
+                    <select id="gf-ctb-scope" class="gf-input"><option value="permanent">Permanent</option><option value="temporary">Temporary (Arc/Event)</option></select>
+                </div>
+                <div class="gf-form-row"><label>Kind</label>
+                    <select id="gf-ctb-kind" class="gf-input"><option value="fields">Structured Multi-Field Card</option><option value="text">Single Text Note</option></select>
+                </div>
+                <div class="gf-form-row"><label>Goal / Expiry Condition</label><input id="gf-ctb-goal" class="gf-input" placeholder="Optional goal or when it retires" /></div>
+            </div>
+            <div id="gf-ctb-fields" style="margin-top:6px;">
+                ${newFieldRow(0)}${newFieldRow(1)}
+            </div>
+            <div class="gf-chips" style="margin-top:6px;">
+                <button type="button" id="gf-ctb-add-field" class="gf-btn-xs">+ Add Field (max 5)</button>
+                <button type="button" id="gf-ctb-create" class="gf-btn-xs gf-btn-primary">Create Tracker</button>
+            </div>
+        </details>
+
+        <div class="gf-section-label">Active Tracker Values (${all.length})</div>
+        ${body || '<div class="gf-muted-sm">No active custom trackers yet. Pick a template or create one above.</div>'}
         <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-            <button type="button" id="gf-ct-save" class="gf-btn gf-btn-primary">Save Trackers</button>
+            <button type="button" id="gf-ct-save" class="gf-btn gf-btn-primary">Save Values</button>
         </div>
     `;
 
-    const { backdrop, close } = openModal('gf-custom-tracker-modal', 'Custom Trackers Editor', html);
+    const { backdrop, close } = openModal('gf-custom-tracker-modal', 'Custom & Dynamic Trackers Builder', html);
+
+    backdrop.querySelectorAll('.gf-ct-tpl').forEach(btn => btn.addEventListener('click', () => {
+        const tpl = TRACKER_TEMPLATES[btn.dataset.tpl];
+        if (!tpl) return;
+        recordUserEdit(runtime, 'customTrackers', { spawnTrackers: [{ ...tpl, origin: 'manual' }] }, `Added template tracker: ${tpl.name}`);
+        openCustomTrackerEditor(runtime);
+    }));
+
+    backdrop.querySelector('#gf-ctb-add-field')?.addEventListener('click', () => {
+        const wrap = backdrop.querySelector('#gf-ctb-fields');
+        if (!wrap || wrap.querySelectorAll('.gf-ct-new-field').length >= 5) return;
+        wrap.insertAdjacentHTML('beforeend', newFieldRow(wrap.querySelectorAll('.gf-ct-new-field').length));
+    });
+
+    backdrop.querySelector('#gf-ctb-create')?.addEventListener('click', () => {
+        const name = backdrop.querySelector('#gf-ctb-name')?.value.trim();
+        if (!name) return;
+        const scope = backdrop.querySelector('#gf-ctb-scope')?.value || 'permanent';
+        const kind = backdrop.querySelector('#gf-ctb-kind')?.value || 'fields';
+        const goal = backdrop.querySelector('#gf-ctb-goal')?.value.trim() || '';
+        const fields = [];
+        if (kind === 'fields') {
+            backdrop.querySelectorAll('.gf-ct-new-field').forEach((row, i) => {
+                const label = row.querySelector('.gf-nf-label')?.value.trim();
+                if (!label) return;
+                const type = row.querySelector('.gf-nf-type')?.value || 'text';
+                const max = Number(row.querySelector('.gf-nf-max')?.value) || 100;
+                fields.push({ id: slugifyTracker(label) || `f_${i}`, label, type, ...(type === 'meter' ? { min: 0, max } : {}) });
+            });
+        }
+        recordUserEdit(runtime, 'customTrackers', {
+            spawnTrackers: [{ name, scope, kind, goal, expiryCondition: scope === 'temporary' ? goal : '', fields, origin: 'manual' }],
+        }, `Created custom tracker: ${name}`);
+        openCustomTrackerEditor(runtime);
+    });
 
     backdrop.querySelector('#gf-ct-save')?.addEventListener('click', () => {
         const trackers = {};
@@ -525,9 +607,18 @@ export function openCustomTrackerEditor(runtime) {
             const obj = {};
             grp.querySelectorAll('.gf-ct-field').forEach(inp => {
                 const t = inp.dataset.type;
-                obj[inp.dataset.fid] = (t === 'meter' || t === 'number')
-                    ? Number(inp.value)
-                    : (t === 'list' ? inp.value.split(',').map(s => s.trim()).filter(Boolean) : inp.value);
+                if (t === 'meter' || t === 'number') {
+                    obj[inp.dataset.fid] = Number(inp.value);
+                } else if (t === 'checklist') {
+                    obj[inp.dataset.fid] = inp.value.split(',').map(s => s.trim()).filter(Boolean).map(tok => ({
+                        done: /^\[x\]/i.test(tok),
+                        label: tok.replace(/^\[[ x]\]\s*/i, '').trim(),
+                    })).filter(x => x.label);
+                } else if (t === 'list') {
+                    obj[inp.dataset.fid] = inp.value.split(',').map(s => s.trim()).filter(Boolean);
+                } else {
+                    obj[inp.dataset.fid] = inp.value;
+                }
             });
             trackers[grp.dataset.tid] = obj;
         });

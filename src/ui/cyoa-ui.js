@@ -31,11 +31,42 @@ export function decorateCyoaMessage(msgIndex) {
     if (existing) existing.remove();
     if (!choices.length) return;
 
-    // Hide raw <choices> tag visually if rendered in DOM
-    const rawChoices = mesEl.querySelectorAll('.mes_text choices, .mes_text q');
-    rawChoices.forEach(el => {
-        if (el.tagName.toLowerCase() === 'choices') el.style.display = 'none';
-    });
+    // Hide raw <choices> tags AND native <button> elements left behind when ST's sanitizer strips <choices>
+    const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const choiceSet = new Set(choices.map(norm));
+    const mesText = mesEl.querySelector('.mes_text');
+    if (mesText) {
+        mesText.querySelectorAll('choices').forEach(el => {
+            el.classList.add('gf-cyoa-raw-hidden');
+        });
+
+        const touchedParents = new Set();
+        mesText.querySelectorAll('button').forEach(btn => {
+            const text = norm(btn.textContent);
+            if (choiceSet.has(text)) {
+                btn.classList.add('gf-cyoa-raw-hidden');
+                if (btn.parentElement && btn.parentElement !== mesText) {
+                    touchedParents.add(btn.parentElement);
+                }
+            }
+        });
+
+        // Hide wrapper <p>/<div>/<ul>/<ol> if all its visible content was just the hidden CYOA buttons/<br>
+        for (const parent of touchedParents) {
+            const hasVisibleText = [...parent.childNodes].some(node => {
+                if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim().length > 0;
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    const tag = node.tagName.toLowerCase();
+                    if (tag === 'br') return false;
+                    return !node.classList.contains('gf-cyoa-raw-hidden');
+                }
+                return false;
+            });
+            if (!hasVisibleText) {
+                parent.classList.add('gf-cyoa-raw-hidden');
+            }
+        }
+    }
 
     const wrap = document.createElement('div');
     wrap.className = 'gf-cyoa-wrap';

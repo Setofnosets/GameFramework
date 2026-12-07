@@ -6,6 +6,7 @@
 import { getContext } from '../host/st.js';
 import { BLUEPRINTS } from '../core/config/blueprints.js';
 import { resolveBondFields } from '../modules/bonds.js';
+import { resolveAllTrackers } from '../modules/custom-trackers.js';
 import { NPC_DEFAULT_FIELDS } from '../modules/npcs.js';
 import { whoIs } from '../core/entities/names.js';
 import { loadUiGeometry, saveUiGeometry } from '../host/storage.js';
@@ -310,18 +311,68 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         }
 
         if (moduleId === 'customTrackers') {
-            const schemas = cfg.customTrackers?.schemas || [];
-            if (!schemas.length) {
-                container.innerHTML = '<div class="gf-empty">No custom trackers defined. Add one in Settings → Trackers.</div>';
-                return container;
-            }
-            container.innerHTML = schemas.map(s => {
+            const all = resolveAllTrackers(state, cfg);
+            const perm = all.filter(t => t.status !== 'archived' && t.scope === 'permanent');
+            const temp = all.filter(t => t.status !== 'archived' && t.scope === 'temporary');
+            const archived = all.filter(t => t.status === 'archived');
+
+            const renderTrackerCard = (s, isArch = false) => {
                 const val = state?.values?.[s.id];
-                const body = typeof val === 'object' && val !== null
-                    ? Object.entries(val).map(([k, v]) => `<div class="gf-kv"><span>${esc(k)}</span><span>${esc(Array.isArray(v) ? v.join(', ') : v)}</span></div>`).join('')
-                    : `<div>${esc(val || '—')}</div>`;
-                return `<div class="gf-card"><div class="gf-card-title">${esc(s.name)}</div>${body}</div>`;
-            }).join('');
+                let body = '';
+                if (s.kind === 'text') {
+                    body = `<div class="gf-muted-sm">${esc(val || '—')}</div>`;
+                } else {
+                    const obj = (val && typeof val === 'object') ? val : {};
+                    body = (s.fields || []).map(f => {
+                        const fv = obj[f.id];
+                        if (f.type === 'meter') {
+                            const num = Number(fv ?? f.defaultValue ?? 0);
+                            const max = f.max ?? 100;
+                            const pct = Math.min(100, Math.max(0, (num / max) * 100));
+                            return `<div class="gf-meter"><div class="gf-meter-label"><span>${esc(f.label)}</span><span>${num}/${max}</span></div><div class="gf-meter-track"><div class="gf-meter-fill" style="width:${pct}%"></div></div></div>`;
+                        }
+                        if (f.type === 'checklist' && Array.isArray(fv)) {
+                            return `<div class="gf-muted-sm"><strong>${esc(f.label)}:</strong> ${fv.map(i => `${i.done ? '☑' : '☐'} ${esc(i.label)}`).join(' · ') || '—'}</div>`;
+                        }
+                        const disp = Array.isArray(fv) ? fv.join(', ') : (fv ?? '—');
+                        return `<div class="gf-kv"><span>${esc(f.label)}</span><span>${esc(disp)}</span></div>`;
+                    }).join('');
+                }
+                return `
+                    <div class="gf-card">
+                        <div class="gf-card-title">
+                            <span>${s.locked ? '🔒 ' : ''}${esc(s.name)} ${s.origin === 'dynamic' ? '<span class="gf-badge">Dynamic</span>' : ''}</span>
+                            <div class="gf-chips" style="margin:0;">
+                                ${!isArch ? `<button type="button" class="gf-btn-xs gf-ct-prom" data-id="${esc(s.id)}" data-next="${s.scope === 'temporary' ? 'permanent' : 'temporary'}" title="Switch Permanent/Temporary">${s.scope === 'temporary' ? '↑ Perm' : '↓ Temp'}</button>` : ''}
+                                <button type="button" class="gf-btn-xs gf-ct-lock" data-id="${esc(s.id)}" title="Lock">${s.locked ? '🔓' : '🔒'}</button>
+                                ${!isArch ? `<button type="button" class="gf-btn-xs gf-ct-inj" data-id="${esc(s.id)}" title="Toggle Prompt Injection">${s.injectToPrompt ? '👁' : '🚫'}</button>` : ''}
+                                ${isArch
+                                    ? `<button type="button" class="gf-btn-xs gf-ct-rest" data-id="${esc(s.id)}">Restore</button>`
+                                    : `<button type="button" class="gf-btn-xs gf-ct-arch" data-id="${esc(s.id)}" title="Archive">📦</button>`}
+                            </div>
+                        </div>
+                        ${s.goal ? `<div class="gf-muted-sm" style="margin-bottom:4px;">Goal: ${esc(s.goal)}</div>` : ''}
+                        ${body}
+                    </div>
+                `;
+            };
+
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;">
+                    <button type="button" class="gf-btn-xs gf-btn-primary gf-open-ct-ed">+ New / Edit Trackers</button>
+                    <span class="gf-badge">Dynamic: ${cfg.customTrackers?.dynamicEnabled ? `ON (${temp.filter(t => t.origin === 'dynamic').length}/${cfg.customTrackers?.maxTemporary ?? 4} Temp · ${perm.filter(t => t.origin === 'dynamic').length}/${cfg.customTrackers?.maxPermanent ?? 4} Perm)` : 'OFF'}</span>
+                </div>
+                ${perm.length ? `<div class="gf-section-label">Permanent (${perm.length})</div>${perm.map(t => renderTrackerCard(t, false)).join('')}` : ''}
+                ${temp.length ? `<div class="gf-section-label">Temporary (${temp.length})</div>${temp.map(t => renderTrackerCard(t, false)).join('')}` : ''}
+                ${(!perm.length && !temp.length) ? '<div class="gf-empty">No active trackers. Click "+ New / Edit Trackers" or enable Dynamic Trackers in Settings → Trackers.</div>' : ''}
+                ${archived.length ? `<details style="margin-top:8px;"><summary class="gf-section-label" style="cursor:pointer;">Archived (${archived.length})</summary>${archived.map(t => renderTrackerCard(t, true)).join('')}</details>` : ''}
+            `;
+            container.querySelector('.gf-open-ct-ed')?.addEventListener('click', () => openCustomTrackerEditor(runtime));
+            container.querySelectorAll('.gf-ct-prom').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('customTrackers', { delta: { promoteTracker: { id: b.dataset.id, scope: b.dataset.next } }, summary: 'Changed tracker scope' })));
+            container.querySelectorAll('.gf-ct-lock').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('customTrackers', { delta: { toggleLock: b.dataset.id }, summary: 'Toggled tracker lock' })));
+            container.querySelectorAll('.gf-ct-inj').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('customTrackers', { delta: { toggleInject: b.dataset.id }, summary: 'Toggled tracker prompt injection' })));
+            container.querySelectorAll('.gf-ct-arch').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('customTrackers', { delta: { retireTrackers: [b.dataset.id] }, summary: 'Archived tracker' })));
+            container.querySelectorAll('.gf-ct-rest').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('customTrackers', { delta: { restoreTracker: b.dataset.id }, summary: 'Restored tracker' })));
             return container;
         }
 

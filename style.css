@@ -173,6 +173,7 @@
     background: var(--gf-surface-2); border: 1px solid var(--gf-border); color: var(--gf-accent);
     padding: 0 10px; border-radius: 8px; cursor: pointer;
 }
+.gf-cyoa-raw-hidden { display: none !important; }
 
 /* Settings Modal */
 .gf-modal-backdrop {

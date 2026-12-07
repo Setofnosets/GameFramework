@@ -6,6 +6,7 @@
  */
 
 import { resolveBondFields } from './bonds.js';
+import { resolveAllTrackers } from './custom-trackers.js';
 
 export function buildClerkMessages({
     config,
@@ -59,9 +60,27 @@ export function buildClerkMessages({
 }`);
     }
 
-    if (enabled.customTrackers && config.customTrackers?.schemas?.length) {
-        const list = config.customTrackers.schemas.map(s => `"${s.id}": ${s.kind === 'text' ? '"string"' : '{ ...fields }'}`).join(', ');
-        schemaParts.push(`"customTrackers": { "trackers": { ${list} } }`);
+    if (enabled.customTrackers) {
+        const allTrackers = resolveAllTrackers(state.customTrackers, config);
+        const activeTrackers = allTrackers.filter(t => t.status !== 'archived');
+        const dynEnabled = Boolean(config.customTrackers?.dynamicEnabled);
+        if (activeTrackers.length || dynEnabled) {
+            const list = activeTrackers.map(s => `"${s.id}": ${s.kind === 'text' ? '"string"' : '{ ...fields }'}`).join(', ');
+            if (dynEnabled) {
+                const activeDyn = activeTrackers.filter(t => t.origin === 'dynamic');
+                const curTemp = activeDyn.filter(t => t.scope === 'temporary').length;
+                const curPerm = activeDyn.filter(t => t.scope === 'permanent').length;
+                const maxTemp = config.customTrackers?.maxTemporary ?? 4;
+                const maxPerm = config.customTrackers?.maxPermanent ?? 4;
+                schemaParts.push(`"customTrackers": {
+  "trackers": { ${list} },
+  "spawnTrackers": [{ "name": "string", "scope": "temporary|permanent", "goal": "string", "expiryCondition": "string (for temporary)", "kind": "fields|text", "fields": [{ "id": "slug", "label": "string", "type": "meter|number|text|checklist|list", "max": 100 }], "initialValues": {} }],
+  "retireTrackers": [{ "id": "trackerId", "reason": "why this temporary arc resolved" }]
+} // Dynamic caps: Temporary ${curTemp}/${maxTemp}, Permanent ${curPerm}/${maxPerm}`);
+            } else {
+                schemaParts.push(`"customTrackers": { "trackers": { ${list} } }`);
+            }
+        }
     }
 
     if (enabled.chatter) {
@@ -98,7 +117,7 @@ export function buildClerkMessages({
 
     if (enabled.classSystem) {
         schemaParts.push(`"classSystem": {
-  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress", "className": "string", "name": "string", "amount": 5, "reason": "string", "condition": "string" }]
+  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress", "className": "string", "name": "string", "amount": "minor|moderate|major|number", "reason": "string", "condition": "string" }]
 }`);
     }
 
@@ -112,11 +131,18 @@ export function buildClerkMessages({
         'You are the GameFramework State Clerk. Analyze the latest roleplay turn and output ONLY a single valid JSON object containing deltas for enabled modules.',
         'Rules:',
         '- Output ONLY raw JSON (no prose, no commentary). Omit any module or field that did not change.',
+        `- NEVER include the player character ("${userName}", "Hero", "PC", "You", or the RPG Sheet PC) in world.scene.here, world.scene.remote, world.cast, or npcs.create. All player state belongs strictly in world.pc.`,
         '- Track outfits, positions, time, and present/offscreen cast accurately. Prefix brand-new characters in scene.here with "+".',
         '- Deep Currents (anti-churn): Mood, Agenda, Secret, and Threads move slowly. Do NOT rewrite them for minor beat-to-beat fluctuations; only update when a genuine shift occurred.',
         '- 3-Gate NPC Creation Test: Only create a new NPC dossier when a character passes ALL THREE gates — (1) Named (distinct proper name), (2) Voiced (spoke or acted with agency), and (3) Staked (has an ongoing hook/role in the story) — and is not already in Known NPCs.',
         '- 3-Tier Secrets Guidance: Distinguish minor personal quirks/habits (omit from Secrets), active hidden agendas/white lies (World secret or NPC secrets), and major plot-altering truths (Author\'s Notebook).',
         '- Never invent bond changes for characters absent from the turn.',
+        ...(enabled.classSystem ? [
+            '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
+        ] : []),
+        ...(enabled.customTrackers && config.customTrackers?.dynamicEnabled ? [
+            '- Dynamic Trackers Rubric (Significant Arc/Mechanic Only): Spawn a temporary tracker ONLY for a distinct multi-turn arc/pressure (e.g. heist alarm, ritual clock, investigation) and retire it once resolved. Spawn a permanent tracker ONLY for a lasting campaign-wide system (e.g. curse, base/ship). NEVER duplicate World State, Bonds, Quests, Factions, or Class Mastery.',
+        ] : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',
         '',
         'Expected JSON schema (all top-level keys optional):',
@@ -130,8 +156,22 @@ export function buildClerkMessages({
     if (enabled.npcs && state.npcs) {
         snapshot.knownNpcs = Object.values(state.npcs.records || {}).map(r => r.name);
     }
-    if (enabled.rpgSheet && state.rpgSheet) snapshot.rpgSheet = { pc: state.rpgSheet.pc, quests: state.rpgSheet.quests };
+    if (enabled.rpgSheet && state.rpgSheet) {
+        const pcSnap = state.rpgSheet.pc
+            ? { ...state.rpgSheet.pc, name: (state.rpgSheet.pc.name === 'Hero' && userName && userName !== 'User') ? userName : state.rpgSheet.pc.name }
+            : state.rpgSheet.pc;
+        snapshot.rpgSheet = { pc: pcSnap, quests: state.rpgSheet.quests };
+    }
     if (enabled.factions && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
+    if (enabled.customTrackers && state.customTrackers) {
+        const active = resolveAllTrackers(state.customTrackers, config).filter(t => t.status !== 'archived');
+        if (active.length) {
+            snapshot.customTrackers = active.map(t => ({
+                id: t.id, name: t.name, scope: t.scope, kind: t.kind,
+                values: state.customTrackers.values?.[t.id],
+            }));
+        }
+    }
 
     const transcript = recentMessages
         .slice(-4)

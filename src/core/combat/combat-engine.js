@@ -590,6 +590,9 @@ export function executeAction(prevBoard, action = {}) {
     const actor = board.units.find(u => u.id === action.actorId);
     if (!actor || actor.defeated) return { board, ok: false, reason: 'Invalid actor' };
     if (hasBehavior(actor, 'stunned')) {
+        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
         actor.actedThisRound = true;
         board.log.push(`${actor.name} is stunned and cannot act!`);
         return { board, ok: false, reason: `${actor.name} is stunned` };
@@ -656,6 +659,9 @@ export function executeAction(prevBoard, action = {}) {
                 board.log.push(`${actor.name} strike #${i + 1} (${d20}+${bonus}=${total} vs AC ${effAc}) missed ${target.name}.`);
             }
         }
+        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
         actor.actedThisRound = true;
         checkEncounterEnd(board);
         return { board, ok: true };
@@ -696,7 +702,10 @@ export function executeAction(prevBoard, action = {}) {
             for (const u of board.units) {
                 if (!u.defeated) checkDefeatAndWillpower(board, u, wpOutcome, actor);
             }
-            actor.actedThisRound = true;
+            if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
+        actor.actedThisRound = true;
             checkEncounterEnd(board);
             return { board, ok: true };
         }
@@ -747,6 +756,9 @@ export function executeAction(prevBoard, action = {}) {
             checkDefeatAndWillpower(board, t, wpOutcome, actor);
         }
 
+        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
         actor.actedThisRound = true;
         checkEncounterEnd(board);
         return { board, ok: true };
@@ -781,12 +793,18 @@ export function executeAction(prevBoard, action = {}) {
             itemId: item.id || item.name,
             itemName: item.name || 'Consumable',
         });
+        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
         actor.actedThisRound = true;
         return { board, ok: true };
     }
 
     if (action.type === 'defend') {
         if (!actor.statuses.includes('defending')) actor.statuses.push('defending');
+        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
         actor.actedThisRound = true;
         board.log.push(`${actor.name} took a defensive stance (+2 AC).`);
         return { board, ok: true };
@@ -922,6 +940,13 @@ export function finalizeEncounter(board, outcomeOverride = null) {
         rounds: board.round,
         pcObserving: Boolean(pcUnit?.observing),
         classSkillUses: board.classSkillUses || 0,
+        enemies: board.units.filter(u => u.side === 'enemy').map(u => ({
+            id: u.id,
+            name: u.name,
+            tier: u.tier || (u.isBoss || u.bossMeta ? 'boss' : 'soldier'),
+            isBoss: Boolean(u.isBoss || u.bossMeta),
+            defeated: Boolean(u.defeated),
+        })),
         resolvedEnemyNames,
         resourceLedger: deepClone(board.resourceLedger),
         unitsFinal: board.units.map(u => {

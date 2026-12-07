@@ -13,6 +13,7 @@ import {
 } from '../src/core/class-system/engine.js';
 import { RULESET_PACKS } from '../src/core/rulesets/rulesets.js';
 import { rpgSheetModule, syncClassLoadoutToSheet } from '../src/modules/rpg-sheet.js';
+import { classSystemModule } from '../src/modules/class-system-module.js';
 
 describe('Dynamic Class System: Annotations, Mastery, Gating, Capstones & Bounded Accuracy', () => {
     it('parses Multihog inline *(Class ...)* narrator annotations accurately', () => {
@@ -96,5 +97,14 @@ describe('Dynamic Class System: Annotations, Mastery, Gating, Capstones & Bounde
             }
             expect(card.promotionSeeds[0]?.brief).toBeTruthy();
         }
+    });
+
+    it('seeds initial promotion paths in classSystemModule.empty() and merges discovered promotions', () => {
+        const init = classSystemModule.empty();
+        expect(init.state.roster.promotions.length).toBeGreaterThanOrEqual(2);
+        const merged = mergeDiscoveredOptions(init.state, {
+            promotions: [{ name: 'Dragon Knight', condition: 'Master Warrior and slay a wyrm.' }],
+        });
+        expect(merged.state.roster.promotions.some(p => p.name === 'Dragon Knight')).toBe(true);
     });
 });

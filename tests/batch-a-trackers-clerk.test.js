@@ -256,4 +256,32 @@ describe('Batch A — Writing Craft & Clerk Protocol', () => {
         expect(usr).toContain('ACTIVE LOREBOOK CONTEXT:');
         expect(usr).toContain('The Crypt of Ash is sealed by three runes.');
     });
+
+    it('filters player aliases ("Hero", userName) out of world.cast and npcs.records and replaces default Hero in Clerk snapshot', () => {
+        let w = worldModule.empty();
+        w = worldModule.apply(w, {
+            scene: { here: ['+Hero', '+Alice', '+Noc'] },
+            cast: [
+                { name: 'Hero', outfit: 'Tattered cloak', position: 'At the arch' },
+                { name: 'Noc', mood: 'Wary' },
+            ],
+        }, { seq: 1, source: 'clerk', userNames: ['Alice'] }).state;
+        expect(Object.values(w.cast).map(c => c.name)).toEqual(['Noc']);
+        expect(w.pc.outfit).toBe('Tattered cloak');
+
+        let n = npcsModule.empty();
+        n = npcsModule.apply(n, {
+            create: [{ name: 'Hero', role: 'PC' }, { name: 'Alice', role: 'Player' }, { name: 'Noc', role: 'Guide' }],
+        }, { seq: 1, source: 'clerk', userNames: ['Alice'] }).state;
+        expect(Object.values(n.records).map(r => r.name)).toEqual(['Noc']);
+
+        const msgs = buildClerkMessages({
+            config: { modules: { world: true, rpgSheet: true } },
+            state: { rpgSheet: { pc: { name: 'Hero', hp: 25 }, quests: [] } },
+            userName: 'Alice',
+        });
+        expect(msgs[0].content).toContain('NEVER include the player character');
+        expect(msgs[1].content).not.toContain('"name":"Hero"');
+        expect(msgs[1].content).toContain('"name":"Alice"');
+    });
 });

@@ -24,10 +24,26 @@ export const classSystemModule = {
 
     empty() {
         const init = createEmptyClassState('Warrior');
+        const card = buildFallbackClassCard(init.activeClassName);
+        if (Array.isArray(card.promotionSeeds) && card.promotionSeeds.length) {
+            init.roster.promotions = card.promotionSeeds.map(seed => {
+                const sid = slugifyClass(seed.name);
+                return {
+                    id: `prom_${sid}`,
+                    name: seed.name,
+                    classId: sid,
+                    kind: 'promotion',
+                    condition: seed.condition || '',
+                    brief: seed.brief || '',
+                    status: 'available',
+                    fromClassId: init.activeClassId,
+                };
+            });
+        }
         return {
             state: init,
             codex: {
-                [init.activeClassId]: buildFallbackClassCard(init.activeClassName),
+                [init.activeClassId]: card,
             },
             lastToasts: [],
         };
@@ -42,6 +58,9 @@ export const classSystemModule = {
 
         const requireCapstone = Boolean(ctx.config?.classSystem?.requireCapstone);
         const allowLewdClasses = Boolean(ctx.config?.classSystem?.allowLewdClasses);
+        const masterySpeed = Number(ctx.config?.classSystem?.masterySpeed || 1);
+        const level = Number(ctx.level || 1);
+        root.appliedNarrativeMsgIds = Array.isArray(root.appliedNarrativeMsgIds) ? root.appliedNarrativeMsgIds : [];
 
         if (delta.upsertCard && delta.upsertCard.name) {
             const id = delta.upsertCard.id || slugifyClass(delta.upsertCard.name);
@@ -92,11 +111,22 @@ export const classSystemModule = {
         }
 
         if (Array.isArray(delta.events)) {
+            const msgKey = delta.msgUid ? String(delta.msgUid) : '';
+            const isClerk = ctx.source === 'clerk';
             for (const ev of delta.events) {
-                const res = applyClassEvent(root.state, ev, { requireCapstone, allowLewdClasses, codex: root.codex });
+                // Dedupe: if inline narrator annotation already awarded mastery for this message, skip Clerk's duplicate
+                if (isClerk && ev.type === 'mastery_progress' && msgKey && root.appliedNarrativeMsgIds.includes(msgKey)) {
+                    notes.push(`Skipped duplicate Clerk mastery tick for ${msgKey}`);
+                    continue;
+                }
+                const res = applyClassEvent(root.state, ev, { requireCapstone, allowLewdClasses, masterySpeed, level, codex: root.codex });
                 root.state = res.state;
                 toasts.push(...(res.toasts || []));
                 applied.push(`Class event: ${ev.type}`);
+                if (!isClerk && ev.type === 'mastery_progress' && msgKey && !root.appliedNarrativeMsgIds.includes(msgKey)) {
+                    root.appliedNarrativeMsgIds.push(msgKey);
+                    if (root.appliedNarrativeMsgIds.length > 30) root.appliedNarrativeMsgIds = root.appliedNarrativeMsgIds.slice(-30);
+                }
             }
         }
 
@@ -118,14 +148,14 @@ export const classSystemModule = {
         }
 
         if (delta.combatTick) {
-            const res = applyCombatMasteryTick(root.state, { ...delta.combatTick, requireCapstone });
+            const res = applyCombatMasteryTick(root.state, { ...delta.combatTick, requireCapstone, masterySpeed, level, codex: root.codex });
             root.state = res.state;
             toasts.push(...res.toasts);
             if (res.awarded > 0) applied.push(`Combat mastery +${res.awarded}`);
         }
 
         if (delta.levelUpTick) {
-            const res = applyMasteryTick(root.state, CLASS_MASTERY_TICK_AMOUNTS.levelUp, { requireCapstone, reason: 'Level Up' });
+            const res = applyMasteryTick(root.state, CLASS_MASTERY_TICK_AMOUNTS.levelUp, { requireCapstone, masterySpeed, level, codex: root.codex, reason: 'Level Up' });
             root.state = res.state;
             toasts.push(...res.toasts);
             applied.push(`Level-up mastery +${CLASS_MASTERY_TICK_AMOUNTS.levelUp}`);

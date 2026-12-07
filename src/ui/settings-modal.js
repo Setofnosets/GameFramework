@@ -237,9 +237,20 @@ export function createSettingsModalController(runtime) {
                         </label>
                     `).join('')}
                 </div>
-                <div class="gf-section-label">Custom Schema Trackers</div>
+                <div class="gf-section-label">Custom & Dynamic Plot-Spawned Trackers</div>
+                <label class="gf-toggle-row">
+                    <input id="gf-ct-dyn" type="checkbox" ${cfg.customTrackers?.dynamicEnabled ? 'checked' : ''} />
+                    <span>Enable Dynamic Plot-Spawned Trackers (Clerk auto-spawns & retires Temporary/Permanent trackers)</span>
+                </label>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row"><label>Max Dynamic Temporary Trackers (N)</label><input id="gf-ct-maxtemp" type="number" class="gf-input" min="1" max="12" value="${cfg.customTrackers?.maxTemporary ?? 4}" /></div>
+                    <div class="gf-form-row"><label>Max Dynamic Permanent Trackers (N)</label><input id="gf-ct-maxperm" type="number" class="gf-input" min="1" max="12" value="${cfg.customTrackers?.maxPermanent ?? 4}" /></div>
+                </div>
+                <div class="gf-chips" style="margin-bottom:6px;">
+                    <button type="button" id="gf-open-ct-builder" class="gf-btn gf-btn-primary">✎ Open Visual Tracker Builder & Templates</button>
+                </div>
                 <div class="gf-form-inline">
-                    <input id="gf-new-ct-name" type="text" class="gf-input" placeholder="Tracker name (e.g. Sanity, Gold)" />
+                    <input id="gf-new-ct-name" type="text" class="gf-input" placeholder="Quick text tracker name (e.g. Sanity, Gold)" />
                     <button type="button" id="gf-add-ct" class="gf-btn">Add Text Tracker</button>
                 </div>
                 <div class="gf-list">
@@ -257,6 +268,10 @@ export function createSettingsModalController(runtime) {
                     t.bonds.packs = [...set];
                 }));
             });
+            body.querySelector('#gf-ct-dyn')?.addEventListener('change', e => mutate('trackers', t => { t.customTrackers.dynamicEnabled = e.target.checked; }));
+            body.querySelector('#gf-ct-maxtemp')?.addEventListener('change', e => mutate('trackers', t => { t.customTrackers.maxTemporary = Math.max(1, Number(e.target.value) || 4); }));
+            body.querySelector('#gf-ct-maxperm')?.addEventListener('change', e => mutate('trackers', t => { t.customTrackers.maxPermanent = Math.max(1, Number(e.target.value) || 4); }));
+            body.querySelector('#gf-open-ct-builder')?.addEventListener('click', () => openCustomTrackerEditor(runtime));
             body.querySelector('#gf-add-ct').addEventListener('click', () => {
                 const name = body.querySelector('#gf-new-ct-name').value.trim();
                 if (!name) return;
@@ -455,6 +470,12 @@ export function createSettingsModalController(runtime) {
                     <label class="gf-toggle-row"><input id="gf-cs-widget" type="checkbox" ${cfg.classSystem?.floatingWidget ? 'checked' : ''} /><span>Show Floating Class Mini-Widget</span></label>
                     <label class="gf-toggle-row"><input id="gf-cs-inline" type="checkbox" ${cfg.classSystem?.parseInlineAnnotations ? 'checked' : ''} /><span>Also Parse Inline *(Class ...)* Annotations</span></label>
                 </div>
+                <div class="gf-form-row">
+                    <label>Class Mastery Speed Multiplier</label>
+                    <select id="gf-cs-speed" class="gf-input">
+                        ${[0.5, 1, 1.5, 2].map(v => `<option value="${v}" ${(cfg.classSystem?.masterySpeed ?? 1) === v ? 'selected' : ''}>${v}x${v === 1 ? ' (Combat-Multihog Default)' : ''}</option>`).join('')}
+                    </select>
+                </div>
                 <div class="gf-form-grid">
                     <div class="gf-form-row"><label>Lorebook Max Activations</label><input id="gf-lore-max" type="number" class="gf-input" min="2" max="30" value="${cfg.lorebook?.maxActivations ?? 12}" /></div>
                     <div class="gf-form-row"><label>World Progression Interval (hrs)</label><input id="gf-wp-hrs" type="number" class="gf-input" min="1" max="168" value="${cfg.worldProgression?.intervalHours ?? 24}" /></div>
@@ -487,6 +508,7 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-cs-sandbox').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), sandboxBypass: e.target.checked }; }));
             body.querySelector('#gf-cs-widget').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), floatingWidget: e.target.checked }; }));
             body.querySelector('#gf-cs-inline').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), parseInlineAnnotations: e.target.checked }; }));
+            body.querySelector('#gf-cs-speed')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), masterySpeed: Number(e.target.value) || 1 }; }));
             return;
         }
 

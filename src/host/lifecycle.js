@@ -315,7 +315,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             store.recordUserEdit('classSystem', {
                 delta: {
                     combatTick: {
-                        tier: 'soldier',
+                        enemies: outcome.enemies || [],
                         outcome: outcome.outcome,
                         skillUses: outcome.classSkillUses || 0,
                         observing: outcome.pcObserving,

@@ -179,6 +179,26 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
             postBind = tab.bind;
         } else {
             const activeCard = codex[st.activeClassId] || buildFallbackClassCard(st.activeClassName, runtime.getActiveSchema());
+            const effectivePromotions = (st.roster?.promotions?.length)
+                ? st.roster.promotions
+                : (activeCard?.promotionSeeds || []).map(seed => {
+                    const sid = slugifyClass(seed.name);
+                    return {
+                        id: `prom_${sid}`,
+                        name: seed.name,
+                        classId: sid,
+                        kind: 'promotion',
+                        condition: seed.condition || '',
+                        brief: seed.brief || '',
+                        status: 'available',
+                        fromClassId: st.activeClassId,
+                    };
+                });
+            const effectiveRoster = {
+                promotions: effectivePromotions,
+                hybrids: st.roster?.hybrids || [],
+                discoverables: st.roster?.discoverables || [],
+            };
             const loadout = computeActiveClassLoadout(st, codex);
             const inCombat = Boolean(runtime.getActiveCombat());
             const inspectedCard = inspected ? (codex[inspected.classId] || buildFallbackClassCard(inspected.name, runtime.getActiveSchema())) : null;
@@ -331,9 +351,9 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     </div>
                 `}
 
-                ${renderRosterBucket('Promotions', st.roster?.promotions, 'promotion')}
-                ${renderRosterBucket('Hybrids', st.roster?.hybrids, 'hybrid')}
-                ${renderRosterBucket('Discoverables', st.roster?.discoverables, 'discoverable')}
+                ${renderRosterBucket('Promotions', effectiveRoster.promotions, 'promotion')}
+                ${renderRosterBucket('Hybrids', effectiveRoster.hybrids, 'hybrid')}
+                ${renderRosterBucket('Discoverables', effectiveRoster.discoverables, 'discoverable')}
 
                 ${pastClasses.length ? `
                     <div class="gf-section-label">Past Classes (${pastClasses.length})</div>
@@ -514,7 +534,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 });
                 root.querySelectorAll('.gf-preview-btn').forEach(b => b.addEventListener('click', () => {
                     const bucket = b.dataset.kind === 'promotion' ? 'promotions' : b.dataset.kind === 'hybrid' ? 'hybrids' : 'discoverables';
-                    const item = st.roster[bucket][Number(b.dataset.idx)];
+                    const item = effectiveRoster[bucket][Number(b.dataset.idx)];
                     if (!item) return;
                     inspectClass({ name: item.name, classId: item.classId || slugifyClass(item.name), kind: b.dataset.kind, item });
                 }));
@@ -568,12 +588,12 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 }));
                 root.querySelectorAll('.gf-pin-amb').forEach(b => b.addEventListener('click', () => {
                     const bucket = b.dataset.kind === 'promotion' ? 'promotions' : b.dataset.kind === 'hybrid' ? 'hybrids' : 'discoverables';
-                    const item = st.roster[bucket][Number(b.dataset.idx)];
+                    const item = effectiveRoster[bucket][Number(b.dataset.idx)];
                     if (item) pinWithAiSteps(item.name, b.dataset.kind, item.condition || '');
                 }));
                 root.querySelectorAll('.gf-trans-btn').forEach(b => b.addEventListener('click', () => {
                     const bucket = b.dataset.kind === 'promotion' ? 'promotions' : b.dataset.kind === 'hybrid' ? 'hybrids' : 'discoverables';
-                    const item = st.roster[bucket][Number(b.dataset.idx)];
+                    const item = effectiveRoster[bucket][Number(b.dataset.idx)];
                     if (!item) return;
                     const gate = evaluateClassTransitionEligibility(st, { ...item, kind: b.dataset.kind }, { inCombat, sandboxBypass });
                     if (!gate.allowed) return;

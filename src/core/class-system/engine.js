@@ -285,6 +285,37 @@ export function buildFallbackClassCard(className = 'Warrior', schema = null) {
 
     const t = templates[archetype] || templates.general;
 
+    const promotionTemplates = {
+        martial: [
+            { name: `Vanguard`, condition: `Master ${name} (100/100) and hold the line in a decisive battle.`, brief: `Armored frontline juggernaut who shields allies and breaks enemy formations.` },
+            { name: `Blademaster`, condition: `Master ${name} (100/100) and defeat a skilled rival in single combat.`, brief: `Peerless weapon virtuoso with lethal precision and counter-stances.` },
+            { name: `Warlord`, condition: `Master ${name} (100/100) and lead allies to victory against superior numbers.`, brief: `Commanding battlefield tactician whose presence rallies and empowers the party.` },
+        ],
+        caster: [
+            { name: `Archmage`, condition: `Master ${name} (100/100) and complete a grand arcane ritual.`, brief: `Supreme master of high-tier spellcraft and mana manipulation.` },
+            { name: `Spellweaver`, condition: `Master ${name} (100/100) and weave dual-aspect magic in battle.`, brief: `Fluid arcane specialist who bends spell geometry and countermagic.` },
+        ],
+        skirmisher: [
+            { name: `Shadowblade`, condition: `Master ${name} (100/100) and eliminate a high-value target unseen.`, brief: `Lethal ambusher who strikes from darkness and vanishes before retaliation.` },
+            { name: `Phantom`, condition: `Master ${name} (100/100) and complete a perilous infiltration unscathed.`, brief: `Untouchable infiltrator with uncanny reflexes and misdirection.` },
+        ],
+        support: [
+            { name: `High Cleric`, condition: `Master ${name} (100/100) and save an ally or sanctuary from ruin.`, brief: `Radiant miracle-worker capable of turning the tide through restoration and wards.` },
+            { name: `Templar`, condition: `Master ${name} (100/100) and uphold your oath in a trial of faith.`, brief: `Armored champion blending protective blessings with resolute martial strikes.` },
+        ],
+        lewd: [
+            { name: `Sovereign`, condition: `Master ${name} (100/100) and claim dominance over a worthy rival.`, brief: `Commanding apex of allure, composure, and intimate authority.` },
+            { name: `Enchantress`, condition: `Master ${name} (100/100) and captivate an entire room with effortless grace.`, brief: `Beguiling virtuoso who disarms foes with charm and subtle suggestion.` },
+        ],
+        general: [
+            { name: `High ${name}`, condition: `Master ${name} (100/100) and overcome a worthy trial.`, brief: `Ascended evolution of ${name} with amplified ${archetype} arts.` },
+            { name: `${name} Master`, condition: `Master ${name} (100/100) and prove unmatched craft in the field.`, brief: `Peerless paragon who elevates ${name} techniques to legendary heights.` },
+        ],
+    };
+
+    const promoSeeds = (promotionTemplates[archetype] || promotionTemplates.general)
+        .filter(p => slugifyClass(p.name) !== id);
+
     return {
         id,
         name,
@@ -323,9 +354,7 @@ export function buildFallbackClassCard(className = 'Warrior', schema = null) {
                 capstoneTrial: t.mastered.trial,
             },
         },
-        promotionSeeds: [
-            { name: `High ${name}`, condition: `Master ${name} (100/100) and overcome a worthy trial.`, brief: `Ascended evolution of ${name} with amplified ${archetype} arts.` },
-        ],
+        promotionSeeds: promoSeeds,
     };
 }
 
@@ -457,16 +486,94 @@ export function buildFallbackAmbitionSteps(targetName, kind = 'discoverable', co
     return steps;
 }
 
-export function applyMasteryTick(prevState, amount = 5, { requireCapstone = false, reason = '' } = {}) {
+const ENEMY_TIER_RANK = { minion: 0, soldier: 1, elite: 2, boss: 3, legendary: 4 };
+
+export function resolveHighestEnemyTier(outcomeSummary = {}) {
+    const direct = String(outcomeSummary?.highestEnemyTier || outcomeSummary?.tier || '').trim().toLowerCase();
+    if (direct in ENEMY_TIER_RANK && !Array.isArray(outcomeSummary?.enemies)) return direct;
+
+    let best = '';
+    const consider = (rawTier, isBoss = false) => {
+        const tok = String(rawTier || '').trim().toLowerCase();
+        const res = tok in ENEMY_TIER_RANK ? tok : (isBoss ? 'boss' : '');
+        if (!res) return;
+        if (!best || ENEMY_TIER_RANK[res] > ENEMY_TIER_RANK[best]) best = res;
+    };
+
+    if (Array.isArray(outcomeSummary?.enemyTiers)) {
+        for (const t of outcomeSummary.enemyTiers) consider(t);
+    }
+    if (Array.isArray(outcomeSummary?.enemies)) {
+        for (const e of outcomeSummary.enemies) {
+            consider(e?.tier || e?.bossMeta?.tier, Boolean(e?.isBoss || e?.bossMeta));
+        }
+    }
+    return best || (direct in ENEMY_TIER_RANK ? direct : 'soldier');
+}
+
+export function evaluateAmbitionStatus(state, { level = 1 } = {}) {
+    if (!state?.ambition || !Array.isArray(state.ambition.steps)) return state?.ambition || null;
+    const masteredCount = Object.values(state.history || {}).filter(h => h.mastered).length;
+    for (const step of state.ambition.steps) {
+        if (step.type !== 'mechanical' || !step.rule) continue;
+        const r = step.rule;
+        if (r.kind === 'mastery') {
+            const cid = r.classId ? slugifyClass(r.classId) : state.activeClassId;
+            const cur = cid === state.activeClassId ? (state.mastery || 0) : (state.history?.[cid]?.mastery || 0);
+            step.done = cur >= (Number(r.min) || 100);
+        } else if (r.kind === 'level') {
+            step.done = (Number(level) || 1) >= (Number(r.min) || 1);
+        } else if (r.kind === 'mastered_count') {
+            step.done = masteredCount >= (Number(r.min) || 1);
+        } else if (r.kind === 'has_class') {
+            const cid = slugifyClass(r.classId || '');
+            step.done = cid === state.activeClassId || Boolean(state.history?.[cid]);
+        }
+    }
+    if (state.ambition.steps.length && state.ambition.steps.every(s => s.done)) {
+        state.ambition.status = 'ready';
+    }
+    return state.ambition;
+}
+
+function resolveMasteryAmount(amount) {
+    if (typeof amount === 'string') {
+        const l = amount.trim().toLowerCase();
+        if (l === 'minor') return CLASS_MASTERY_TICK_AMOUNTS.minor;
+        if (l === 'moderate') return CLASS_MASTERY_TICK_AMOUNTS.moderate;
+        if (l === 'major') return CLASS_MASTERY_TICK_AMOUNTS.major;
+    }
+    const n = Number(amount);
+    return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
+export function applyMasteryTick(prevState, amount = 5, {
+    requireCapstone = false,
+    reason = '',
+    masterySpeed = 1,
+    narrativeCap = false,
+    level = 1,
+    codex = null,
+} = {}) {
     const state = deepClone(prevState);
     const hist = state.history[state.activeClassId];
     const alreadyMastered = Boolean(hist?.mastered || hist?.capstoneUnlocked);
     const oldTier = state.tier;
-    const clamped = clampMastery((state.mastery || 0) + Number(amount || 0), {
+    const oldTierIdx = tierIndex(oldTier);
+
+    let rawDelta = resolveMasteryAmount(amount);
+    if (narrativeCap && rawDelta > CLASS_MASTERY_TICK_AMOUNTS.major) {
+        rawDelta = CLASS_MASTERY_TICK_AMOUNTS.major;
+    }
+    const speed = Math.max(0.25, Math.min(4, Number(masterySpeed) || 1));
+    const scaledDelta = rawDelta > 0 ? Math.max(1, Math.round(rawDelta * speed)) : rawDelta;
+
+    const clamped = clampMastery((state.mastery || 0) + scaledDelta, {
         requireCapstone,
         capstoneCompleted: alreadyMastered,
     });
 
+    const actualDelta = clamped.mastery - (state.mastery || 0);
     state.mastery = clamped.mastery;
     state.tier = clamped.tier;
     state.capstonePending = clamped.capstonePending;
@@ -476,12 +583,34 @@ export function applyMasteryTick(prevState, amount = 5, { requireCapstone = fals
         if (state.mastery >= 100) hist.mastered = true;
     }
 
+    if (actualDelta !== 0 || scaledDelta !== 0) {
+        state.recentEvents = Array.isArray(state.recentEvents) ? state.recentEvents : [];
+        state.recentEvents.push({
+            type: state.mastery >= 100 && !alreadyMastered ? 'mastery_achieved' : 'mastery_tick',
+            classId: state.activeClassId,
+            className: state.activeClassName,
+            delta: actualDelta,
+            mastery: state.mastery,
+            tier: state.tier,
+            reason: String(reason || '').slice(0, 200),
+            at: Date.now(),
+        });
+        if (state.recentEvents.length > 20) state.recentEvents = state.recentEvents.slice(-20);
+    }
+
+    evaluateAmbitionStatus(state, { level });
+
     const toasts = [];
-    if (amount > 0) toasts.push({ level: 'info', text: `${state.activeClassName} Mastery +${amount} (${state.mastery}/100)${reason ? ` — ${reason}` : ''}` });
-    if (state.tier !== oldTier) toasts.push({ level: 'success', text: `${state.activeClassName} reached ${state.tier.toUpperCase()} tier!` });
+    if (scaledDelta > 0) toasts.push({ level: 'info', text: `${state.activeClassName} Mastery +${scaledDelta} (${state.mastery}/100)${reason ? ` — ${reason}` : ''}` });
+    const newTierIdx = tierIndex(state.tier);
+    if (newTierIdx > oldTierIdx) {
+        const card = codex?.[state.activeClassId];
+        const unlockedSkill = card?.unlocks?.[state.tier]?.skill?.name;
+        toasts.push({ level: 'success', text: `${state.activeClassName} reached ${state.tier.toUpperCase()} tier!${unlockedSkill ? ` Unlocked: ${unlockedSkill}` : ''}` });
+    }
     if (state.capstonePending) toasts.push({ level: 'warning', text: `${state.activeClassName} at 99/100 — Capstone Trial pending!` });
 
-    return { state, toasts };
+    return { state, toasts, delta: actualDelta };
 }
 
 export function completeCapstoneTrial(prevState) {
@@ -501,14 +630,21 @@ export function completeCapstoneTrial(prevState) {
 }
 
 export function applyCombatMasteryTick(prevState, {
-    tier = 'soldier',
+    tier = '',
+    highestEnemyTier = '',
+    enemies = null,
+    enemyTiers = null,
     outcome = 'victory',
     skillUses = 0,
+    classSkillUses = null,
     observing = false,
     defected = false,
     requireCapstone = false,
+    masterySpeed = 1,
+    level = 1,
+    codex = null,
 } = {}) {
-    if (observing || defected || outcome === 'defected' || outcome === 'cancelled') {
+    if (observing || defected || outcome === 'defected' || outcome === 'cancelled' || outcome === 'aborted') {
         return { state: deepClone(prevState), awarded: 0, toasts: [] };
     }
     const baseMap = {
@@ -518,15 +654,19 @@ export function applyCombatMasteryTick(prevState, {
         boss: CLASS_MASTERY_TICK_AMOUNTS.combatBoss,
         legendary: CLASS_MASTERY_TICK_AMOUNTS.combatLegendary,
     };
-    let base = baseMap[String(tier || 'soldier').toLowerCase()] || CLASS_MASTERY_TICK_AMOUNTS.combatSoldier;
-    if (outcome !== 'victory') base = Math.max(2, Math.floor(base * 0.5));
+    const resolvedTier = resolveHighestEnemyTier({ tier, highestEnemyTier, enemies, enemyTiers });
+    let base = baseMap[resolvedTier] || CLASS_MASTERY_TICK_AMOUNTS.combatSoldier;
+    const isVictory = outcome === 'victory' || outcome === 'won' || outcome === 'win';
+    if (!isVictory) base = Math.max(2, Math.floor(base * 0.5));
+    const uses = Math.max(0, Number(classSkillUses ?? skillUses) || 0);
     const skillBonus = Math.min(
         CLASS_MASTERY_TICK_AMOUNTS.skillUseEncounterCap,
-        Math.max(0, Number(skillUses) || 0) * CLASS_MASTERY_TICK_AMOUNTS.skillUse
+        uses * CLASS_MASTERY_TICK_AMOUNTS.skillUse
     );
     const total = base + skillBonus;
-    const res = applyMasteryTick(prevState, total, { requireCapstone, reason: `Combat (${outcome})` });
-    return { ...res, awarded: total };
+    const reason = `Combat ${outcome} (${resolvedTier}) +${base}${skillBonus > 0 ? `, class skills +${skillBonus}` : ''}`;
+    const res = applyMasteryTick(prevState, total, { requireCapstone, reason, masterySpeed, level, codex });
+    return { ...res, awarded: Math.round(total * (Number(masterySpeed) || 1)), enemyTier: resolvedTier, combatTick: base, skillUseTick: skillBonus };
 }
 
 export function evaluateClassTransitionEligibility(state, item = {}, { inCombat = false, sandboxBypass = false } = {}) {
@@ -761,11 +901,29 @@ export function computeActiveClassLoadout(state, codex = {}) {
     };
 }
 
-export function mergeDiscoveredOptions(prevState, { discoverables = [], hybrids = [], allowLewdClasses = false } = {}) {
+export function mergeDiscoveredOptions(prevState, { promotions = [], discoverables = [], hybrids = [], allowLewdClasses = false } = {}) {
     const state = deepClone(prevState);
     let added = 0;
 
     const isBlocked = (name) => !allowLewdClasses && LEWD_DISCOVERY_RE.test(String(name || ''));
+
+    state.roster.promotions = state.roster.promotions || [];
+    for (const p of promotions || []) {
+        if (!p?.name || isBlocked(p.name)) continue;
+        const cid = slugifyClass(p.name);
+        if (cid === state.activeClassId || state.roster.promotions.some(x => slugifyClass(x.name) === cid)) continue;
+        state.roster.promotions.push({
+            id: `prom_${cid}`,
+            name: String(p.name).trim(),
+            classId: cid,
+            kind: 'promotion',
+            condition: String(p.condition || `Master ${state.activeClassName} (100/100).`),
+            brief: String(p.brief || ''),
+            status: 'available',
+            fromClassId: state.activeClassId,
+        });
+        added++;
+    }
 
     for (const d of discoverables || []) {
         if (!d?.name || isBlocked(d.name)) continue;
@@ -804,13 +962,20 @@ export function mergeDiscoveredOptions(prevState, { discoverables = [], hybrids 
 /**
  * Applies any of the 13 class events (from Clerk JSON or inline narrator annotations).
  */
-export function applyClassEvent(prevState, ev, { requireCapstone = false, allowLewdClasses = false, codex = {} } = {}) {
+export function applyClassEvent(prevState, ev, { requireCapstone = false, allowLewdClasses = false, masterySpeed = 1, level = 1, codex = {} } = {}) {
     if (!ev || !ev.type) return { state: prevState, toasts: [] };
     let state = deepClone(prevState);
     const toasts = [];
 
     if (ev.type === 'mastery_progress') {
-        return applyMasteryTick(state, ev.amount || CLASS_MASTERY_TICK_AMOUNTS.minor, { requireCapstone, reason: ev.reason });
+        return applyMasteryTick(state, ev.amount || CLASS_MASTERY_TICK_AMOUNTS.minor, {
+            requireCapstone,
+            reason: ev.reason,
+            masterySpeed,
+            narrativeCap: true,
+            level,
+            codex,
+        });
     }
     if (ev.type === 'mastery_achieved') {
         return completeCapstoneTrial(state);

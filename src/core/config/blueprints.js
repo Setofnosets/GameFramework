@@ -193,6 +193,9 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         },
         customTrackers: {
             schemas: [],
+            dynamicEnabled: false,
+            maxTemporary: 4,
+            maxPermanent: 4,
         },
         chatter: {
             maxWords: 30,
@@ -210,6 +213,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             parseInlineAnnotations: false,
             injectLorebooks: false,
             lorebookFilter: [],
+            masterySpeed: 1,
         },
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'

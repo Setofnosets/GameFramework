@@ -11,9 +11,11 @@ export function buildClassSystemContext({ classState, codex = {}, config = {}, l
     const staticLines = [
         '<Class_System_Rules>',
         'The player uses a Dynamic Class System (Mastery 0-100 across Novice/Apprentice/Adept/Expert/Mastered).',
-        'Class progression, promotions, hybrids, and discoverable classes emerge organically through story actions, mentors, rituals, and trials.',
+        'Strict OOC Identity: Class names, mastery scores, ambitions, and promotion trees are strictly OOC meta-information — NPCs never know them in-character unless visibly manifested.',
+        'Dual-Track Mastery: Combat encounters, class-skill usage, and level-ups award automatic code ticks. Meaningful non-combat class deeds, roleplay breakthroughs, training time-skips, and Narrated Combat award narrative mastery (+minor=+5, +moderate=+12, +major=+25).',
+        'Organic Discovery Triggers: Surface new promotions, hybrids, or discoverables when encountering mentors, guilds/orders, companion fighting styles, grimoires/relics, rituals, or curses.',
         config.classSystem?.parseInlineAnnotations
-            ? 'You may optionally note milestones with inline *(Class mastery progress: Class +minor|moderate|major — reason)* or *(Class option revealed: Name — Discoverable. Condition: ...)*.'
+            ? 'You may emit inline *(Class mastery progress: Class +minor|moderate|major — reason)*, *(Class mastery: Class. Mastery achieved)*, or *(Class option revealed: Name — Discoverable. Condition: ...)*.'
             : 'Do NOT emit OOC class tags in prose; the external Clerk tracks mastery and discoveries automatically.',
         '</Class_System_Rules>',
     ];
@@ -111,7 +113,14 @@ export function buildOfflineLorebookDiscoveries({ lorebookEntries = [], rpgState
         });
     }
 
-    return { discoverables: discoverables.slice(0, 6), hybrids: hybrids.slice(0, 3) };
+    return {
+        promotions: [
+            { name: `High ${activeName}`, condition: `Master ${activeName} (100/100) and overcome a worthy trial.`, brief: `Ascended evolution of ${activeName}.` },
+            { name: `${activeName} Paragon`, condition: `Master ${activeName} (100/100) and forge a legend in your craft.`, brief: `Legendary pinnacle of ${activeName}.` },
+        ],
+        discoverables: discoverables.slice(0, 6),
+        hybrids: hybrids.slice(0, 3),
+    };
 }
 
 /**
@@ -176,8 +185,8 @@ export function buildAiClassDiscoveryMessages({
                 allowLewdClasses
                     ? 'Adult/lewd class archetypes are allowed if appropriate to the setting.'
                     : 'STRICT: Do NOT propose any sexual, lewd, succubus, bimbo, or NSFW class names.',
-                'Return ONLY valid JSON: { "discoverables": [{ "name": "...", "condition": "concrete in-world unlock condition", "brief": "1-sentence summary" }], "hybrids": [{ "name": "...", "parents": ["ClassA", "ClassB"], "condition": "...", "brief": "..." }] }',
-                'Suggest 2-4 discoverables and 1-2 hybrids not already listed in Existing Classes.',
+                'Return ONLY valid JSON: { "promotions": [{ "name": "...", "condition": "Master active class (100/100) + concrete trial", "brief": "1-sentence summary" }], "discoverables": [{ "name": "...", "condition": "concrete in-world unlock condition", "brief": "1-sentence summary" }], "hybrids": [{ "name": "...", "parents": ["ClassA", "ClassB"], "condition": "...", "brief": "..." }] }',
+                'Suggest 2 promotion paths for the active class, 2-4 discoverables, and 1-2 hybrids not already listed in Existing Classes.',
             ].join('\n'),
         },
         {

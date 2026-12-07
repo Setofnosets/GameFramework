@@ -129,11 +129,12 @@ export async function discoverClassesBroadly({
             });
             const raw = await sendLlmRequest({ profileId, messages, maxTokens });
             const parsed = parseClerkResponse(raw);
-            if (parsed.ok && (Array.isArray(parsed.updates?.discoverables) || Array.isArray(parsed.updates?.hybrids))) {
+            if (parsed.ok && (Array.isArray(parsed.updates?.promotions) || Array.isArray(parsed.updates?.discoverables) || Array.isArray(parsed.updates?.hybrids))) {
+                const prom = (parsed.updates.promotions || []).filter(p => p?.name);
                 const disc = (parsed.updates.discoverables || []).filter(d => d?.name);
                 const hyb = (parsed.updates.hybrids || []).filter(h => h?.name);
-                if (disc.length || hyb.length) {
-                    return { discoverables: disc, hybrids: hyb, source: 'ai' };
+                if (prom.length || disc.length || hyb.length) {
+                    return { promotions: prom, discoverables: disc, hybrids: hyb, source: 'ai' };
                 }
             }
         } catch { /* fall through to offline miner */ }
