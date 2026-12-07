@@ -33,6 +33,8 @@ export function openRulesetBuilder({ runtime, onApply }) {
                 <div class="gf-modal-header">
                     <strong>⚙ Stat Sheet & Ruleset Customizer — ${esc(draft.name)}</strong>
                     <div class="gf-header-right">
+                        <button type="button" class="gf-btn-xs gf-rb-import">⬆ Import JSON</button>
+                        <button type="button" class="gf-btn-xs gf-rb-export">⬇ Export JSON</button>
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-rb-save">Save & Apply System</button>
                         <button type="button" class="gf-icon-btn gf-rb-close">✕</button>
                     </div>
@@ -93,6 +95,30 @@ export function openRulesetBuilder({ runtime, onApply }) {
         `;
 
         backdrop.querySelector('.gf-rb-close').addEventListener('click', () => backdrop.remove());
+        backdrop.querySelector('.gf-rb-export')?.addEventListener('click', () => {
+            const json = JSON.stringify(normalizeCustomRuleset(draft), null, 2);
+            const blob = new Blob([json], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${draft.id || 'ruleset'}.ruleset.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+        backdrop.querySelector('.gf-rb-import')?.addEventListener('click', () => {
+            const inp = document.createElement('input');
+            inp.type = 'file';
+            inp.accept = '.json,application/json';
+            inp.addEventListener('change', async () => {
+                const file = inp.files?.[0];
+                if (!file) return;
+                try {
+                    draft = normalizeCustomRuleset(JSON.parse(await file.text()));
+                    render();
+                } catch (err) { window.alert(`Invalid ruleset JSON: ${err.message}`); }
+            });
+            inp.click();
+        });
         backdrop.querySelector('.gf-rb-save').addEventListener('click', () => {
             const norm = normalizeCustomRuleset(draft);
             onApply?.(norm);

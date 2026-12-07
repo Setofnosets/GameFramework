@@ -13,7 +13,7 @@ import { TIME_FORMATS } from '../core/time/clock.js';
 import { CYOA_SLOT_TYPES } from '../core/prompt/cyoa.js';
 import { STORY_CONFIG_PRESETS, STORY_CONFIG_FIELDS, WRITING_STYLES, scanChatSlop, addCustomBannedPhrase, removeCustomBannedPhrase } from '../modules/writing-craft.js';
 import { RULESET_PACKS } from '../core/rulesets/rulesets.js';
-import { detectScriptCollisions } from '../core/scripting/script-schema.js';
+import { detectScriptCollisions, importScriptJson, exportScriptJson } from '../core/scripting/script-schema.js';
 import { openScriptStudio } from './script-studio.js';
 import { openRulesetBuilder } from './ruleset-builder.js';
 import { openClassCodexModal } from './class-codex.js';
@@ -519,7 +519,9 @@ export function createSettingsModalController(runtime) {
             body.innerHTML = `
                 <div class="gf-chips">
                     <button type="button" id="gf-new-script" class="gf-btn gf-btn-primary">+ Open Script Studio</button>
+                    <button type="button" id="gf-import-script-file" class="gf-btn">⬆ Import .script.json (GF / Multihog)</button>
                     <button type="button" id="gf-import-mvu" class="gf-btn">🎮 Import Active Card (MVU)</button>
+                    <button type="button" id="gf-open-cart-sc" class="gf-btn">📦 Export / Import Hub</button>
                 </div>
                 ${collisions.length ? `<div class="gf-card" style="border-color:var(--gf-warn);">${collisions.map(c => `<div>⚠ ${esc(c)}</div>`).join('')}</div>` : ''}
                 <div class="gf-section-label">Script Library (${lib.length})</div>
@@ -554,6 +556,22 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-new-script').addEventListener('click', () => {
                 openScriptStudio({ runtime, onSave: (s) => saveScriptToLib(s) });
             });
+            body.querySelector('#gf-import-script-file')?.addEventListener('click', () => {
+                const inp = document.createElement('input');
+                inp.type = 'file';
+                inp.accept = '.json,.script.json,application/json';
+                inp.addEventListener('change', async () => {
+                    const file = inp.files?.[0];
+                    if (!file) return;
+                    const res = importScriptJson(await file.text());
+                    if (!res.ok) { window.alert(res.error); return; }
+                    mutate('scripts', t => {
+                        t.scripts = { ...(t.scripts || {}), library: [...(t.scripts?.library || []).filter(x => x.id !== res.script.id), res.script] };
+                    });
+                });
+                inp.click();
+            });
+            body.querySelector('#gf-open-cart-sc')?.addEventListener('click', () => openCartridgeModal(runtime));
             body.querySelector('#gf-import-mvu').addEventListener('click', () => {
                 const res = runtime.importActiveMvuCard();
                 if (res.ok && res.script) saveScriptToLib(res.script);

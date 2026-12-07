@@ -3,7 +3,10 @@
  * Pure JS — zero DOM/SillyTavern dependencies.
  */
 
+import { MY_SUCCUBUS_COMPANION_SCRIPT } from './succubus-companion-script.js';
+
 export const SCRIPT_TEMPLATES = {
+    succubus_companion: MY_SUCCUBUS_COMPANION_SCRIPT,
     declarative_companion: {
         name: 'Declarative EventPack Companion',
         icon: '✨',

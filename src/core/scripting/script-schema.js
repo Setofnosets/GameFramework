@@ -15,23 +15,30 @@ export function normalizeScriptDef(raw = {}) {
     const name = String(raw.name || 'Untitled Script').trim() || 'Untitled Script';
     const id = String(raw.id || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'script');
     const safeToolSuffix = name.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32) || 'Custom';
-    const language = ['declarative', 'javascript', 'python'].includes(raw.language)
-        ? raw.language
-        : (raw.code ? 'javascript' : 'declarative');
+    const rawLang = String(raw.language || raw.lang || '').trim().toLowerCase();
+    const language = (rawLang === 'declarative')
+        ? 'declarative'
+        : (rawLang === 'python' || rawLang === 'py')
+            ? 'python'
+            : (rawLang === 'javascript' || rawLang === 'js' || raw.code)
+                ? 'javascript'
+                : 'declarative';
 
     return {
         id,
         name,
         icon: String(raw.icon || '⚙'),
+        description: String(raw.description || ''),
         language,
         scope: ['global', 'character', 'chat'].includes(raw.scope) ? raw.scope : 'global',
         enabled: raw.enabled !== false,
         boundCharacters: Array.isArray(raw.boundCharacters) ? raw.boundCharacters.map(String) : [],
         commandPrefix: String(raw.commandPrefix || '').trim(),
-        stripCommand: Boolean(raw.stripCommand),
+        stripCommand: Boolean(raw.stripCommand ?? raw.stripCommandFromPrompt),
         toolEnabled: Boolean(raw.toolEnabled),
         toolName: String(raw.toolName || `Script_${safeToolSuffix}`),
-        actions: Array.isArray(raw.actions) ? raw.actions : [],
+        toolDescription: String(raw.toolDescription || ''),
+        actions: Array.isArray(raw.actions) ? raw.actions : (Array.isArray(raw.toolActions) ? raw.toolActions : []),
         gmPrompt: String(raw.gmPrompt || ''),
         portraitUrl: sanitizePortraitUrl(raw.portraitUrl),
         // Tier 1 Declarative
@@ -46,24 +53,66 @@ export function normalizeScriptDef(raw = {}) {
 }
 
 /**
- * Parses `!prefix <action> [rest]` from a user message.
+ * Exports a GameFramework script definition to a portable `.script.json` string.
+ */
+export function exportScriptJson(scriptDef) {
+    const norm = normalizeScriptDef(scriptDef);
+    return JSON.stringify({
+        format: 'GameFramework.Script',
+        schemaVersion: 2,
+        ...norm,
+    }, null, 2);
+}
+
+/**
+ * Imports a `.script.json` string or object (auto-adapts Combat-Multihog & GameFramework scripts).
+ */
+export function importScriptJson(raw) {
+    let parsed = raw;
+    if (typeof raw === 'string') {
+        try {
+            parsed = JSON.parse(raw);
+        } catch (err) {
+            return { ok: false, script: null, adaptedFrom: null, error: `Invalid script JSON: ${err.message}` };
+        }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { ok: false, script: null, adaptedFrom: null, error: 'Script JSON must be an object.' };
+    }
+    const isMultihog = Boolean(parsed.lang || parsed.toolActions || parsed.stripCommandFromPrompt !== undefined || parsed.trackerTag);
+    const script = normalizeScriptDef(parsed);
+    return {
+        ok: true,
+        script,
+        adaptedFrom: isMultihog ? 'combat-multihog' : 'gameframework',
+        error: null,
+    };
+}
+
+/**
+ * Parses `!prefix <action>[:] [rest]` from a user message.
+ * Returns both GameFramework (`action`, `argsText`) and Combat-Multihog (`subcommand`, `rawArgs`) aliases.
  */
 export function parseCommandInvocation(userText, commandPrefix) {
     const prefix = String(commandPrefix || '').trim();
     if (!prefix) return null;
     const lines = String(userText || '').split('\n');
     const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`^\\s*${escaped}(?:\\s+(\\S+))?(?:\\s+(.*))?$`, 'i');
+    const re = new RegExp(`^\\s*${escaped}(?:\\s+([^\\s:]+):?)?(?:\\s+(.*))?$`, 'i');
 
     for (let i = 0; i < lines.length; i++) {
         const m = lines[i].match(re);
         if (m) {
+            const action = (m[1] || 'status').trim().toLowerCase();
+            const argsText = (m[2] || '').trim();
             return {
                 lineIndex: i,
                 rawLine: lines[i],
                 prefix,
-                action: (m[1] || 'status').trim().toLowerCase(),
-                argsText: (m[2] || '').trim(),
+                action,
+                argsText,
+                subcommand: action,
+                rawArgs: argsText,
             };
         }
     }

@@ -13,6 +13,9 @@ import {
     validateCartridge,
     applyCartridgeSelective,
 } from '../core/config/cartridges.js';
+import { importScriptJson } from '../core/scripting/script-schema.js';
+import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
+import { updateScopedConfig } from '../host/storage.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -168,8 +171,9 @@ export function openCartridgeModal(runtime = {}) {
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="gf-btn gf-cart-export">Export Cartridge JSON</button>
                 <button type="button" class="gf-btn gf-cart-copy">Copy JSON</button>
-                <button type="button" class="gf-btn gf-cart-download">Download .json</button>
-                <button type="button" class="gf-btn gf-cart-import">Import Selected Groups</button>
+                <button type="button" class="gf-btn gf-cart-download">⬇ Download .json</button>
+                <button type="button" class="gf-btn gf-cart-upload">⬆ Upload .json File</button>
+                <button type="button" class="gf-btn gf-btn-primary gf-cart-import">Import (Auto-Detect)</button>
             </div>
             <div class="gf-cart-status gf-muted-sm"></div>
             <textarea class="gf-input gf-cart-json" rows="10" placeholder="Cartridge JSON appears here on export, or paste a cartridge JSON to import..."></textarea>
@@ -190,6 +194,9 @@ export function openCartridgeModal(runtime = {}) {
             name: body.querySelector('.gf-cart-name')?.value || 'Game Cartridge',
             description: body.querySelector('.gf-cart-desc')?.value || '',
             config: cfg,
+            classCodex: runtime.store?.getState?.('classSystem')?.codex || null,
+            skillRegistry: runtime.store?.getState?.('skills') || null,
+            scripts: cfg.scripts || null,
             groups,
         });
         jsonEl.value = JSON.stringify(cart, null, 2);
@@ -219,22 +226,87 @@ export function openCartridgeModal(runtime = {}) {
         statusEl.textContent = `Downloaded ${a.download}`;
     });
 
+    body.querySelector('.gf-cart-upload')?.addEventListener('click', () => {
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = '.json,.script.json,.cartridge.json,application/json';
+        inp.addEventListener('change', async () => {
+            const file = inp.files?.[0];
+            if (!file) return;
+            jsonEl.value = await file.text();
+            statusEl.textContent = `Loaded "${file.name}". Click "Import (Auto-Detect)" to apply.`;
+        });
+        inp.click();
+    });
+
     body.querySelector('.gf-cart-import')?.addEventListener('click', () => {
         const raw = jsonEl.value.trim();
-        const check = validateCartridge(raw);
+        if (!raw) return;
+        let parsed;
+        try { parsed = JSON.parse(raw); } catch (err) { statusEl.textContent = `Invalid JSON: ${err.message}`; return; }
+        const charKey = runtime.getCharKey?.() || 'default';
+
+        // 1. Auto-detect standalone Script JSON (GameFramework or Combat-Multihog)
+        if (!parsed.payload && (parsed.code || parsed.eventPacks || parsed.lang || parsed.toolActions || parsed.format === 'GameFramework.Script')) {
+            const res = importScriptJson(parsed);
+            if (!res.ok) { statusEl.textContent = res.error; return; }
+            updateScopedConfig('scripts', charKey, t => {
+                t.scripts = { ...(t.scripts || {}), library: [...(t.scripts?.library || []).filter(x => x.id !== res.script.id), res.script] };
+            });
+            runtime.refreshAllUi?.();
+            statusEl.textContent = `Imported script "${res.script.name}" (adapted from ${res.adaptedFrom}).`;
+            return;
+        }
+
+        // 2. Auto-detect standalone Ruleset / GameSystem JSON
+        if (!parsed.payload && Array.isArray(parsed.attributes)) {
+            const schema = normalizeCustomRuleset(parsed);
+            updateScopedConfig('rpgCombat', charKey, t => {
+                t.rpg = { ...(t.rpg || {}), rulesetId: schema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [schema.id]: schema } };
+            });
+            runtime.store?.recordUserEdit?.('rpgSheet', { delta: { applySchema: schema }, summary: `Imported ruleset ${schema.name}` });
+            runtime.refreshAllUi?.();
+            statusEl.textContent = `Imported RPG System "${schema.name}".`;
+            return;
+        }
+
+        // 3. GameFramework Cartridge bundle
+        const check = validateCartridge(parsed);
         if (!check.ok) {
             statusEl.textContent = `Validation failed: ${check.error}`;
             return;
         }
-        const cfg = runtime.getConfig?.() || {};
         const selected = getSelectedGroups();
-        const applied = applyCartridgeSelective(cfg, check.cartridge, selected);
+        const applied = applyCartridgeSelective(runtime.getConfig?.() || {}, check.cartridge, selected);
         if (!applied.ok) {
             statusEl.textContent = `Import failed: ${applied.error}`;
             return;
         }
-        runtime.saveConfig?.(applied.config);
-        runtime.onUpdated?.();
+        for (const g of applied.appliedGroups) {
+            const slice = check.cartridge.payload[g];
+            if (!slice) continue;
+            if (g === 'blueprints' || g === 'trackers' || g === 'writing' || g === 'rpgCombat') {
+                updateScopedConfig(g, charKey, t => { Object.assign(t, slice); });
+            } else if (g === 'scripts') {
+                updateScopedConfig('scripts', charKey, t => {
+                    const incomingLib = Array.isArray(slice.library) ? slice.library : (Array.isArray(slice) ? slice : []);
+                    const existing = t.scripts?.library || [];
+                    const merged = [...existing];
+                    for (const sc of incomingLib) {
+                        const norm = importScriptJson(sc);
+                        if (!norm.ok) continue;
+                        const idx = merged.findIndex(x => x.id === norm.script.id);
+                        if (idx >= 0) merged[idx] = norm.script; else merged.push(norm.script);
+                    }
+                    t.scripts = { ...(t.scripts || {}), ...(Array.isArray(slice) ? {} : slice), library: merged };
+                });
+            } else if (g === 'classCodex') {
+                runtime.store?.recordUserEdit?.('classSystem', { delta: { hydrateCards: slice }, summary: 'Imported Class Codex from cartridge' });
+            } else if (g === 'skillRegistry') {
+                runtime.store?.recordUserEdit?.('skills', { delta: { importJson: slice, force: true }, summary: 'Imported Skill Registry from cartridge' });
+            }
+        }
+        runtime.refreshAllUi?.();
         statusEl.textContent = `Imported ${applied.appliedGroups.length} group(s): ${applied.appliedGroups.join(', ')}`;
     });
 

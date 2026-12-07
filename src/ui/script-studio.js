@@ -6,7 +6,7 @@
  * 4. Live Simulator (!command + elapsed hours + live Custom HUD preview)
  */
 
-import { normalizeScriptDef } from '../core/scripting/script-schema.js';
+import { normalizeScriptDef, exportScriptJson, importScriptJson } from '../core/scripting/script-schema.js';
 import { SCRIPT_TEMPLATES } from '../core/scripting/script-templates.js';
 import { initializeScriptState, runScriptBeforeGenerate } from '../core/scripting/script-engine.js';
 import { renderCustomCardHud } from './custom-hud-renderer.js';
@@ -35,6 +35,8 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                 <div class="gf-modal-header">
                     <strong>Script Studio — ${esc(draft.icon)} ${esc(draft.name)}</strong>
                     <div class="gf-header-right">
+                        <button type="button" class="gf-btn-xs gf-st-import">⬆ Import .script.json</button>
+                        <button type="button" class="gf-btn-xs gf-st-export">⬇ Export .script.json</button>
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-st-save">Save Script</button>
                         <button type="button" class="gf-icon-btn gf-st-close">✕</button>
                     </div>
@@ -50,6 +52,32 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
         `;
 
         backdrop.querySelector('.gf-st-close').addEventListener('click', () => backdrop.remove());
+        backdrop.querySelector('.gf-st-export')?.addEventListener('click', () => {
+            const json = exportScriptJson(draft);
+            const blob = new Blob([json], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${draft.id || 'script'}.script.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            navigator.clipboard?.writeText(json).catch(() => {});
+        });
+        backdrop.querySelector('.gf-st-import')?.addEventListener('click', () => {
+            const inp = document.createElement('input');
+            inp.type = 'file';
+            inp.accept = '.json,.script.json,application/json';
+            inp.addEventListener('change', async () => {
+                const file = inp.files?.[0];
+                if (!file) return;
+                const text = await file.text();
+                const res = importScriptJson(text);
+                if (!res.ok) { window.alert(res.error); return; }
+                draft = res.script;
+                render();
+            });
+            inp.click();
+        });
         backdrop.querySelector('.gf-st-save').addEventListener('click', () => {
             const normalized = normalizeScriptDef(draft);
             onSave?.(normalized);
@@ -80,6 +108,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                         </select>
                     </div>
                     <div class="gf-form-row"><label>Command Prefix (e.g. !comp)</label><input id="st-prefix" class="gf-input" value="${esc(draft.commandPrefix)}" /></div>
+                    <div class="gf-form-row" style="grid-column:1 / -1;"><label>Bound Characters (comma-separated, for Character-Bound scope)</label><input id="st-bound" class="gf-input" value="${esc((draft.boundCharacters || []).join(', '))}" placeholder="e.g. My Succubus Companion" /></div>
                 </div>
                 <label class="gf-toggle-row"><input id="st-strip" type="checkbox" ${draft.stripCommand ? 'checked' : ''} /><span>Strip raw !command line from prompt</span></label>
                 <label class="gf-toggle-row"><input id="st-tool" type="checkbox" ${draft.toolEnabled ? 'checked' : ''} /><span>Register Narrator Tool (${esc(draft.toolName)})</span></label>
@@ -89,6 +118,9 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
             body.querySelector('#st-lang').addEventListener('change', e => { draft.language = e.target.value; });
             body.querySelector('#st-scope').addEventListener('change', e => { draft.scope = e.target.value; });
             body.querySelector('#st-prefix').addEventListener('change', e => { draft.commandPrefix = e.target.value; });
+            body.querySelector('#st-bound')?.addEventListener('change', e => {
+                draft.boundCharacters = e.target.value.split(',').map(x => x.trim()).filter(Boolean);
+            });
             body.querySelector('#st-strip').addEventListener('change', e => { draft.stripCommand = e.target.checked; });
             body.querySelector('#st-tool').addEventListener('change', e => { draft.toolEnabled = e.target.checked; });
             body.querySelector('#st-gm').addEventListener('change', e => { draft.gmPrompt = e.target.value; });

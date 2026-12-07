@@ -35,15 +35,26 @@ export function exportCartridge({
         : [...CARTRIDGE_GROUPS];
 
     const payload = {};
+    const pickKeys = (obj, keys) => {
+        const out = {};
+        for (const k of keys) {
+            if (obj?.[k] !== undefined) out[k] = deepClone(obj[k]);
+        }
+        return Object.keys(out).length ? out : undefined;
+    };
     for (const g of selected) {
-        if (g === 'blueprints' && config?.blueprints !== undefined) {
-            payload.blueprints = deepClone(config.blueprints);
-        } else if (g === 'trackers' && config?.trackers !== undefined) {
-            payload.trackers = deepClone(config.trackers);
-        } else if (g === 'writing' && config?.writing !== undefined) {
-            payload.writing = deepClone(config.writing);
-        } else if (g === 'rpgCombat' && config?.rpgCombat !== undefined) {
-            payload.rpgCombat = deepClone(config.rpgCombat);
+        if (g === 'blueprints') {
+            const val = config?.blueprints !== undefined ? deepClone(config.blueprints) : pickKeys(config, ['blueprintId', 'modules', 'tokenBudget']);
+            if (val !== undefined) payload.blueprints = val;
+        } else if (g === 'trackers') {
+            const val = config?.trackers !== undefined ? deepClone(config.trackers) : pickKeys(config, ['world', 'bonds', 'notebook', 'npcs', 'customTrackers', 'chatter']);
+            if (val !== undefined) payload.trackers = val;
+        } else if (g === 'writing') {
+            const val = config?.writing !== undefined ? deepClone(config.writing) : pickKeys(config, ['writingCraft', 'cyoa']);
+            if (val !== undefined) payload.writing = val;
+        } else if (g === 'rpgCombat') {
+            const val = config?.rpgCombat !== undefined ? deepClone(config.rpgCombat) : pickKeys(config, ['diceStrictness', 'rpg', 'classSystem', 'combat', 'lorebook', 'worldProgression']);
+            if (val !== undefined) payload.rpgCombat = val;
         } else if (g === 'classCodex') {
             const val = classCodex ?? config?.classCodex;
             if (val !== undefined && val !== null) payload.classCodex = deepClone(val);
@@ -128,17 +139,46 @@ export function applyCartridgeSelective(targetConfig = {}, rawCartridge, selecte
     const skippedGroups = [];
     const extras = {};
 
+    const GROUP_TOP_LEVEL_KEYS = {
+        blueprints: ['blueprintId', 'modules', 'tokenBudget'],
+        trackers: ['world', 'bonds', 'notebook', 'npcs', 'customTrackers', 'chatter'],
+        writing: ['writingCraft', 'cyoa'],
+        rpgCombat: ['diceStrictness', 'rpg', 'classSystem', 'combat', 'lorebook', 'worldProgression'],
+    };
+
     for (const group of wanted) {
         if (check.cartridge.payload[group] === undefined) {
             skippedGroups.push(group);
             continue;
         }
         const value = deepClone(check.cartridge.payload[group]);
-        if (['blueprints', 'trackers', 'writing', 'rpgCombat'].includes(group)) {
-            nextConfig[group] = value;
+        if (GROUP_TOP_LEVEL_KEYS[group]) {
+            const topKeys = GROUP_TOP_LEVEL_KEYS[group];
+            const isPlainObj = value && typeof value === 'object' && !Array.isArray(value);
+            const hasTopKeys = isPlainObj && topKeys.some(k => value[k] !== undefined);
+            if (hasTopKeys) {
+                for (const k of topKeys) {
+                    if (value[k] === undefined) continue;
+                    if (value[k] && typeof value[k] === 'object' && !Array.isArray(value[k])) {
+                        nextConfig[k] = { ...(nextConfig[k] || {}), ...value[k] };
+                    } else {
+                        nextConfig[k] = value[k];
+                    }
+                }
+                if (targetConfig && targetConfig[group] !== undefined) {
+                    nextConfig[group] = value;
+                }
+            } else {
+                nextConfig[group] = value;
+            }
         } else {
             // classCodex, skillRegistry, scripts live both in extras and optionally on config
-            nextConfig[group] = value;
+            if (group === 'scripts' && value && typeof value === 'object' && !Array.isArray(value)) {
+                const scriptsObj = (value.scripts && typeof value.scripts === 'object') ? value.scripts : value;
+                nextConfig.scripts = { ...(nextConfig.scripts || {}), ...scriptsObj };
+            } else {
+                nextConfig[group] = value;
+            }
             extras[group] = value;
         }
         appliedGroups.push(group);

@@ -49,6 +49,7 @@ export async function runScriptBeforeGenerate({
     userText = '',
     worldTime = '',
     elapsedHours = 0,
+    dayChanged = false,
     otherScripts = {},
     ledger = null,
     opts = {},
@@ -58,6 +59,7 @@ export async function runScriptBeforeGenerate({
     let portraitUrl = scriptState?.portraitUrl || script.portraitUrl || '';
     const logs = [];
     const injections = [];
+    let appendMarkdown = '';
     let stripCommand = false;
     let error = null;
 
@@ -66,7 +68,18 @@ export async function runScriptBeforeGenerate({
         ledger.recordPreTurn(script.id, command.action, { argsText: command.argsText });
     }
 
-    const ctx = { userText, command, worldTime, elapsedHours, otherScripts };
+    const ctx = {
+        userText,
+        command,
+        worldTime,
+        elapsedHours,
+        time: {
+            deltaMinutes: Math.max(0, Math.round((Number(elapsedHours) || 0) * 60)),
+            dayChanged: Boolean(dayChanged),
+            worldTime,
+        },
+        otherScripts,
+    };
 
     // Tier 2 hook
     if (script.language !== 'declarative' && script.code?.trim()) {
@@ -79,6 +92,10 @@ export async function runScriptBeforeGenerate({
             if (res.result.promptInjection) injections.push(String(res.result.promptInjection));
             if (res.result.stripCommand) stripCommand = true;
             if (res.result.portraitUrl) portraitUrl = sanitizePortraitUrl(res.result.portraitUrl);
+            if (res.result.appendMarkdown) {
+                appendMarkdown = String(res.result.appendMarkdown);
+                ledger?.addAppendMarkdown?.(appendMarkdown);
+            }
         }
     }
 
@@ -97,6 +114,7 @@ export async function runScriptBeforeGenerate({
         command,
         stripCommand,
         promptInjection: injections.join('\n'),
+        appendMarkdown,
         logs,
         error,
     };
@@ -176,6 +194,7 @@ export async function runScriptAfterGenerate({
     opts = {},
 }) {
     let data = deepClone(scriptState?.data || {});
+    let portraitUrl = scriptState?.portraitUrl || script.portraitUrl || '';
     let appendMarkdown = '';
     const logs = [];
     let error = null;
@@ -189,6 +208,7 @@ export async function runScriptAfterGenerate({
         if (!res.ok) error = res.error;
         else if (res.result && typeof res.result === 'object') {
             if (res.result.state && typeof res.result.state === 'object') data = res.result.state;
+            if (res.result.portraitUrl) portraitUrl = sanitizePortraitUrl(res.result.portraitUrl);
             if (res.result.appendMarkdown) {
                 appendMarkdown = String(res.result.appendMarkdown);
                 ledger?.addAppendMarkdown(appendMarkdown);
@@ -197,7 +217,7 @@ export async function runScriptAfterGenerate({
     }
 
     return {
-        state: { ...(scriptState || {}), data, lastError: error, updatedAt: Date.now() },
+        state: { ...(scriptState || {}), data, portraitUrl, lastError: error, updatedAt: Date.now() },
         appendMarkdown,
         logs,
         error,

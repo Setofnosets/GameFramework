@@ -17,12 +17,26 @@ export function resolveHudLayout(layout, data = {}, ctx = {}) {
                 .map(w => {
                     const value = w.path ? getPathValue(data, w.path) : w.value;
                     const max = w.maxPath ? Number(getPathValue(data, w.maxPath)) : (w.max !== undefined ? Number(w.max) : 100);
+                    let color = w.color || '';
+                    if (Array.isArray(w.colorThresholds) && Number.isFinite(Number(value))) {
+                        const num = Number(value);
+                        for (const th of w.colorThresholds) {
+                            if (th.gte !== undefined && num >= th.gte) { color = th.color; break; }
+                            if (th.lte !== undefined && num <= th.lte) { color = th.color; break; }
+                        }
+                    }
                     return {
                         type: w.type || 'stat',
                         label: String(w.label || ''),
                         value,
                         max: Number.isFinite(max) && max > 0 ? max : 100,
+                        color,
                         command: w.command ? String(w.command) : '',
+                        direct: Boolean(w.direct),
+                        placeholder: w.placeholder ? String(w.placeholder) : '',
+                        buttonLabel: w.buttonLabel ? String(w.buttonLabel) : 'Apply',
+                        buttons: Array.isArray(w.buttons) ? w.buttons : [],
+                        tooltip: w.tooltip && typeof w.tooltip === 'object' ? w.tooltip : null,
                         spoiler: Boolean(w.spoiler),
                     };
                 });

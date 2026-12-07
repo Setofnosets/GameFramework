@@ -713,11 +713,22 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 return container;
             }
             for (const script of active) {
-                const stData = scriptStates[script.id]?.data || {};
+                const stObj = scriptStates[script.id] || {};
                 const card = renderCustomCardHud({
                     script,
-                    stateData: stData,
-                    onCommand: (cmd) => runtime.runScriptCommand(script.id, cmd),
+                    stateData: stObj.data || {},
+                    portraitUrl: stObj.portraitUrl || script.portraitUrl || '',
+                    onCommand: (cmd) => {
+                        const ta = document.getElementById('send_textarea');
+                        if (ta) {
+                            ta.value = cmd;
+                            ta.dispatchEvent(new Event('input', { bubbles: true }));
+                            ta.focus();
+                        } else {
+                            runtime.runScriptDirectCommand?.(script.id, cmd);
+                        }
+                    },
+                    onDirectCommand: (cmd) => runtime.runScriptDirectCommand?.(script.id, cmd),
                 });
                 container.appendChild(card);
             }

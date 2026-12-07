@@ -63,6 +63,7 @@ import {
 import { createMapArchitectController } from './map-architect.js';
 import { createVisualsController } from './visuals.js';
 import { createCompanionController } from './companion.js';
+import { diffTimeHours } from '../core/time/clock.js';
 import { createTurnLedger } from '../core/scripting/turn-ledger.js';
 import {
     runScriptBeforeGenerate,
@@ -98,6 +99,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
     let lastXray = null;
     let lastSentBondKeys = [];
+    let lastScriptWorldTime = loadChatRuntimeSlot('lastScriptWorldTime', '');
     let activeCombat = loadChatRuntimeSlot('activeCombat', null);
     let activeLewdCombat = loadChatRuntimeSlot('activeLewdCombat', null);
     let pendingCombatOutcome = loadChatRuntimeSlot('pendingCombatOutcome', null);
@@ -403,12 +405,28 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             const userText = String(lastUser?.mes || '');
             const allStates = store.getState('scripts')?.states || {};
             const batchStates = {};
+            const curWorldTime = store.getState('world')?.time || '';
+            let elapsedHours = 0;
+            let dayChanged = false;
+            if (curWorldTime && lastScriptWorldTime && curWorldTime !== lastScriptWorldTime) {
+                const diff = diffTimeHours(lastScriptWorldTime, curWorldTime);
+                if (diff !== null && diff > 0) elapsedHours = diff;
+                const d1 = String(lastScriptWorldTime).match(/day\s*(\d+)/i)?.[1];
+                const d2 = String(curWorldTime).match(/day\s*(\d+)/i)?.[1];
+                if (d1 && d2 && d1 !== d2) dayChanged = true;
+            }
+            if (curWorldTime) {
+                lastScriptWorldTime = curWorldTime;
+                saveChatRuntimeSlot('lastScriptWorldTime', curWorldTime);
+            }
             for (const script of active) {
                 const res = await runScriptBeforeGenerate({
                     script,
                     scriptState: allStates[script.id],
                     userText,
-                    worldTime: store.getState('world')?.time || '',
+                    worldTime: curWorldTime,
+                    elapsedHours,
+                    dayChanged,
                     ledger: activeTurnLedger,
                     opts: { pyodideBaseUrl: config.scripts?.pyodideBaseUrl },
                 });
@@ -629,6 +647,26 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         finishLewdCombat,
         getActiveScripts,
         runScriptCommand,
+        runScriptDirectCommand: async (scriptId, commandText) => {
+            const cfg = getConfig();
+            const script = getActiveScripts().find(s => s.id === scriptId);
+            if (!script) return null;
+            const curState = store.getState('scripts')?.states?.[script.id];
+            const res = await runScriptBeforeGenerate({
+                script,
+                scriptState: curState,
+                userText: commandText,
+                worldTime: store.getState('world')?.time || '',
+                opts: { pyodideBaseUrl: cfg.scripts?.pyodideBaseUrl },
+            });
+            store.recordUserEdit('scripts', {
+                delta: { batchStates: { [script.id]: res.state } },
+                summary: `HUD action: ${commandText}`,
+            });
+            if (res.promptInjection) pendingScriptEvents.push(res.promptInjection);
+            refreshAllUi();
+            return res;
+        },
         invokeScriptTool,
         importActiveMvuCard,
         draftScriptWithAi: (opts) => draftScriptWithAi({
