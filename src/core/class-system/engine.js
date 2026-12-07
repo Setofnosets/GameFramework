@@ -1,0 +1,901 @@
+/**
+ * Pure Dynamic Class System Engine (ported from Combat-Multihog PRs #30-#35).
+ * - Mastery 0-100 across 5 tiers + optional Capstone Gate (99/100)
+ * - Dual-track mastery ticks (narrative, combat tier + skill uses, level-up)
+ * - Permanent Mastered Capstones + Shelved Inactive Skills + Bounded Accuracy (+2 save / +3 skill)
+ * - Forced Class Arcs (prior trait suppression + escape-hybrid exception)
+ * - Living Roster (promotions / hybrids / discoverables) + Pinned Ambition Checklists + Transition Gating
+ * - Schema-aware 6-archetype Fallback Class Card Compiler
+ * Pure JS — zero DOM/SillyTavern dependencies.
+ */
+
+import { deepClone } from '../store/json-patch.js';
+import {
+    CLASS_SYSTEM_VERSION,
+    CLASS_MASTERY_TIERS,
+    CLASS_MASTERY_TICK_AMOUNTS,
+    CLASS_MAX_CUMULATIVE_SAVE_BONUS,
+    CLASS_MAX_CUMULATIVE_SKILL_BONUS,
+    LEWD_DISCOVERY_RE,
+    FORCED_SUPPRESS_RE,
+} from './constants.js';
+
+export function slugifyClass(name) {
+    return String(name || 'adventurer')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '') || 'adventurer';
+}
+
+export function tierForMastery(mastery = 0) {
+    const m = Math.max(0, Math.min(100, Math.round(Number(mastery) || 0)));
+    for (const t of CLASS_MASTERY_TIERS) {
+        if (m >= t.min && m <= t.max) return t.id;
+    }
+    return 'novice';
+}
+
+export function tierIndex(tierId) {
+    const idx = CLASS_MASTERY_TIERS.findIndex(t => t.id === tierId);
+    return idx === -1 ? 0 : idx;
+}
+
+export function clampMastery(value, { requireCapstone = false, capstoneCompleted = false } = {}) {
+    const raw = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    if (requireCapstone && !capstoneCompleted && raw >= 100) {
+        return { mastery: 99, tier: 'expert', capstonePending: true };
+    }
+    return { mastery: raw, tier: tierForMastery(raw), capstonePending: false };
+}
+
+export function createEmptyClassState(initialClassName = 'Warrior') {
+    const id = slugifyClass(initialClassName);
+    return {
+        version: CLASS_SYSTEM_VERSION,
+        activeClassId: id,
+        activeClassName: String(initialClassName || 'Warrior'),
+        mastery: 0,
+        tier: 'novice',
+        capstonePending: false,
+        history: {
+            [id]: {
+                classId: id,
+                name: String(initialClassName || 'Warrior'),
+                mastery: 0,
+                mastered: false,
+                capstoneUnlocked: false,
+                suppressed: false,
+                suppressedBy: null,
+                kind: 'base',
+            },
+        },
+        roster: {
+            promotions: [],
+            hybrids: [],
+            discoverables: [],
+        },
+        ambition: null,
+        forcedArc: null,
+        recentEvents: [],
+    };
+}
+
+/**
+ * Schema-aware 6-archetype offline fallback Class Card compiler.
+ * Dynamically maps primaryStats, favoredSaves, and tier bonuses to the active RpgSystemSchema!
+ */
+export function buildFallbackClassCard(className = 'Warrior', schema = null) {
+    const name = String(className || 'Warrior').trim();
+    const id = slugifyClass(name);
+    const lower = name.toLowerCase();
+    const attrs = (schema?.attributes || [{ id: 'STR' }, { id: 'DEX' }, { id: 'INT' }]).map(a => typeof a === 'string' ? a : a.id);
+    const saves = (schema?.saves || [{ id: 'fort' }, { id: 'ref' }, { id: 'will' }]).map(s => typeof s === 'string' ? s : s.id);
+    const skillPool = Array.isArray(schema?.skills) && schema.skills.length ? schema.skills : ['Athletics', 'Perception', 'Persuasion'];
+
+    let archetype = 'general';
+    if (/\b(mage|wizard|arcanist|sorcerer|warlock|necromancer|sage|netrunner)\b/.test(lower)) archetype = 'caster';
+    else if (/\b(rogue|assassin|thief|ranger|scout|ninja|shadow)\b/.test(lower)) archetype = 'skirmisher';
+    else if (/\b(cleric|priest|healer|bard|paladin|druid|shaman)\b/.test(lower)) archetype = 'support';
+    else if (LEWD_DISCOVERY_RE.test(lower)) archetype = 'lewd';
+    else if (/\b(warrior|knight|fighter|barbarian|berserker|samurai|swordsman|cultivator)\b/.test(lower)) archetype = 'martial';
+
+    const primaryStats = archetype === 'caster'
+        ? [schema?.roles?.casterStat || attrs[0], attrs[1] || attrs[0]].filter(Boolean)
+        : archetype === 'skirmisher'
+            ? [schema?.roles?.rangedStat || attrs[1] || attrs[0], attrs[0]].filter(Boolean)
+            : [schema?.roles?.meleeStat || attrs[0], schema?.roles?.hpStat || attrs[1] || attrs[0]].filter(Boolean);
+
+    const favoredSaves = [saves[0], saves[1] || saves[0]].filter(Boolean);
+    const sigSkill = skillPool[0] || 'Athletics';
+    const secSkill = skillPool[1] || sigSkill;
+    const pStat = primaryStats[0] || 'STR';
+    const fSave = favoredSaves[0] || 'fort';
+
+    const templates = {
+        martial: {
+            novice: {
+                name: `${name}'s Stance`, category: 'Passive',
+                description: `Disciplined battlefield posture honed through relentless drill as a ${name}.`,
+                effect: `Passive: +1 to melee attack rolls and ${pStat}-based combat maneuvers while standing ground.`,
+            },
+            apprentice: {
+                name: `${name}'s Cleave`, category: 'Active', uses: 2, maxUses: 2,
+                description: `A sweeping martial strike that punishes clustered foes and breaks enemy guards.`,
+                effect: `Action (2/encounter): Deal +1d6 weapon damage and push target 5 ft or cleave an adjacent foe.`,
+            },
+            adept: {
+                name: `${name}'s War Surge`, category: 'Active', uses: 1, maxUses: 1,
+                description: `Channel adrenaline and sheer grit to press the offensive through pain.`,
+                effect: `Bonus Action (1/encounter): Gain temporary HP equal to 1d8 + ${pStat} mod and +2 to next attack.`,
+            },
+            expert: {
+                name: `${name}'s Bulwark`, category: 'Utility', uses: 1, maxUses: 1,
+                description: `Read incoming blows a heartbeat before they land and turn lethal force aside.`,
+                effect: `Reaction (1/encounter): Reduce incoming damage by half and gain +2 AC until your next turn.`,
+            },
+            mastered: {
+                name: `${name} Paragon [Capstone]`, category: 'Capstone',
+                description: `Permanent martial supremacy forged by mastering every facet of ${name}.`,
+                effect: `Permanent Capstone: Once per encounter, turn a missed attack into a hit or auto-succeed a ${fSave.toUpperCase()} save.`,
+                trial: `Defeat a worthy champion or hold the line against overwhelming odds as a ${name}.`,
+            },
+        },
+        caster: {
+            novice: {
+                name: `${name}'s Attunement`, category: 'Passive',
+                description: `Keen sensitivity to ambient mana, ley currents, and subtle weaves of power.`,
+                effect: `Passive: +1 to ${pStat}-based spellcasting checks and detect active magic within 30 ft.`,
+            },
+            apprentice: {
+                name: `${name}'s Bolt`, category: 'Active', uses: 2, maxUses: 2,
+                description: `Condense raw energy into a focused arcane discharge tailored to your school.`,
+                effect: `Action (2/encounter): Ranged spell attack dealing 2d6 + ${pStat} mod damage (ignores cover).`,
+            },
+            adept: {
+                name: `${name}'s Overchannel`, category: 'Active', uses: 1, maxUses: 1,
+                description: `Push a spell beyond its safe weave to maximize its destructive or controlling impact.`,
+                effect: `Free Action (1/encounter): Empower your next spell (+2 Spell DC or +2d6 bonus damage).`,
+            },
+            expert: {
+                name: `${name}'s Ward`, category: 'Utility', uses: 1, maxUses: 1,
+                description: `Snap a shimmering geometric barrier into existence to unravel hostile magic.`,
+                effect: `Reaction (1/encounter): Grant +3 to a saving throw or absorb 15 points of magical damage.`,
+            },
+            mastered: {
+                name: `${name} Archon [Capstone]`, category: 'Capstone',
+                description: `Permanent arcane transcendence retained even when walking other paths.`,
+                effect: `Permanent Capstone: Recover 1 spent spell slot (up to L2) on short rest and +1 Spell DC.`,
+                trial: `Weave a defining ritual or outduel a rival arcanist to prove mastery of ${name}.`,
+            },
+        },
+        skirmisher: {
+            novice: {
+                name: `${name}'s Footwork`, category: 'Passive',
+                description: `Fluid, deceptive movement that slips past guards and exploits blind spots.`,
+                effect: `Passive: +1 to initiative and ${pStat}-based evasion or stealth checks.`,
+            },
+            apprentice: {
+                name: `${name}'s Ambush`, category: 'Active', uses: 2, maxUses: 2,
+                description: `Exploit a momentary opening to drive a precision strike into a vital point.`,
+                effect: `Action (2/encounter): Deal +2d6 precision damage against flanked, surprised, or debuffed foes.`,
+            },
+            adept: {
+                name: `${name}'s Shadowstep`, category: 'Active', uses: 1, maxUses: 1,
+                description: `Vanish from the enemy's sightline and reappear in an advantageous firing or flanking lane.`,
+                effect: `Bonus Action (1/encounter): Reposition between front/back rows without provoking and gain advantage on next attack.`,
+            },
+            expert: {
+                name: `${name}'s Evasion`, category: 'Utility', uses: 1, maxUses: 1,
+                description: `Twist away from area blasts and lethal traps with uncanny reflexes.`,
+                effect: `Reaction (1/encounter): Negate damage from an AoE or trap on a successful ${fSave.toUpperCase()} save (half on fail).`,
+            },
+            mastered: {
+                name: `${name} Phantom [Capstone]`, category: 'Capstone',
+                description: `Permanent lethal precision and untraceable poise carried across all classes.`,
+                effect: `Permanent Capstone: Critical hit range expands by 1 (19-20) and +2 to first strike each encounter.`,
+                trial: `Execute a high-stakes infiltration or felled-target contract without faltering as a ${name}.`,
+            },
+        },
+        support: {
+            novice: {
+                name: `${name}'s Grace`, category: 'Passive',
+                description: `A steadying presence that bolsters allies' resolve and mends minor wounds.`,
+                effect: `Passive: +1 to healing/buff potency and ${pStat}-based social or restorative checks.`,
+            },
+            apprentice: {
+                name: `${name}'s Benediction`, category: 'Active', uses: 2, maxUses: 2,
+                description: `Invoke soothing light, song, or oath-bound vitality to restore an ally.`,
+                effect: `Action (2/encounter): Restore 2d6 + ${pStat} mod HP or Willpower to an ally and clear 1 minor debuff.`,
+            },
+            adept: {
+                name: `${name}'s Rallying Aura`, category: 'Active', uses: 1, maxUses: 1,
+                description: `Project a wave of courage that steadies the entire party under pressure.`,
+                effect: `Bonus Action (1/encounter): All allies gain +2 to attacks and saving throws for 2 rounds.`,
+            },
+            expert: {
+                name: `${name}'s Aegis`, category: 'Utility', uses: 1, maxUses: 1,
+                description: `Interpose a protective blessing at the exact instant an ally would fall.`,
+                effect: `Reaction (1/encounter): Prevent an ally from dropping below 1 HP and grant them +2 AC for 1 round.`,
+            },
+            mastered: {
+                name: `${name} Luminary [Capstone]`, category: 'Capstone',
+                description: `Permanent beacon of resilience and devotion retained across all future classes.`,
+                effect: `Permanent Capstone: Allies within your party gain +1 to all saving throws against fear and despair.`,
+                trial: `Save an ally or community from ruin through sacrifice and steadfast grace as a ${name}.`,
+            },
+        },
+        lewd: {
+            novice: {
+                name: `${name}'s Allure`, category: 'Passive',
+                description: `Magnetic poise and sensual awareness that unsettles guarded opponents.`,
+                effect: `Passive: +1 to seduction, composure, and Willpower-targeting checks.`,
+            },
+            apprentice: {
+                name: `${name}'s Tease`, category: 'Active', uses: 2, maxUses: 2,
+                description: `A calculated display of charm or provocation that saps an opponent's focus.`,
+                effect: `Action (2/encounter): Inflict 1d8 + ${pStat} mod Willpower pressure and impose -2 to target's next save.`,
+            },
+            adept: {
+                name: `${name}'s Entrancement`, category: 'Active', uses: 1, maxUses: 1,
+                description: `Draw an opponent's undivided attention, leaving them vulnerable to suggestion.`,
+                effect: `Bonus Action (1/encounter): Target must pass a ${fSave.toUpperCase()} save or become Distracted (-2 AC/attacks) for 2 rounds.`,
+            },
+            expert: {
+                name: `${name}'s Velvet Reversal`, category: 'Utility', uses: 1, maxUses: 1,
+                description: `Turn an opponent's aggression or restraint attempt smoothly back against them.`,
+                effect: `Reaction (1/encounter): Reverse a grapple or Willpower attack, restoring 1d8 Willpower to yourself.`,
+            },
+            mastered: {
+                name: `${name} Sovereign [Capstone]`, category: 'Capstone',
+                description: `Permanent mastery of desire, composure, and intimate dominance.`,
+                effect: `Permanent Capstone: +2 Willpower defense and once per encounter impose disadvantage on a foe's Willpower save.`,
+                trial: `Overcome a rival in a battle of will and allure to claim the title of ${name}.`,
+            },
+        },
+        general: {
+            novice: {
+                name: `${name}'s Instinct`, category: 'Passive',
+                description: `Core practical discipline and situational awareness honed as a ${name}.`,
+                effect: `Passive: +1 to ${sigSkill} checks and ${pStat}-based class actions.`,
+            },
+            apprentice: {
+                name: `${name}'s Technique`, category: 'Active', uses: 2, maxUses: 2,
+                description: `Signature active maneuver defining the everyday craft of a ${name}.`,
+                effect: `Action (2/encounter): Gain +2 to an attack or skill check and deal +1d6 bonus impact on success.`,
+            },
+            adept: {
+                name: `${name}'s Surge`, category: 'Active', uses: 1, maxUses: 1,
+                description: `Tap into deep reserves of training to seize momentum at a pivotal moment.`,
+                effect: `Bonus Action (1/encounter): Gain advantage on your next roll and recover 1d6 HP or Willpower.`,
+            },
+            expert: {
+                name: `${name}'s Mastery Art`, category: 'Utility', uses: 1, maxUses: 1,
+                description: `High-tier tactical art that bends the flow of an encounter in your favor.`,
+                effect: `Reaction (1/encounter): Reroll a failed ${fSave.toUpperCase()} save or grant an ally +2 to their next roll.`,
+            },
+            mastered: {
+                name: `${name} Paragon [Capstone]`, category: 'Capstone',
+                description: `Permanent mastered capstone trait of ${name}, retained even after changing classes.`,
+                effect: `Permanent Capstone: Once per encounter, add +3 to any ${sigSkill}, ${secSkill}, or ${fSave.toUpperCase()} roll.`,
+                trial: `Prove ultimate mastery of ${name} in a defining trial.`,
+            },
+        },
+    };
+
+    const t = templates[archetype] || templates.general;
+
+    return {
+        id,
+        name,
+        brief: `${name} (${archetype} archetype) — primary ${primaryStats[0] || 'STR'}, favored ${fSave.toUpperCase()}.`,
+        kind: 'base',
+        parents: [],
+        lewdCompatible: archetype === 'lewd',
+        compiled: true,
+        locked: false,
+        source: 'fallback',
+        progression: {
+            combatTier: archetype === 'martial' ? 'high' : archetype === 'caster' ? 'low' : 'medium',
+            hitDie: archetype === 'martial' ? 'd10' : archetype === 'caster' ? 'd6' : 'd8',
+            favoredSaves,
+            preferredRow: archetype === 'caster' ? 'back' : 'front',
+            primaryStats: [...new Set(primaryStats)].slice(0, 2),
+        },
+        unlocks: {
+            novice: {
+                skill: { id: `${id}_novice`, ...t.novice, sourceClassId: id },
+            },
+            apprentice: {
+                skill: { id: `${id}_apprentice`, ...t.apprentice, sourceClassId: id },
+                bonus: { type: 'skill', target: sigSkill, value: 1 },
+            },
+            adept: {
+                skill: { id: `${id}_adept`, ...t.adept, sourceClassId: id },
+            },
+            expert: {
+                skill: { id: `${id}_expert`, ...t.expert, sourceClassId: id },
+                bonus: { type: 'save', target: fSave, value: 1 },
+            },
+            mastered: {
+                skill: { id: `${id}_capstone`, name: t.mastered.name, category: t.mastered.category, description: t.mastered.description, effect: t.mastered.effect, sourceClassId: id },
+                bonus: { type: 'skill', target: secSkill, value: 1 },
+                capstoneTrial: t.mastered.trial,
+            },
+        },
+        promotionSeeds: [
+            { name: `High ${name}`, condition: `Master ${name} (100/100) and overcome a worthy trial.`, brief: `Ascended evolution of ${name} with amplified ${archetype} arts.` },
+        ],
+    };
+}
+
+/**
+ * Validates and normalizes an AI-compiled or edited Class Card:
+ * - Enforces all 5 mastery tiers have name, description, and concrete effect
+ * - Strictly clamps every tier bonus.value to 1 (Bounded Accuracy)
+ * - Strips lewdCompatible when allowLewdClasses is false
+ */
+export function validateCompiledClassCard(rawCard, { className = '', schema = null, allowLewdClasses = false } = {}) {
+    const name = String(rawCard?.name || className || 'Adventurer').trim();
+    const fallback = buildFallbackClassCard(name, schema);
+    const id = slugifyClass(rawCard?.id || name);
+    const errors = [];
+
+    if (!rawCard || typeof rawCard !== 'object') {
+        return { ok: false, errors: ['Card must be a JSON object'], card: fallback };
+    }
+    if (!rawCard.unlocks || typeof rawCard.unlocks !== 'object') {
+        errors.push('Missing unlocks object');
+    }
+
+    const rawProg = rawCard.progression || {};
+    const progression = {
+        combatTier: ['low', 'medium', 'high'].includes(rawProg.combatTier) ? rawProg.combatTier : fallback.progression.combatTier,
+        hitDie: ['d6', 'd8', 'd10', 'd12'].includes(rawProg.hitDie) ? rawProg.hitDie : fallback.progression.hitDie,
+        favoredSaves: Array.isArray(rawProg.favoredSaves) && rawProg.favoredSaves.length
+            ? rawProg.favoredSaves.map(String).slice(0, 2)
+            : fallback.progression.favoredSaves,
+        preferredRow: ['front', 'back'].includes(rawProg.preferredRow) ? rawProg.preferredRow : fallback.progression.preferredRow,
+        primaryStats: Array.isArray(rawProg.primaryStats) && rawProg.primaryStats.length
+            ? rawProg.primaryStats.map(String).slice(0, 2)
+            : fallback.progression.primaryStats,
+    };
+
+    const unlocks = {};
+    for (const t of CLASS_MASTERY_TIERS) {
+        const inc = rawCard.unlocks?.[t.id];
+        const fb = fallback.unlocks[t.id];
+        const sk = inc?.skill || fb.skill;
+        if (!inc?.skill?.name) errors.push(`Missing skill for tier ${t.id}`);
+        const normSkill = {
+            id: sk.id || `${id}_${t.id}`,
+            name: String(sk.name || fb.skill.name).trim(),
+            category: String(sk.category || fb.skill.category || 'Active'),
+            description: String(sk.description || fb.skill.description).trim(),
+            effect: String(sk.effect || fb.skill.effect).trim(),
+            ...(sk.maxUses ? { uses: Number(sk.uses ?? sk.maxUses), maxUses: Number(sk.maxUses) } : {}),
+            sourceClassId: id,
+        };
+        const tierEntry = { skill: normSkill };
+        const incBonus = inc?.bonus || fb.bonus;
+        if (incBonus && incBonus.target) {
+            tierEntry.bonus = {
+                type: incBonus.type === 'save' ? 'save' : 'skill',
+                target: String(incBonus.target),
+                value: 1, // Strict Bounded Accuracy clamp (+1 max per tier)
+            };
+        }
+        if (t.id === 'mastered') {
+            tierEntry.capstoneTrial = String(inc?.capstoneTrial || fb.capstoneTrial || '');
+        }
+        unlocks[t.id] = tierEntry;
+    }
+
+    const promotionSeeds = (Array.isArray(rawCard.promotionSeeds) && rawCard.promotionSeeds.length
+        ? rawCard.promotionSeeds
+        : fallback.promotionSeeds
+    ).slice(0, 4).map(p => ({
+        name: String(p?.name || `High ${name}`).trim(),
+        condition: String(p?.condition || `Master ${name} (100/100).`).trim(),
+        brief: String(p?.brief || '').trim(),
+    }));
+
+    const card = {
+        id,
+        name,
+        brief: String(rawCard.brief || fallback.brief).trim().slice(0, 400),
+        kind: ['base', 'promotion', 'hybrid', 'discoverable', 'forced'].includes(rawCard.kind) ? rawCard.kind : 'base',
+        parents: Array.isArray(rawCard.parents) ? rawCard.parents.map(String).slice(0, 6) : [],
+        lewdCompatible: allowLewdClasses ? Boolean(rawCard.lewdCompatible) : false,
+        compiled: true,
+        locked: Boolean(rawCard.locked),
+        source: String(rawCard.source || 'compiler'),
+        progression,
+        unlocks,
+        promotionSeeds,
+        owners: Array.isArray(rawCard.owners) ? deepClone(rawCard.owners) : [],
+        updatedAt: Date.now(),
+    };
+
+    return { ok: errors.length === 0, errors, card };
+}
+
+/**
+ * Merges an incoming Class Card without downgrading a compiled or locked card unless force=true.
+ */
+export function mergeClassCardData(existing, incoming, { force = false } = {}) {
+    if (!existing) return deepClone(incoming);
+    if (!force && existing.locked) return deepClone(existing);
+    if (!force && existing.compiled && !incoming?.compiled) return deepClone(existing);
+    return {
+        ...deepClone(existing),
+        ...deepClone(incoming),
+        id: existing.id || incoming.id || slugifyClass(incoming.name || existing.name),
+        locked: force ? Boolean(incoming?.locked ?? existing.locked) : Boolean(existing.locked),
+        updatedAt: Date.now(),
+    };
+}
+
+/**
+ * Builds deterministic fallback Ambition checklist steps (mechanical + narrative).
+ */
+export function buildFallbackAmbitionSteps(targetName, kind = 'discoverable', condition = '') {
+    const steps = [];
+    if (kind === 'promotion') {
+        steps.push({ id: 'm1', label: `Reach 100/100 mastery in your current class`, type: 'mechanical', rule: { kind: 'mastery', min: 100 }, done: false });
+    } else if (kind === 'hybrid') {
+        steps.push({ id: 'm1', label: `Reach Adept (50/100) mastery in a parent class`, type: 'mechanical', rule: { kind: 'mastery', min: 50 }, done: false });
+    } else {
+        steps.push({ id: 'm1', label: `Demonstrate foundational discipline toward ${targetName}`, type: 'mechanical', rule: { kind: 'mastery', min: 25 }, done: false });
+    }
+    steps.push({
+        id: 'n1',
+        label: condition || `Find a mentor, catalyst, or defining trial for ${targetName}`,
+        type: 'narrative',
+        done: false,
+    });
+    return steps;
+}
+
+export function applyMasteryTick(prevState, amount = 5, { requireCapstone = false, reason = '' } = {}) {
+    const state = deepClone(prevState);
+    const hist = state.history[state.activeClassId];
+    const alreadyMastered = Boolean(hist?.mastered || hist?.capstoneUnlocked);
+    const oldTier = state.tier;
+    const clamped = clampMastery((state.mastery || 0) + Number(amount || 0), {
+        requireCapstone,
+        capstoneCompleted: alreadyMastered,
+    });
+
+    state.mastery = clamped.mastery;
+    state.tier = clamped.tier;
+    state.capstonePending = clamped.capstonePending;
+
+    if (hist) {
+        hist.mastery = state.mastery;
+        if (state.mastery >= 100) hist.mastered = true;
+    }
+
+    const toasts = [];
+    if (amount > 0) toasts.push({ level: 'info', text: `${state.activeClassName} Mastery +${amount} (${state.mastery}/100)${reason ? ` — ${reason}` : ''}` });
+    if (state.tier !== oldTier) toasts.push({ level: 'success', text: `${state.activeClassName} reached ${state.tier.toUpperCase()} tier!` });
+    if (state.capstonePending) toasts.push({ level: 'warning', text: `${state.activeClassName} at 99/100 — Capstone Trial pending!` });
+
+    return { state, toasts };
+}
+
+export function completeCapstoneTrial(prevState) {
+    const state = deepClone(prevState);
+    state.mastery = 100;
+    state.tier = 'mastered';
+    state.capstonePending = false;
+    if (state.history[state.activeClassId]) {
+        state.history[state.activeClassId].mastery = 100;
+        state.history[state.activeClassId].mastered = true;
+        state.history[state.activeClassId].capstoneUnlocked = true;
+    }
+    return {
+        state,
+        toasts: [{ level: 'success', text: `Capstone Trial complete! ${state.activeClassName} MASTERED (100/100)!` }],
+    };
+}
+
+export function applyCombatMasteryTick(prevState, {
+    tier = 'soldier',
+    outcome = 'victory',
+    skillUses = 0,
+    observing = false,
+    defected = false,
+    requireCapstone = false,
+} = {}) {
+    if (observing || defected || outcome === 'defected' || outcome === 'cancelled') {
+        return { state: deepClone(prevState), awarded: 0, toasts: [] };
+    }
+    const baseMap = {
+        minion: CLASS_MASTERY_TICK_AMOUNTS.combatMinion,
+        soldier: CLASS_MASTERY_TICK_AMOUNTS.combatSoldier,
+        elite: CLASS_MASTERY_TICK_AMOUNTS.combatElite,
+        boss: CLASS_MASTERY_TICK_AMOUNTS.combatBoss,
+        legendary: CLASS_MASTERY_TICK_AMOUNTS.combatLegendary,
+    };
+    let base = baseMap[String(tier || 'soldier').toLowerCase()] || CLASS_MASTERY_TICK_AMOUNTS.combatSoldier;
+    if (outcome !== 'victory') base = Math.max(2, Math.floor(base * 0.5));
+    const skillBonus = Math.min(
+        CLASS_MASTERY_TICK_AMOUNTS.skillUseEncounterCap,
+        Math.max(0, Number(skillUses) || 0) * CLASS_MASTERY_TICK_AMOUNTS.skillUse
+    );
+    const total = base + skillBonus;
+    const res = applyMasteryTick(prevState, total, { requireCapstone, reason: `Combat (${outcome})` });
+    return { ...res, awarded: total };
+}
+
+export function evaluateClassTransitionEligibility(state, item = {}, { inCombat = false, sandboxBypass = false } = {}) {
+    if (sandboxBypass) return { allowed: true, softWarning: '', reason: '', bypassActive: true };
+    if (inCombat) return { allowed: false, reason: 'Cannot change classes during active combat.' };
+    if (item.status === 'lost') return { allowed: false, reason: 'This class option was lost.' };
+
+    const kind = item.kind || 'discoverable';
+
+    // Forced Arc lock (allows escape hybrid combining forcedArc + prior class)
+    if (state.forcedArc) {
+        const parents = (item.parents || []).map(slugifyClass);
+        const isEscapeHybrid = kind === 'hybrid'
+            && parents.includes(state.forcedArc.classId)
+            && (parents.includes(state.forcedArc.priorClassId) || parents.some(p => p !== state.forcedArc.classId && state.history[p]));
+        if (!isEscapeHybrid) {
+            return { allowed: false, reason: `Locked by Forced Arc (${state.forcedArc.className}). Form an escape hybrid or resolve in story.` };
+        }
+        return { allowed: true, softWarning: '', reason: '' };
+    }
+
+    if (kind === 'reequip') return { allowed: true, softWarning: '', reason: '' };
+
+    const isPinned = state.ambition && slugifyClass(state.ambition.targetName) === slugifyClass(item.name);
+    const ambitionReady = isPinned && state.ambition.status === 'ready';
+
+    if (kind === 'promotion') {
+        if ((state.mastery || 0) < 100) {
+            return { allowed: false, reason: `Requires ${state.activeClassName} Mastery 100/100 (currently ${state.mastery}/100).` };
+        }
+        if (isPinned && !ambitionReady && item.status !== 'ready') {
+            return { allowed: false, reason: 'Pinned Ambition milestones are not yet complete.' };
+        }
+        if (item.condition && item.status !== 'ready' && !ambitionReady) {
+            return { allowed: true, softWarning: `Condition not yet marked ready: ${item.condition}`, reason: '' };
+        }
+        return { allowed: true, softWarning: '', reason: '' };
+    }
+
+    if (kind === 'hybrid') {
+        if (item.status !== 'ready' && !ambitionReady) {
+            const parents = (item.parents || []).map(slugifyClass);
+            const hasAdeptParent = parents.some(p => (p === state.activeClassId ? state.mastery : (state.history[p]?.mastery || 0)) >= 50);
+            if (!hasAdeptParent) {
+                return { allowed: false, reason: 'Hybrid requires Adept (50/100) mastery in at least one parent class.' };
+            }
+            if (item.condition) {
+                return { allowed: true, softWarning: `Condition not yet marked ready: ${item.condition}`, reason: '' };
+            }
+        }
+        return { allowed: true, softWarning: '', reason: '' };
+    }
+
+    // Discoverable / change
+    if (item.condition && item.status !== 'ready' && !ambitionReady) {
+        return { allowed: false, reason: isPinned ? 'Ambition incomplete' : 'Pin Ambition or unlock in story first.' };
+    }
+    return { allowed: true, softWarning: '', reason: '' };
+}
+
+export function transitionClass(prevState, {
+    targetName,
+    targetClassId,
+    kind = 'discoverable',
+    forced = false,
+    cause = '',
+    suppressPriorTraits = false,
+    codex = {},
+} = {}) {
+    const state = deepClone(prevState);
+    const oldId = state.activeClassId;
+    const oldName = state.activeClassName;
+    const newId = targetClassId || slugifyClass(targetName);
+    const newName = String(targetName || newId);
+
+    // Save outgoing class into history
+    state.history[oldId] = {
+        ...(state.history[oldId] || { classId: oldId, name: oldName }),
+        mastery: state.mastery,
+        mastered: Boolean(state.history[oldId]?.mastered || state.mastery >= 100),
+    };
+
+    // Handle Forced Arc suppression / unsuppression
+    if (forced) {
+        const shouldSuppress = Boolean(suppressPriorTraits || FORCED_SUPPRESS_RE.test(cause));
+        state.forcedArc = {
+            classId: newId,
+            className: newName,
+            priorClassId: oldId,
+            priorClassName: oldName,
+            cause: String(cause || 'Forced transformation'),
+            suppressPriorTraits: shouldSuppress,
+            startedAt: Date.now(),
+        };
+        if (shouldSuppress) {
+            for (const [k, h] of Object.entries(state.history)) {
+                if (k !== newId) {
+                    h.suppressed = true;
+                    h.suppressedBy = newId;
+                }
+            }
+        }
+    } else if (state.forcedArc) {
+        state.forcedArc = null;
+        for (const h of Object.values(state.history)) {
+            h.suppressed = false;
+            h.suppressedBy = null;
+        }
+    }
+
+    // Restore or initialize incoming class
+    const prevEntry = state.history[newId];
+    state.activeClassId = newId;
+    state.activeClassName = newName;
+    state.mastery = prevEntry ? prevEntry.mastery : 0;
+    state.tier = tierForMastery(state.mastery);
+    state.capstonePending = false;
+    state.history[newId] = {
+        ...(prevEntry || { classId: newId, name: newName, mastered: false, capstoneUnlocked: false }),
+        name: newName,
+        mastery: state.mastery,
+        suppressed: false,
+        suppressedBy: null,
+        kind,
+    };
+
+    // Re-evaluate roster: drop old promotions, remove new class from discoverables, seed new promotionSeeds
+    state.roster.promotions = (state.roster.promotions || []).filter(p => p.fromClassId !== oldId);
+    state.roster.discoverables = (state.roster.discoverables || []).filter(d => slugifyClass(d.name) !== newId);
+
+    const card = codex?.[newId];
+    if (card?.promotionSeeds?.length) {
+        for (const seed of card.promotionSeeds) {
+            const sid = slugifyClass(seed.name);
+            if (!state.roster.promotions.some(p => slugifyClass(p.name) === sid)) {
+                state.roster.promotions.push({
+                    id: `prom_${sid}`,
+                    name: seed.name,
+                    classId: sid,
+                    kind: 'promotion',
+                    condition: seed.condition || '',
+                    status: 'available',
+                    fromClassId: newId,
+                });
+            }
+        }
+    }
+
+    // Clear fulfilled Ambition
+    if (state.ambition && slugifyClass(state.ambition.targetName) === newId) {
+        state.ambition = null;
+    }
+
+    return {
+        state,
+        toasts: [{
+            level: forced ? 'warning' : 'success',
+            text: forced ? `Forced class change: ${oldName} → ${newName}!` : `Class changed: ${oldName} → ${newName}`,
+        }],
+    };
+}
+
+/**
+ * Computes unlocked active skills, permanent Mastered Capstones, shelved inactive skills,
+ * and Bounded Accuracy save (+2 cap) / skill (+3 cap) bonuses.
+ */
+export function computeActiveClassLoadout(state, codex = {}) {
+    const activeSkills = [];
+    const capstoneSkills = [];
+    const shelvedSkills = [];
+    const rawSaveBonuses = {};
+    const rawSkillBonuses = {};
+
+    const activeIdx = tierIndex(state.tier);
+    const activeCard = codex?.[state.activeClassId];
+
+    if (activeCard?.unlocks) {
+        CLASS_MASTERY_TIERS.forEach((t, idx) => {
+            const u = activeCard.unlocks[t.id];
+            if (!u) return;
+            if (idx <= activeIdx) {
+                if (u.skill) activeSkills.push({ ...u.skill, sourceClassId: state.activeClassId });
+                if (u.bonus?.type === 'save') {
+                    rawSaveBonuses[u.bonus.target] = (rawSaveBonuses[u.bonus.target] || 0) + Math.min(1, Number(u.bonus.value) || 1);
+                } else if (u.bonus?.type === 'skill') {
+                    const sk = String(u.bonus.target || '').toLowerCase();
+                    rawSkillBonuses[sk] = (rawSkillBonuses[sk] || 0) + Math.min(1, Number(u.bonus.value) || 1);
+                }
+            }
+        });
+    }
+
+    // Past classes in history: retain permanent Mastered Capstone if non-suppressed; shelve unmastered skills
+    for (const [cid, hist] of Object.entries(state.history || {})) {
+        if (cid === state.activeClassId) continue;
+        const card = codex?.[cid];
+        if (!card?.unlocks) continue;
+        for (const t of CLASS_MASTERY_TIERS) {
+            const u = card.unlocks[t.id];
+            if (!u) continue;
+            if (t.id === 'mastered' && hist.mastered && !hist.suppressed) {
+                if (u.skill) capstoneSkills.push({ ...u.skill, sourceClassId: cid });
+                if (u.bonus?.type === 'save') {
+                    rawSaveBonuses[u.bonus.target] = (rawSaveBonuses[u.bonus.target] || 0) + Math.min(1, Number(u.bonus.value) || 1);
+                } else if (u.bonus?.type === 'skill') {
+                    const sk = String(u.bonus.target || '').toLowerCase();
+                    rawSkillBonuses[sk] = (rawSkillBonuses[sk] || 0) + Math.min(1, Number(u.bonus.value) || 1);
+                }
+            } else if (u.skill) {
+                shelvedSkills.push({ ...u.skill, sourceClassId: cid });
+            }
+        }
+    }
+
+    const saveBonuses = {};
+    for (const [k, v] of Object.entries(rawSaveBonuses)) {
+        saveBonuses[k] = Math.min(CLASS_MAX_CUMULATIVE_SAVE_BONUS, v);
+    }
+    const skillBonuses = {};
+    for (const [k, v] of Object.entries(rawSkillBonuses)) {
+        skillBonuses[k] = Math.min(CLASS_MAX_CUMULATIVE_SKILL_BONUS, v);
+    }
+
+    return {
+        activeSkills,
+        capstoneSkills,
+        shelvedSkills,
+        saveBonuses,
+        skillBonuses,
+        rawSaveBonuses,
+        rawSkillBonuses,
+    };
+}
+
+export function mergeDiscoveredOptions(prevState, { discoverables = [], hybrids = [], allowLewdClasses = false } = {}) {
+    const state = deepClone(prevState);
+    let added = 0;
+
+    const isBlocked = (name) => !allowLewdClasses && LEWD_DISCOVERY_RE.test(String(name || ''));
+
+    for (const d of discoverables || []) {
+        if (!d?.name || isBlocked(d.name)) continue;
+        const cid = slugifyClass(d.name);
+        if (cid === state.activeClassId || state.roster.discoverables.some(x => slugifyClass(x.name) === cid)) continue;
+        state.roster.discoverables.push({
+            id: `disc_${cid}`,
+            name: String(d.name).trim(),
+            classId: cid,
+            kind: 'discoverable',
+            condition: String(d.condition || ''),
+            status: 'available',
+        });
+        added++;
+    }
+
+    for (const h of hybrids || []) {
+        if (!h?.name || isBlocked(h.name)) continue;
+        const cid = slugifyClass(h.name);
+        if (cid === state.activeClassId || state.roster.hybrids.some(x => slugifyClass(x.name) === cid)) continue;
+        state.roster.hybrids.push({
+            id: `hyb_${cid}`,
+            name: String(h.name).trim(),
+            classId: cid,
+            kind: 'hybrid',
+            parents: Array.isArray(h.parents) ? h.parents.map(String) : [state.activeClassName],
+            condition: String(h.condition || ''),
+            status: 'available',
+        });
+        added++;
+    }
+
+    return { state, added };
+}
+
+/**
+ * Applies any of the 13 class events (from Clerk JSON or inline narrator annotations).
+ */
+export function applyClassEvent(prevState, ev, { requireCapstone = false, allowLewdClasses = false, codex = {} } = {}) {
+    if (!ev || !ev.type) return { state: prevState, toasts: [] };
+    let state = deepClone(prevState);
+    const toasts = [];
+
+    if (ev.type === 'mastery_progress') {
+        return applyMasteryTick(state, ev.amount || CLASS_MASTERY_TICK_AMOUNTS.minor, { requireCapstone, reason: ev.reason });
+    }
+    if (ev.type === 'mastery_achieved') {
+        return completeCapstoneTrial(state);
+    }
+    if (ev.type === 'forced_class_change') {
+        return transitionClass(state, { targetName: ev.newClass, kind: 'forced', forced: true, cause: ev.cause, codex });
+    }
+    if (ev.type === 'class_change') {
+        return transitionClass(state, { targetName: ev.newClass, kind: 'discoverable', forced: false, codex });
+    }
+    if (ev.type === 'hybrid_formed') {
+        return transitionClass(state, { targetName: ev.name, kind: 'hybrid', forced: false, codex });
+    }
+    if (ev.type === 'potential_hybrid') {
+        const m = mergeDiscoveredOptions(state, { hybrids: [{ name: ev.name, parents: ev.parents, condition: ev.condition }], allowLewdClasses });
+        if (m.added) toasts.push({ level: 'info', text: `Potential Hybrid discovered: ${ev.name}` });
+        return { state: m.state, toasts };
+    }
+    if (ev.type === 'option_revealed') {
+        if (!allowLewdClasses && LEWD_DISCOVERY_RE.test(ev.name || '')) return { state, toasts };
+        const bucket = ev.kind === 'promotion' ? 'promotions' : ev.kind === 'hybrid' ? 'hybrids' : 'discoverables';
+        const cid = slugifyClass(ev.name);
+        if (!state.roster[bucket].some(x => slugifyClass(x.name) === cid)) {
+            state.roster[bucket].push({ id: `${bucket}_${cid}`, name: ev.name, classId: cid, kind: ev.kind || 'discoverable', condition: ev.condition || '', status: 'available', fromClassId: state.activeClassId });
+            toasts.push({ level: 'info', text: `Class option revealed: ${ev.name}` });
+        }
+        return { state, toasts };
+    }
+    if (ev.type === 'option_ready') {
+        const cid = slugifyClass(ev.name);
+        for (const bucket of ['promotions', 'hybrids', 'discoverables']) {
+            const item = state.roster[bucket].find(x => slugifyClass(x.name) === cid);
+            if (item) { item.status = 'ready'; item.gmReady = true; }
+        }
+        if (state.ambition && slugifyClass(state.ambition.targetName) === cid) {
+            state.ambition.steps.forEach(s => { if (s.type === 'narrative') s.done = true; });
+            state.ambition.status = 'ready';
+        }
+        toasts.push({ level: 'success', text: `Class option READY: ${ev.name}!` });
+        return { state, toasts };
+    }
+    if (ev.type === 'option_lost') {
+        const cid = slugifyClass(ev.name);
+        for (const bucket of ['promotions', 'hybrids', 'discoverables']) {
+            const item = state.roster[bucket].find(x => slugifyClass(x.name) === cid);
+            if (item) { item.status = 'lost'; item.reason = ev.reason || ''; }
+        }
+        return { state, toasts };
+    }
+    if (ev.type === 'option_updated') {
+        const cid = slugifyClass(ev.name);
+        for (const bucket of ['promotions', 'hybrids', 'discoverables']) {
+            const item = state.roster[bucket].find(x => slugifyClass(x.name) === cid);
+            if (item && ev.condition) item.condition = ev.condition;
+        }
+        return { state, toasts };
+    }
+    if (ev.type === 'ambition_set') {
+        state.ambition = {
+            targetName: ev.targetName,
+            targetClassId: slugifyClass(ev.targetName),
+            kind: 'custom',
+            steps: [
+                { id: 's1', label: `Reach mastery milestone for ${ev.targetName}`, type: 'mechanical', done: false },
+                { id: 's2', label: `Fulfill the narrative trial for ${ev.targetName}`, type: 'narrative', done: false },
+            ],
+            status: 'active',
+        };
+        toasts.push({ level: 'info', text: `Pinned Ambition: ${ev.targetName}` });
+        return { state, toasts };
+    }
+    if (ev.type === 'ambition_cleared') {
+        state.ambition = null;
+        return { state, toasts };
+    }
+    if (ev.type === 'ambition_progress' && state.ambition) {
+        const unmet = state.ambition.steps.find(s => !s.done);
+        if (unmet) {
+            unmet.done = true;
+            unmet.completedNote = ev.milestone || '';
+            if (state.ambition.steps.every(s => s.done)) state.ambition.status = 'ready';
+            toasts.push({ level: 'success', text: `Ambition progress: ${state.ambition.targetName}` });
+        }
+        return { state, toasts };
+    }
+
+    return { state, toasts };
+}

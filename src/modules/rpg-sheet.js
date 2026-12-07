@@ -1,0 +1,615 @@
+/**
+ * Full Multihog-Aligned RPG Sheet (PC & Party), Benched Party, XP/Level-Up & Quests/Deadlines.
+ * Dynamically shaped by active RpgSystemSchema (attributes, modifierMode, saves, derived formulas, toggleable sections).
+ * Includes PR #35 hasFightingPlayer() defeat aftermath guard and deterministic Class Loadout auto-sync.
+ * Pure JS — zero DOM/SillyTavern dependencies.
+ */
+
+import { deepClone } from '../core/store/json-patch.js';
+import { diffTimeHours } from '../core/time/clock.js';
+import { createSeededRng } from '../core/dice/dice.js';
+import { STARTER_CLASSES, applyClassProgression } from '../core/rulesets/classes.js';
+import { getRuleset, computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
+
+function slug(s) {
+    return String(s || 'entry').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'entry';
+}
+
+const INCAPACITATING_STATUS_RE = /\b(defeated|dead|unconscious|dying|incapacitated|willpower\s+broken|fled|surrendered)\b/i;
+
+/**
+ * Normalizes a string or rich object entry (trait, ability, skill, spell, status, item)
+ * into a consistent rich structure for tooltips and display while preserving backwards compatibility.
+ */
+export function normalizeRichEntry(entry, fallbackCategory = '') {
+    if (typeof entry === 'string') {
+        return {
+            name: entry,
+            category: fallbackCategory,
+            description: '',
+            effect: '',
+            meta: '',
+        };
+    }
+    if (!entry || typeof entry !== 'object') {
+        return { name: '', category: fallbackCategory, description: '', effect: '', meta: '' };
+    }
+    const usesMeta = entry.maxUses ? `Uses: ${entry.uses ?? entry.maxUses}/${entry.maxUses}` : '';
+    const durMeta = entry.duration ? `Duration: ${entry.duration}` : '';
+    const statMeta = entry.statId ? `Stat: ${entry.statId}` : '';
+    const meta = [entry.meta, usesMeta, durMeta, statMeta].filter(Boolean).join(' • ');
+    return {
+        name: String(entry.name || entry.title || ''),
+        category: String(entry.category || entry.type || fallbackCategory || ''),
+        description: String(entry.description || entry.brief || ''),
+        effect: String(entry.effect || ''),
+        meta,
+    };
+}
+
+export function createDefaultPc(name = 'Hero', classId = 'warrior', schema = null) {
+    const sc = schema || getRuleset('dnd_lite');
+    const attrs = {};
+    for (const a of sc.attributes || []) {
+        const id = typeof a === 'string' ? a : a.id;
+        attrs[id] = typeof a === 'object' ? Number(a.default ?? 10) : 10;
+    }
+    const saves = {};
+    for (const s of sc.saves || []) {
+        const id = typeof s === 'string' ? s : s.id;
+        saves[id] = 2;
+    }
+
+    const base = {
+        name,
+        classId,
+        className: STARTER_CLASSES[classId]?.name || 'Warrior',
+        level: 1,
+        xp: 0,
+        xpToNext: 100,
+        hp: 25,
+        maxHp: 25,
+        willpower: 20,
+        maxWillpower: 20,
+        customPools: {},
+        hitDice: { die: 'd10', cur: 1, max: 1 },
+        ac: 13,
+        bab: 4,
+        atkBonus: 4,
+        damage: '1d8+3',
+        attacksPerRound: 1,
+        iterativeBonuses: [4],
+        combat: {
+            bab: 4,
+            meleeAttacks: 1,
+            meleeBonuses: [4],
+            rangedAttacks: 1,
+            rangedBonuses: [3],
+            baseAc: 12,
+            totalAc: 13,
+        },
+        gear: [],
+        proficiencies: ['Simple Weapons', 'Light Armor'],
+        spellDc: 13,
+        saves,
+        attributes: attrs,
+        skills: (sc.skills || ['Athletics', 'Perception', 'Persuasion']).slice(0, 4).map(sk => ({
+            name: sk,
+            statId: '',
+            bonus: 2,
+            description: `Trained proficiency in ${sk} checks and related field tasks.`,
+            effect: `Adds +2 base training bonus plus relevant attribute modifier to ${sk} rolls.`,
+        })),
+        traits: [{
+            name: 'Determined',
+            category: 'Trait',
+            description: 'Steadfast willpower forged under pressure; refuses to yield easily.',
+            effect: '+1 to saving throws against fear, intimidation, and despair.',
+        }],
+        abilities: [{
+            id: 'second_wind',
+            name: 'Second Wind',
+            category: 'Active',
+            uses: 1,
+            maxUses: 1,
+            description: 'Draw on a reserve of stamina in the heat of battle to steady your breathing.',
+            effect: 'Bonus Action (1/encounter): Recover 1d8 + level HP.',
+        }],
+        cantrips: [{
+            name: 'Spark',
+            category: 'Cantrip',
+            description: 'Snap a brief arc of elemental energy or light from your fingertips.',
+            effect: 'At-will: Deal 1d6 elemental damage (range 30 ft) or ignite a small mundane flame.',
+        }],
+        features: [],
+        passives: [],
+        skillIds: ['power_strike', 'frost_cone', 'mend_wounds'],
+        spellSlots: {
+            1: {
+                cur: 3,
+                max: 3,
+                spells: [
+                    { name: 'Frost Cone', category: 'L1 Spell', description: 'Unleash a biting fan of freezing sleet.', effect: '15 ft cone: 2d6 cold damage (Ref half) and -10 ft speed for 1 round.' },
+                    { name: 'Mend Wounds', category: 'L1 Spell', description: 'Channel restorative energy to knit torn flesh.', effect: 'Touch: Restore 2d6 + 2 HP to self or an ally.' },
+                ],
+            },
+            2: {
+                cur: 2,
+                max: 2,
+                spells: [
+                    { name: 'Lightning Bolt', category: 'L2 Spell', description: 'Hurl a crackling lance of high-voltage lightning.', effect: '30 ft line: 4d6 lightning damage (Ref half).' },
+                ],
+            },
+        },
+        statuses: [],
+        classBonuses: { saves: {}, skills: {} },
+        grantedMilestones: [],
+        pendingLevelUp: false,
+    };
+    const cls = STARTER_CLASSES[classId];
+    return cls ? applyClassProgression(base, cls, 1).character : base;
+}
+
+/**
+ * PR #35: Returns false when PC and all active Party members are <= 0 HP or incapacitated.
+ */
+export function hasFightingPlayer(rpgState) {
+    if (!rpgState?.pc) return true;
+    const units = [rpgState.pc, ...Object.values(rpgState.party || {})];
+    return units.some(u => {
+        if (!u || (Number(u.hp) || 0) <= 0) return false;
+        const statuses = (u.statuses || []).map(s => typeof s === 'string' ? s : s.name);
+        return !statuses.some(s => INCAPACITATING_STATUS_RE.test(String(s || '')));
+    });
+}
+
+/**
+ * Deterministically syncs active + permanent Capstone class skills (shelving inactive unmastered skills
+ * without touching non-class abilities) and bounded save/skill bonuses onto PC's RPG Sheet.
+ */
+export function syncClassLoadoutToSheet(prevState, loadout, activeClassName = '') {
+    const state = deepClone(prevState);
+    if (!state?.pc || !loadout) return state;
+
+    if (activeClassName) state.pc.className = activeClassName;
+    state.pc.classBonuses = {
+        saves: { ...(loadout.saveBonuses || {}) },
+        skills: { ...(loadout.skillBonuses || {}) },
+    };
+
+    const shelvedIds = new Set((loadout.shelvedSkills || []).map(s => s.id));
+    // Preserve all non-class abilities (!sourceClassId) and remove shelved class skills
+    const kept = (state.pc.abilities || []).filter(a => !a.sourceClassId || !shelvedIds.has(a.id));
+    const keptIds = new Set(kept.map(a => a.id));
+
+    for (const s of [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])]) {
+        if (!keptIds.has(s.id)) {
+            kept.push({ ...s });
+            keptIds.add(s.id);
+        }
+    }
+    state.pc.abilities = kept;
+    return state;
+}
+
+/**
+ * Initializes missing attributes/saves/pools when switching to a custom RpgSystemSchema without wiping existing values.
+ */
+export function applySchemaToSheet(prevState, schema) {
+    const state = deepClone(prevState);
+    if (!state?.pc || !schema) return state;
+    state.rulesetId = schema.id;
+    const applyToUnit = (u) => {
+        u.attributes = u.attributes || {};
+        for (const a of schema.attributes || []) {
+            const id = typeof a === 'string' ? a : a.id;
+            if (u.attributes[id] === undefined) u.attributes[id] = typeof a === 'object' ? Number(a.default ?? 10) : 10;
+        }
+        u.saves = u.saves || {};
+        for (const s of schema.saves || []) {
+            const id = typeof s === 'string' ? s : s.id;
+            if (u.saves[id] === undefined) u.saves[id] = 2;
+        }
+    };
+    applyToUnit(state.pc);
+    for (const m of Object.values(state.party || {})) applyToUnit(m);
+    return state;
+}
+
+/**
+ * Decrements timed out-of-combat statuses on PC and Party by `elapsedHours` and removes expired ones.
+ */
+export function decayTimedStatuses(prevState, elapsedHours = 0) {
+    const state = deepClone(prevState || rpgSheetModule.empty());
+    const hrs = Math.max(0, Number(elapsedHours) || 0);
+    const expired = [];
+    if (hrs <= 0) return { state, expired };
+
+    const decayUnit = (unit, unitId) => {
+        if (!unit || !Array.isArray(unit.statuses)) return;
+        const kept = [];
+        for (const s of unit.statuses) {
+            if (s && typeof s === 'object' && (s.remainingHours != null || s.durationHours != null)) {
+                const cur = Number(s.remainingHours ?? s.durationHours);
+                const next = Number((cur - hrs).toFixed(2));
+                if (next <= 0) {
+                    expired.push({ unitId, name: String(s.name || 'Status') });
+                } else {
+                    kept.push({ ...s, remainingHours: next });
+                }
+            } else {
+                kept.push(s);
+            }
+        }
+        unit.statuses = kept;
+    };
+
+    decayUnit(state.pc, 'pc');
+    for (const [key, member] of Object.entries(state.party || {})) {
+        decayUnit(member, key);
+    }
+
+    return { state, expired };
+}
+
+/**
+ * Continuous quest frustration curve in [-1.0 .. +inf).
+ * Negative when ahead of deadline, 0 at deadline, positive and unbounded when overdue.
+ */
+export function computeQuestFrustration(quest, currentWorldTime) {
+    if (!quest || !quest.deadline || !currentWorldTime) return 0;
+    const overdue = diffTimeHours(quest.deadline, currentWorldTime);
+    if (overdue === null) return 0;
+    if (overdue < 0) {
+        const windowHrs = Math.max(1, Number(quest.graceHours || 24));
+        return Math.max(-1.0, Number((overdue / windowHrs).toFixed(4)));
+    }
+    const escalationHrs = Math.max(1, Number(quest.escalationHours || 12));
+    return Number((overdue / escalationHrs).toFixed(4));
+}
+
+/**
+ * Dispatches a benched party member on an off-screen mission.
+ */
+export function dispatchBenchMission(prevState, benchKey, {
+    title = 'Scouting Mission',
+    durationHours = 4,
+    difficulty = 12,
+    startedAt = '',
+} = {}) {
+    const state = deepClone(prevState || rpgSheetModule.empty());
+    const member = state.benchedParty?.[benchKey];
+    if (!member) return { state, ok: false, mission: null };
+    const dur = Math.max(1, Number(durationHours) || 4);
+    const mission = {
+        id: `bm_${benchKey}_${Date.now()}`,
+        title: String(title || 'Scouting Mission'),
+        durationHours: dur,
+        remainingHours: dur,
+        difficulty: Math.max(5, Number(difficulty) || 12),
+        startedAt: String(startedAt || ''),
+        status: 'in_progress',
+    };
+    member.mission = mission;
+    return { state, ok: true, mission };
+}
+
+/**
+ * Resolves completed bench missions at `currentWorldTime` (clock string or elapsed hours number).
+ */
+export function resolveBenchMissions(prevState, currentWorldTime = null, rng = null) {
+    const state = deepClone(prevState || rpgSheetModule.empty());
+    const completed = [];
+    const prng = rng || createSeededRng(`bench_${String(currentWorldTime || 'now')}`);
+
+    for (const [benchKey, member] of Object.entries(state.benchedParty || {})) {
+        const m = member?.mission;
+        if (!m || m.status !== 'in_progress') continue;
+
+        let ready = false;
+        if (typeof currentWorldTime === 'number') {
+            m.remainingHours = Math.max(0, (m.remainingHours ?? m.durationHours) - currentWorldTime);
+            ready = m.remainingHours <= 0;
+        } else if (currentWorldTime && m.startedAt) {
+            const elapsed = diffTimeHours(m.startedAt, currentWorldTime);
+            if (elapsed !== null && elapsed >= m.durationHours) ready = true;
+        } else {
+            ready = true;
+        }
+
+        if (!ready) continue;
+
+        const d20 = typeof prng.nextInt === 'function' ? prng.nextInt(1, 20) : Math.floor(prng() * 20) + 1;
+        const bonus = Number(member.level || 1) + 2;
+        const roll = d20 + bonus;
+        const success = roll >= m.difficulty;
+        const rewardXp = success ? Math.round(m.difficulty * 5) : Math.round(m.difficulty * 2);
+
+        m.status = success ? 'completed' : 'failed';
+        m.remainingHours = 0;
+        m.result = { success, roll, difficulty: m.difficulty, rewardXp };
+        state.pc.xp = (state.pc.xp || 0) + rewardXp;
+        completed.push({
+            benchKey,
+            memberName: member.name,
+            title: m.title,
+            success,
+            roll,
+            difficulty: m.difficulty,
+            rewardXp,
+        });
+    }
+
+    return { state, completed };
+}
+
+export const rpgSheetModule = {
+    id: 'rpgSheet',
+    label: 'RPG Sheet, Party & Quests',
+
+    empty() {
+        return {
+            rulesetId: 'dnd_lite',
+            pc: createDefaultPc(),
+            party: {},
+            benchedParty: {},
+            quests: [],
+        };
+    },
+
+    checkQuestDeadlines(prevState, currentWorldTime) {
+        const state = deepClone(prevState || this.empty());
+        const expired = [];
+        if (!currentWorldTime) return { state, expired };
+        for (const q of state.quests || []) {
+            if (q.status !== 'active' || !q.deadline) continue;
+            const hrs = diffTimeHours(q.deadline, currentWorldTime);
+            if (hrs !== null && hrs > 0) {
+                q.status = 'failed';
+                q.frustration = (q.frustration || 0) + 1;
+                q.giverMood = 'Frustrated';
+                expired.push(q.title);
+            }
+        }
+        return { state, expired };
+    },
+
+    apply(prevState, delta) {
+        let state = deepClone(prevState || this.empty());
+        const applied = [];
+        const notes = [];
+        if (!delta || typeof delta !== 'object') return { state, applied, notes };
+
+        if (delta.applySchema) {
+            state = applySchemaToSheet(state, delta.applySchema);
+            applied.push(`Applied schema ${delta.applySchema.name}`);
+        }
+
+        if (delta.syncClassLoadout) {
+            state = syncClassLoadoutToSheet(state, delta.syncClassLoadout.loadout, delta.syncClassLoadout.activeClassName);
+            applied.push(`Synced class loadout (${delta.syncClassLoadout.activeClassName || 'Class'})`);
+        }
+
+        if (delta.pc && typeof delta.pc === 'object') {
+            for (const f of [
+                'name', 'classId', 'className', 'level', 'hp', 'maxHp', 'willpower', 'maxWillpower',
+                'ac', 'bab', 'atkBonus', 'damage', 'attacksPerRound', 'spellDc',
+                'hitDice', 'combat', 'gear', 'proficiencies', 'attributes', 'saves', 'skills',
+                'traits', 'abilities', 'cantrips', 'spellSlots', 'statuses', 'customPools',
+            ]) {
+                if (delta.pc[f] !== undefined) {
+                    state.pc[f] = deepClone(delta.pc[f]);
+                    applied.push(`PC.${f}`);
+                }
+            }
+        }
+
+        if (typeof delta.awardXp === 'number' && delta.awardXp > 0) {
+            state.pc.xp = (state.pc.xp || 0) + delta.awardXp;
+            applied.push(`+${delta.awardXp} XP`);
+            if (state.pc.xp >= (state.pc.xpToNext || 100)) {
+                state.pc.pendingLevelUp = true;
+                notes.push('Level-up threshold reached!');
+            }
+        }
+
+        if (delta.levelUp) {
+            const targetLevel = Number(delta.levelUp.level) || (state.pc.level + 1);
+            const clsId = delta.levelUp.classId || state.pc.classId || 'warrior';
+            const clsDef = delta.levelUp.classDef || STARTER_CLASSES[clsId];
+            const res = applyClassProgression(state.pc, clsDef, targetLevel);
+            state.pc = res.character;
+            state.pc.xp = Math.max(0, (state.pc.xp || 0) - (state.pc.xpToNext || 100));
+            state.pc.xpToNext = Math.round((state.pc.xpToNext || 100) * 1.5);
+            applied.push(`Leveled up to Lv.${state.pc.level} ${state.pc.className}`);
+        }
+
+        if (Array.isArray(delta.partyAdd)) {
+            for (const m of delta.partyAdd) {
+                const key = slug(m.id || m.name);
+                state.party[key] = {
+                    id: key,
+                    name: String(m.name || 'Ally'),
+                    className: String(m.className || 'Companion'),
+                    level: Number(m.level || 1),
+                    hp: Number(m.hp ?? m.maxHp ?? 20),
+                    maxHp: Number(m.maxHp ?? m.hp ?? 20),
+                    willpower: Number(m.willpower ?? 15),
+                    maxWillpower: Number(m.maxWillpower ?? 15),
+                    ac: Number(m.ac ?? 12),
+                    atkBonus: Number(m.atkBonus ?? 3),
+                    damage: String(m.damage || '1d6+2'),
+                    attributes: deepClone(m.attributes || {}),
+                    saves: deepClone(m.saves || {}),
+                    skills: deepClone(m.skills || []),
+                    traits: deepClone(m.traits || []),
+                    abilities: deepClone(m.abilities || []),
+                    cantrips: deepClone(m.cantrips || []),
+                    spellSlots: deepClone(m.spellSlots || {}),
+                    statuses: Array.isArray(m.statuses) ? deepClone(m.statuses) : [],
+                };
+                applied.push(`+Party ${m.name}`);
+            }
+        }
+
+        if (delta.benchKey && state.party[delta.benchKey]) {
+            const member = state.party[delta.benchKey];
+            member.benchReason = String(delta.benchReason || 'Separated');
+            state.benchedParty[delta.benchKey] = member;
+            delete state.party[delta.benchKey];
+            applied.push(`Benched ${member.name}`);
+        }
+        if (delta.unbenchKey && state.benchedParty[delta.unbenchKey]) {
+            const member = state.benchedParty[delta.unbenchKey];
+            delete member.benchReason;
+            state.party[delta.unbenchKey] = member;
+            delete state.benchedParty[delta.unbenchKey];
+            applied.push(`Unbenched ${member.name}`);
+        }
+
+        if (delta.combatWriteback && Array.isArray(delta.combatWriteback.unitsFinal)) {
+            for (const u of delta.combatWriteback.unitsFinal) {
+                if (u.id === 'pc' || u.name === state.pc.name) {
+                    state.pc.hp = u.hp;
+                    state.pc.willpower = u.willpower;
+                    if (u.spellSlots) state.pc.spellSlots = deepClone(u.spellSlots);
+                    state.pc.statuses = [...(u.statuses || [])];
+                    applied.push(`Combat sync PC (${u.hp}/${u.maxHp} HP)`);
+                } else if (state.party[u.id]) {
+                    state.party[u.id].hp = u.hp;
+                    state.party[u.id].willpower = u.willpower;
+                    state.party[u.id].statuses = [...(u.statuses || [])];
+                    applied.push(`Combat sync ${u.name}`);
+                }
+            }
+        }
+
+        if (Array.isArray(delta.questsAdd)) {
+            for (const q of delta.questsAdd) {
+                if (!q?.title) continue;
+                const id = q.id || `q_${Date.now()}_${state.quests.length}`;
+                if (state.quests.some(x => x.title.toLowerCase() === q.title.toLowerCase())) continue;
+                state.quests.push({
+                    id,
+                    title: String(q.title),
+                    giver: String(q.giver || ''),
+                    status: 'active',
+                    deadline: String(q.deadline || ''),
+                    reward: String(q.reward || ''),
+                    objectives: Array.isArray(q.objectives) ? q.objectives.map(String) : [],
+                    frustration: 0,
+                    giverMood: 'Neutral',
+                });
+                applied.push(`+Quest ${q.title}`);
+            }
+        }
+        if (Array.isArray(delta.questsUpdate)) {
+            for (const u of delta.questsUpdate) {
+                const q = state.quests.find(x => x.id === u.id || x.title.toLowerCase() === String(u.title || '').toLowerCase());
+                if (!q) continue;
+                if (u.status) q.status = u.status;
+                if (Array.isArray(u.objectives)) q.objectives = u.objectives.map(String);
+                applied.push(`Quest ${q.title}: ${q.status}`);
+            }
+        }
+
+        if (typeof delta.decayStatusesHours === 'number' && delta.decayStatusesHours > 0) {
+            const res = decayTimedStatuses(state, delta.decayStatusesHours);
+            state = res.state;
+            if (res.expired.length) {
+                applied.push(`Expired statuses: ${res.expired.map(e => e.name).join(', ')}`);
+            }
+        }
+
+        if (delta.dispatchBenchMission && delta.dispatchBenchMission.benchKey) {
+            const { benchKey, ...opts } = delta.dispatchBenchMission;
+            const res = dispatchBenchMission(state, benchKey, opts);
+            if (res.ok) {
+                state = res.state;
+                applied.push(`Dispatched ${benchKey}: ${res.mission.title}`);
+            }
+        }
+
+        if (delta.resolveBenchMissions !== undefined) {
+            const arg = delta.resolveBenchMissions;
+            const timeVal = typeof arg === 'object' && arg !== null ? arg.currentWorldTime : arg;
+            const rngVal = typeof arg === 'object' && arg !== null ? arg.rng : null;
+            const res = resolveBenchMissions(state, timeVal, rngVal);
+            state = res.state;
+            if (res.completed.length) {
+                applied.push(`Resolved bench missions: ${res.completed.map(c => `${c.memberName} (${c.success ? 'Success' : 'Fail'})`).join(', ')}`);
+            }
+        }
+
+        if (delta.checkDeadlinesAt) {
+            const res = this.checkQuestDeadlines(state, delta.checkDeadlinesAt);
+            if (res.expired.length) {
+                applied.push(`Expired quests: ${res.expired.join(', ')}`);
+                return { state: res.state, applied, notes };
+            }
+        }
+
+        return { state, applied, notes };
+    },
+
+    projectForPrompt(state, ctx = {}) {
+        if (!state?.pc) return null;
+        const pc = state.pc;
+        const schema = ctx.schema || getRuleset(ctx.config?.rpg?.rulesetId || state.rulesetId, ctx.config?.rpg?.customSchemas);
+        const sec = { ...DEFAULT_SHEET_SECTIONS, ...(schema?.sections || {}) };
+        const derived = computeDerivedSheetStats(pc, schema, ctx.equipBonuses || {}, pc.classBonuses || {});
+
+        const lines = [];
+        lines.push(`${pc.name} (Lv.${pc.level} ${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}`);
+
+        const attrStr = (schema.attributes || []).map(a => {
+            const id = typeof a === 'string' ? a : a.id;
+            const mod = derived.modifiers[id] ?? 0;
+            return `${id} ${derived.scores[id]}${schema.modifierMode !== 'none' ? ` (${mod >= 0 ? '+' : ''}${mod})` : ''}`;
+        }).join(', ');
+        if (attrStr) lines.push(`Attr: ${attrStr}`);
+
+        if (sec.saves && Object.keys(derived.saves).length) {
+            lines.push(`Saves: ${Object.entries(derived.saves).map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${v}`).join(' | ')}`);
+        }
+        if (sec.skills && derived.skills.length) {
+            lines.push(`Skills: ${derived.skills.map(s => `${s.name} ${s.total >= 0 ? '+' : ''}${s.total}`).join(', ')}`);
+        }
+        if (sec.traits && pc.traits?.length) {
+            lines.push(`Traits: ${pc.traits.map(t => typeof t === 'string' ? t : `${t.name}${t.effect ? ` (${t.effect})` : ''}`).join(', ')}`);
+        }
+        if (sec.abilities && pc.abilities?.length) {
+            lines.push(`Abilities: ${pc.abilities.map(a => `${a.category ? `${a.category}: ` : ''}${a.name}`).join('; ')}`);
+        }
+        if (sec.spells) {
+            const nameOf = (x) => typeof x === 'string' ? x : (x?.name || '');
+            const slots = Object.entries(pc.spellSlots || {})
+                .map(([lvl, p]) => `L${lvl} (${p.cur}/${p.max})${p.spells?.length ? `: ${p.spells.map(nameOf).filter(Boolean).join(', ')}` : ''}`)
+                .join(' | ');
+            if (pc.cantrips?.length || slots) {
+                lines.push(`Spells: ${pc.cantrips?.length ? `Cantrips: ${pc.cantrips.map(nameOf).filter(Boolean).join(', ')} | ` : ''}${slots}`);
+            }
+        }
+        if (sec.hitDice && pc.hitDice) {
+            lines.push(`HD: ${pc.hitDice.die} (${pc.hitDice.cur}/${pc.hitDice.max})`);
+        }
+        if (sec.statuses && pc.statuses?.length) {
+            lines.push(`Status: ${pc.statuses.map(s => typeof s === 'string' ? s : `${s.name}${s.duration ? ` (${s.duration})` : ''}`).join(', ')}`);
+        }
+
+        const partyLines = Object.values(state.party || {}).map(
+            m => `- Ally ${m.name} (${m.className}): HP ${m.hp}/${m.maxHp} | WP ${m.willpower}/${m.maxWillpower} | AC ${m.ac}`
+        );
+        if (partyLines.length) lines.push('Party:', ...partyLines);
+
+        const activeQuests = (state.quests || []).filter(q => q.status === 'active');
+        if (activeQuests.length) {
+            lines.push('Active Quests:', ...activeQuests.map(q => `- [${q.title}]${q.deadline ? ` (Due: ${q.deadline})` : ''}`));
+        }
+
+        return {
+            fullText: `<RPG_Sheet>\n${lines.join('\n')}\n</RPG_Sheet>`,
+            compactText: `<RPG_Sheet>${lines[0]}\n${attrStr}</RPG_Sheet>`,
+        };
+    },
+};

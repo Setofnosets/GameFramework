@@ -1,0 +1,776 @@
+/**
+ * SillyTavern lifecycle coordinator for GameFramework.
+ * Connects pure core/modules, host Clerk & storage, and modular UI surfaces.
+ */
+
+import {
+    eventSource,
+    event_types,
+    getContext,
+    getActiveCharacterIdentity,
+    isInternalLlmCallActive,
+    name1,
+} from './st.js';
+import { invalidateChatCommitGuards } from './pass-affinity.js';
+import {
+    getEffectiveConfig,
+    createStoreAdapter,
+    saveChatRuntimeSlot,
+    loadChatRuntimeSlot,
+} from './storage.js';
+import { computeEquipmentBonuses } from '../core/economy/economy.js';
+import { architectEncounterWithAi, chooseAiTurnWithAgent } from './combat-agent.js';
+import { narrateLewdBeat, compileLewdTechniqueWithAi } from './lewd-prose.js';
+import { generateCharacterWithAi, buildQuickStartCampaign } from './character-creator.js';
+import { exportCartridge, validateCartridge, applyCartridgeSelective } from '../core/config/cartridges.js';
+import { createClerkController } from './clerk.js';
+import { createStateStore } from '../core/store/store.js';
+import { composePromptZones } from '../core/prompt/composer.js';
+import { stripOldCyoaFromChat } from '../core/prompt/cyoa.js';
+
+import { worldModule } from '../modules/world.js';
+import { notebookModule } from '../modules/notebook.js';
+import { bondsModule } from '../modules/bonds.js';
+import { npcsModule } from '../modules/npcs.js';
+import { customTrackersModule } from '../modules/custom-trackers.js';
+import { chatterModule } from '../modules/chatter.js';
+import { writingCraftModule } from '../modules/writing-craft.js';
+import { rpgSheetModule } from '../modules/rpg-sheet.js';
+import { economyModule } from '../modules/economy-module.js';
+import { factionsModule } from '../modules/factions.js';
+import { skillsModule } from '../modules/skills-module.js';
+import { worldProgressionModule } from '../modules/world-progression.js';
+import { scriptsModule } from '../modules/scripts-module.js';
+import { mapsModule } from '../modules/maps-module.js';
+import { classSystemModule } from '../modules/class-system-module.js';
+import { parseClassSystemAnnotations } from '../core/class-system/annotations.js';
+import { computeActiveClassLoadout } from '../core/class-system/engine.js';
+import { getRuleset } from '../core/rulesets/rulesets.js';
+import {
+    compileClassCard,
+    discoverClassesBroadly,
+    compileAmbitionChecklist,
+    compilePartyCompanionClasses,
+    listAvailableLorebooks,
+    generateCustomRulesetWithAi,
+} from './class-compiler.js';
+import { compileSkillWithAi, compilePendingSkills } from './skill-compiler.js';
+import {
+    buildDefaultCodexBookName,
+    mirrorCodexToLorebook,
+    hydrateCodexFromLorebook,
+} from './codex-lorebook.js';
+import { createMapArchitectController } from './map-architect.js';
+import { createVisualsController } from './visuals.js';
+import { createCompanionController } from './companion.js';
+import { createTurnLedger } from '../core/scripting/turn-ledger.js';
+import {
+    runScriptBeforeGenerate,
+    runScriptToolCall,
+    runScriptAfterGenerate,
+} from '../core/scripting/script-engine.js';
+import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-importer.js';
+import { draftScriptWithAi } from './script-wizard.js';
+import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
+import { createLewdEncounter } from '../core/combat/lewd-combat.js';
+import { syncNativeTools } from './tools.js';
+import { createLorebookAgentController } from './lorebook-agent.js';
+import { createWorldProgressionRunner } from './world-progression-runner.js';
+
+export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
+    const modules = {
+        world: worldModule,
+        notebook: notebookModule,
+        bonds: bondsModule,
+        npcs: npcsModule,
+        customTrackers: customTrackersModule,
+        chatter: chatterModule,
+        writingCraft: writingCraftModule,
+        rpgSheet: rpgSheetModule,
+        economy: economyModule,
+        factions: factionsModule,
+        skills: skillsModule,
+        worldProgression: worldProgressionModule,
+        scripts: scriptsModule,
+        maps: mapsModule,
+        classSystem: classSystemModule,
+    };
+
+    let lastXray = null;
+    let lastSentBondKeys = [];
+    let activeCombat = loadChatRuntimeSlot('activeCombat', null);
+    let activeLewdCombat = loadChatRuntimeSlot('activeLewdCombat', null);
+    let pendingCombatOutcome = loadChatRuntimeSlot('pendingCombatOutcome', null);
+    let lewdCooldownTurns = 0;
+    let turnCounter = 0;
+    let activeTurnLedger = createTurnLedger();
+    let pendingScriptEvents = [];
+
+    const getCharKey = () => getActiveCharacterIdentity();
+    const getConfig = () => getEffectiveConfig(getCharKey());
+
+    const store = createStateStore({
+        adapter: createStoreAdapter(getConfig, () => lastSentBondKeys),
+        modules: {
+            world: worldModule,
+            notebook: notebookModule,
+            bonds: bondsModule,
+            npcs: npcsModule,
+            customTrackers: customTrackersModule,
+            chatter: chatterModule,
+            rpgSheet: rpgSheetModule,
+            economy: economyModule,
+            factions: factionsModule,
+            skills: skillsModule,
+            worldProgression: worldProgressionModule,
+            scripts: scriptsModule,
+            maps: mapsModule,
+            classSystem: classSystemModule,
+        },
+        journalDepth: 200,
+    });
+
+    const refreshAllUi = () => {
+        try { uiCallbacks.onRefresh?.(); } catch (e) { console.error('[GameFramework] UI refresh error:', e); }
+    };
+
+    const clerk = createClerkController({
+        store,
+        getConfig: () => ({ ...getConfig(), _combatBoardActive: Boolean(activeCombat || activeLewdCombat) }),
+        onStateChanged: () => {
+            refreshAllUi();
+            if (getConfig().worldProgression?.autoRun !== false) {
+                worldProg.maybeRun().catch(() => {});
+            }
+        },
+    });
+
+    const lorebook = createLorebookAgentController({ getConfig, onUpdated: () => refreshAllUi() });
+    const worldProg = createWorldProgressionRunner({ store, getConfig, onUpdated: () => refreshAllUi() });
+    const mapArchitect = createMapArchitectController({ store, getConfig, onUpdated: () => refreshAllUi() });
+    const visuals = createVisualsController({ store, getConfig, onUpdated: () => refreshAllUi() });
+    const companion = createCompanionController({ store, getConfig, onUpdated: () => refreshAllUi() });
+
+    store.subscribe(() => refreshAllUi());
+
+    function getRecentText(limit = 4) {
+        const chat = getContext()?.chat || [];
+        return chat.slice(-limit).map(m => String(m?.mes || '')).join('\n');
+    }
+
+    function getActiveScripts() {
+        const cfg = getConfig();
+        if (!cfg.modules?.scripting) return [];
+        const lib = cfg.scripts?.library || [];
+        const charName = getContext()?.characters?.[getContext()?.characterId]?.name || '';
+        return lib.filter(s => {
+            if (!s || s.enabled === false) return false;
+            if (s.scope === 'character') {
+                return (s.boundCharacters || []).some(n => n.toLowerCase() === charName.toLowerCase());
+            }
+            return true;
+        });
+    }
+
+    async function runScriptCommand(scriptId, cmdText) {
+        const script = getActiveScripts().find(s => s.id === scriptId);
+        if (!script) return null;
+        const allStates = store.getState('scripts')?.states || {};
+        const res = await runScriptBeforeGenerate({
+            script,
+            scriptState: allStates[script.id],
+            userText: cmdText,
+            worldTime: store.getState('world')?.time || '',
+            ledger: activeTurnLedger,
+            opts: { pyodideBaseUrl: getConfig().scripts?.pyodideBaseUrl },
+        });
+        store.recordUserEdit('scripts', {
+            delta: { setScriptState: { scriptId: script.id, scriptState: res.state } },
+            summary: `Script ${script.name}: ${cmdText}`,
+        });
+        if (res.promptInjection) pendingScriptEvents.push(res.promptInjection);
+        refreshAllUi();
+        return res;
+    }
+
+    async function invokeScriptTool(scriptId, action, args = {}) {
+        const script = getActiveScripts().find(s => s.id === scriptId);
+        if (!script) return { toolResult: { ok: false, error: 'Script not active' } };
+        const allStates = store.getState('scripts')?.states || {};
+        const res = await runScriptToolCall({
+            script,
+            scriptState: allStates[script.id],
+            action,
+            args,
+            worldTime: store.getState('world')?.time || '',
+            ledger: activeTurnLedger,
+            opts: { pyodideBaseUrl: getConfig().scripts?.pyodideBaseUrl },
+        });
+        if (!res.skipped) {
+            store.recordUserEdit('scripts', {
+                delta: { setScriptState: { scriptId: script.id, scriptState: res.state } },
+                summary: `Tool ${script.name}.${action}`,
+            });
+            refreshAllUi();
+        }
+        return res;
+    }
+
+    function importActiveMvuCard() {
+        const char = getContext()?.characters?.[getContext()?.characterId];
+        if (!char) return { ok: false, error: 'No active character card' };
+        const detected = detectMvuCard(char);
+        const script = importMvuCardToScript(char);
+        return { ok: true, detected, script };
+    }
+
+    function computeDryRunXray() {
+        const config = getConfig();
+        const composed = composePromptZones({
+            config,
+            state: store.getAllState(),
+            modules,
+            recentText: getRecentText(4),
+            userName: name1 || getContext()?.name1 || 'User',
+            activeLoreEntries: lorebook.getActiveEntries(),
+            combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+            pendingCombatOutcome,
+            activeScripts: getActiveScripts(),
+            pendingScriptEvents,
+        });
+        return composed.xray;
+    }
+
+    function startCombat({ mode, enemyNames = ['Bandit'], terrainTheme = null } = {}) {
+        const cfg = getConfig();
+        const rpg = store.getState('rpgSheet');
+        const skills = store.getState('skills')?.skills;
+        const equip = computeEquipmentBonuses(store.getState('economy'));
+        const pc = rpg?.pc || {};
+        const pcAc = (pc.ac ?? 13) + (equip.ac || 0);
+        const pcAtk = (pc.atkBonus ?? 4) + (equip.atk || 0);
+        const units = [
+            { id: 'pc', name: pc.name || name1 || 'Hero', side: 'ally', control: 'player', hp: pc.hp ?? 25, maxHp: pc.maxHp ?? 25, willpower: pc.willpower ?? 20, maxWillpower: pc.maxWillpower ?? 20, ac: pcAc, atkBonus: pcAtk, damage: pc.damage || '1d8+3', attacksPerRound: pc.attacksPerRound || 1, iterativeBonuses: pc.iterativeBonuses || [pcAtk], spellDc: pc.spellDc ?? 13, saves: pc.saves, skillIds: pc.skillIds || ['power_strike', 'frost_cone', 'mend_wounds'], spellSlots: pc.spellSlots },
+            ...Object.values(rpg?.party || {}).map(m => ({ ...m, side: 'ally', control: 'player' })),
+            ...enemyNames.map((n, i) => ({ id: `enemy_${i}`, name: n, side: 'enemy', control: 'ai', hp: 22, maxHp: 22, willpower: 15, maxWillpower: 15, ac: 12, atkBonus: 3, damage: '1d6+2' })),
+        ];
+        activeCombat = createEncounter({
+            mode: mode || cfg.combat?.style || 'tactical',
+            gridSize: cfg.combat?.gridSize || 10,
+            terrainTheme: terrainTheme || cfg.combat?.terrainTheme || 'dungeon',
+            units,
+            seed: `gf_${Date.now()}`,
+            skills,
+        });
+        saveChatRuntimeSlot('activeCombat', activeCombat);
+        syncNativeTools(runtimeApi);
+        uiCallbacks.onCombatChanged?.();
+        return activeCombat;
+    }
+
+    function getActiveSchema() {
+        const cfg = getConfig();
+        return getRuleset(cfg.rpg?.rulesetId, cfg.rpg?.customSchemas);
+    }
+
+    function syncClassToRpgSheet() {
+        const cfg = getConfig();
+        if (!cfg.modules?.classSystem || !cfg.modules?.rpgSheet) return;
+        const cs = store.getState('classSystem');
+        if (!cs?.state) return;
+        const loadout = computeActiveClassLoadout(cs.state, cs.codex);
+        store.recordUserEdit('rpgSheet', {
+            delta: { syncClassLoadout: { loadout, activeClassName: cs.state.activeClassName } },
+            summary: `Synced ${cs.state.activeClassName} loadout`,
+        });
+        // Mirror active & capstone class skills into the Campaign Skill Registry
+        const classSkills = [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])]
+            .filter(s => s?.name)
+            .map(s => ({
+                name: s.name,
+                type: 'class-feature',
+                brief: s.description || '',
+                effectSummary: s.effect || '',
+                category: s.category || 'Active',
+                maxUses: s.maxUses ?? null,
+                source: 'compiler',
+                status: s.effect ? 'confirmed' : 'inferred',
+                owners: [{ type: 'class', name: cs.state.activeClassName }],
+                tags: [cs.state.activeClassName],
+            }));
+        if (classSkills.length) {
+            store.recordUserEdit('skills', {
+                delta: { registerSkills: classSkills },
+                summary: `Synced ${classSkills.length} class skill(s) to registry`,
+            });
+        }
+        if (cs.lastToasts?.length) uiCallbacks.onToasts?.(cs.lastToasts);
+    }
+
+    function finishCombat(outcomeOverride = null) {
+        if (!activeCombat) return null;
+        const outcome = finalizeEncounter(activeCombat, outcomeOverride);
+        store.recordUserEdit('rpgSheet', { delta: { combatWriteback: outcome }, summary: `Combat ${outcome.outcome}` });
+        if (getConfig().modules?.classSystem) {
+            store.recordUserEdit('classSystem', {
+                delta: {
+                    combatTick: {
+                        tier: 'soldier',
+                        outcome: outcome.outcome,
+                        skillUses: outcome.classSkillUses || 0,
+                        observing: outcome.pcObserving,
+                        defected: outcome.outcome === 'defected',
+                    },
+                },
+                summary: `Combat class mastery (${outcome.outcome})`,
+            });
+            syncClassToRpgSheet();
+        }
+        pendingCombatOutcome = outcome;
+        activeCombat = null;
+        saveChatRuntimeSlot('activeCombat', null);
+        saveChatRuntimeSlot('pendingCombatOutcome', pendingCombatOutcome);
+        syncNativeTools(runtimeApi);
+        uiCallbacks.onCombatChanged?.();
+        refreshAllUi();
+        return outcome;
+    }
+
+    function startLewdCombat({ partnerNames = ['Partner'] } = {}) {
+        const cfg = getConfig();
+        const participants = [
+            { id: 'pc', name: name1 || 'You', control: 'player', stamina: 3, poise: 50 },
+            ...partnerNames.map((n, i) => ({ id: `p_${i}`, name: n, control: 'ai', stamina: 3, poise: 50 })),
+        ];
+        activeLewdCombat = createLewdEncounter({
+            mode: partnerNames.length > 1 ? 'group' : 'duel',
+            participants,
+            seed: `lewd_${Date.now()}`,
+            triggerMode: cfg.combat?.lewdTriggerMode || 'competitions',
+            controlMode: cfg.combat?.lewdControlMode || 'auto',
+        });
+        saveChatRuntimeSlot('activeLewdCombat', activeLewdCombat);
+        syncNativeTools(runtimeApi);
+        uiCallbacks.onCombatChanged?.();
+        return activeLewdCombat;
+    }
+
+    function finishLewdCombat(board) {
+        if (board) activeLewdCombat = board;
+        pendingCombatOutcome = {
+            narratorSummary: activeLewdCombat?.safeWordTriggered
+                ? 'The intimate scene was paused safely via Safe Word. Resume normal narration calmly.'
+                : `Intimate contest concluded (${activeLewdCombat?.outcome || 'ended'}).`,
+        };
+        activeLewdCombat = null;
+        lewdCooldownTurns = 2;
+        saveChatRuntimeSlot('activeLewdCombat', null);
+        saveChatRuntimeSlot('pendingCombatOutcome', pendingCombatOutcome);
+        syncNativeTools(runtimeApi);
+        uiCallbacks.onCombatChanged?.();
+        refreshAllUi();
+    }
+
+    // ── Pre-Turn Generation Interceptor ─────────────────────────────────────
+    async function interceptor(chat, _contextSize, _abort, type) {
+        if (type === 'quiet' || isInternalLlmCallActive()) return;
+        const config = getConfig();
+        if (!config.enabled) return;
+
+        // 1. Send Guard: wait for any in-flight Clerk update before prompt assembly
+        await clerk.waitForPendingClerk(config.workers?.sendGuardTimeoutMs ?? 30000);
+
+        // 2. Reconcile swipe/delete state & check deterministic quest deadlines
+        store.reconcile();
+        if (config.modules?.rpgSheet) {
+            const worldTime = store.getState('world')?.time;
+            if (worldTime) {
+                const check = rpgSheetModule.checkQuestDeadlines(store.getState('rpgSheet'), worldTime);
+                if (check.expired.length) {
+                    store.recordUserEdit('rpgSheet', { delta: { checkDeadlinesAt: worldTime }, summary: 'Quest deadlines expired' });
+                }
+            }
+        }
+        if (config.modules?.lorebookAgent) {
+            await lorebook.scanKeywords(getRecentText(4));
+        }
+        // Phase 3: Run active Card Scripts pre-turn (!commands + EventPacks)
+        if (config.modules?.scripting && type !== 'continue') {
+            activeTurnLedger = createTurnLedger();
+            pendingScriptEvents = [];
+            const active = getActiveScripts();
+            const lastUser = Array.isArray(chat) ? [...chat].reverse().find(m => m?.is_user) : null;
+            const userText = String(lastUser?.mes || '');
+            const allStates = store.getState('scripts')?.states || {};
+            const batchStates = {};
+            for (const script of active) {
+                const res = await runScriptBeforeGenerate({
+                    script,
+                    scriptState: allStates[script.id],
+                    userText,
+                    worldTime: store.getState('world')?.time || '',
+                    ledger: activeTurnLedger,
+                    opts: { pyodideBaseUrl: config.scripts?.pyodideBaseUrl },
+                });
+                batchStates[script.id] = res.state;
+                if (res.promptInjection) pendingScriptEvents.push(res.promptInjection);
+            }
+            if (Object.keys(batchStates).length) {
+                store.recordUserEdit('scripts', { delta: { batchStates }, summary: 'Pre-turn script tick' });
+            }
+        }
+
+        // 3. Strip old inline CYOA <choices> beyond T-4 from outgoing chat copy (non-mutating)
+        if (config.modules?.cyoa && Array.isArray(chat)) {
+            const cleaned = stripOldCyoaFromChat(chat, config.cyoa?.keepLastTurns ?? 4);
+            for (let i = 0; i < chat.length; i++) {
+                if (cleaned[i] !== chat[i]) {
+                    chat[i] = cleaned[i];
+                }
+            }
+        }
+    }
+
+    // ── Two-Zone Prompt Injection ───────────────────────────────────────────
+    function onPromptReady(eventData) {
+        if (!eventData || !Array.isArray(eventData.chat)) return;
+        if (isInternalLlmCallActive()) return;
+        const config = getConfig();
+        if (!config.enabled) return;
+
+        const composed = composePromptZones({
+            config,
+            state: store.getAllState(),
+            modules,
+            recentText: getRecentText(4),
+            userName: name1 || getContext()?.name1 || 'User',
+            activeLoreEntries: lorebook.getActiveEntries(),
+            combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+            pendingCombatOutcome,
+            activeScripts: getActiveScripts(),
+            pendingScriptEvents,
+        });
+
+        lastXray = composed.xray;
+        lastSentBondKeys = composed.sentBondKeys || [];
+
+        const msgs = eventData.chat;
+        // Static Zone: insert right after leading system messages (prompt-cache friendly)
+        if (composed.staticText) {
+            let insertAt = 0;
+            while (insertAt < msgs.length && msgs[insertAt]?.role === 'system') insertAt++;
+            msgs.splice(insertAt, 0, { role: 'system', content: composed.staticText });
+        }
+
+        // Dynamic Zone: insert right before the final user message (or at end)
+        if (composed.dynamicText) {
+            let targetIdx = msgs.length;
+            for (let i = msgs.length - 1; i >= 0; i--) {
+                if (msgs[i]?.role === 'user') {
+                    targetIdx = i;
+                    break;
+                }
+            }
+            msgs.splice(targetIdx, 0, { role: 'system', content: composed.dynamicText });
+        }
+
+        if (!eventData.dryRun) {
+            pendingCombatOutcome = null;
+            pendingScriptEvents = [];
+            if (store.getState('economy')?.pendingPlayerActions?.length) {
+                store.recordUserEdit('economy', { delta: { consumePlayerActions: true }, summary: 'Consumed HUD actions' });
+            }
+            refreshAllUi();
+        }
+    }
+
+    // ── Post-Turn Handler ───────────────────────────────────────────────────
+    function onMessageReceived(msgIndex) {
+        const config = getConfig();
+        if (!config.enabled) return;
+        const chat = getContext()?.chat || [];
+        const idx = typeof msgIndex === 'number' ? msgIndex : chat.length - 1;
+        const msg = chat[idx];
+        if (!msg || msg.is_user) return;
+
+        store.stamp(msg);
+        uiCallbacks.onDecorateMessage?.(idx);
+
+        // Hybrid Class Event Capture: optional inline *(Class ...)* narrator annotations
+        if (config.modules?.classSystem && config.classSystem?.parseInlineAnnotations) {
+            const events = parseClassSystemAnnotations(msg.mes || '');
+            if (events.length) {
+                store.recordEntry(idx, {
+                    module: 'classSystem',
+                    delta: { events },
+                    summary: `Parsed ${events.length} class event(s)`,
+                    source: 'inline_annotation',
+                });
+                syncClassToRpgSheet();
+            }
+        }
+
+        if (config.workers?.autoRunClerk !== false) {
+            clerk.enqueueClerkTurn({
+                msgIndex: idx,
+                swipe: typeof msg.swipe_id === 'number' ? msg.swipe_id : 0,
+                reason: 'message_received',
+            });
+        }
+        turnCounter += 1;
+        if (config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
+            lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+        }
+    }
+
+    function wireEvents() {
+        window.gameFrameworkInterceptor = interceptor;
+
+        eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
+        eventSource.on(event_types.MESSAGE_RECEIVED, onMessageReceived);
+
+        eventSource.on(event_types.MESSAGE_SWIPED, (msgIndex) => {
+            store.invalidateCache();
+            store.reconcile();
+            uiCallbacks.onDecorateMessage?.(msgIndex);
+            refreshAllUi();
+        });
+
+        eventSource.on(event_types.MESSAGE_SWIPE_DELETED, (data) => {
+            const chat = getContext()?.chat || [];
+            const msg = chat[data?.messageId];
+            if (msg && typeof data?.swipeId === 'number') {
+                store.onSwipeDeleted(msg, data.swipeId);
+            }
+            refreshAllUi();
+        });
+
+        eventSource.on(event_types.MESSAGE_DELETED, () => {
+            store.reconcile();
+            refreshAllUi();
+        });
+
+        eventSource.on(event_types.MESSAGE_EDITED, (msgIndex) => {
+            uiCallbacks.onDecorateMessage?.(msgIndex);
+            refreshAllUi();
+        });
+
+        eventSource.on(event_types.CHAT_CHANGED, () => {
+            clerk.stopAll('Chat switched');
+            invalidateChatCommitGuards();
+            store.invalidateCache();
+            store.stampAll();
+            store.reconcile();
+            activeCombat = loadChatRuntimeSlot('activeCombat', null);
+            activeLewdCombat = loadChatRuntimeSlot('activeLewdCombat', null);
+            pendingCombatOutcome = loadChatRuntimeSlot('pendingCombatOutcome', null);
+            lewdCooldownTurns = 0;
+            lastXray = null;
+            lastSentBondKeys = [];
+            setTimeout(() => {
+                uiCallbacks.onDecorateAll?.();
+                refreshAllUi();
+            }, 120);
+        });
+    }
+
+    const runtimeApi = {
+        modules,
+        store,
+        clerk,
+        lorebook,
+        worldProg,
+        mapArchitect,
+        visuals,
+        companion,
+        getConfig,
+        getCharKey,
+        getLastXray: () => lastXray,
+        computeDryRunXray,
+        refreshAllUi: () => { syncNativeTools(runtimeApi); refreshAllUi(); },
+        wireEvents: () => { wireEvents(); syncNativeTools(runtimeApi); },
+        getActiveCombat: () => activeCombat,
+        setActiveCombat: (b) => { activeCombat = b; saveChatRuntimeSlot('activeCombat', b); uiCallbacks.onCombatChanged?.(); },
+        getActiveLewdCombat: () => activeLewdCombat,
+        setActiveLewdCombat: (b) => { activeLewdCombat = b; saveChatRuntimeSlot('activeLewdCombat', b); uiCallbacks.onCombatChanged?.(); },
+        getLewdCooldown: () => lewdCooldownTurns,
+        architectEncounter: (opts = {}) => architectEncounterWithAi({
+            ...opts,
+            recentText: getRecentText(4),
+            location: store.getState('world')?.location || '',
+            profileId: getConfig().workers?.overrides?.combatAi || getConfig().workers?.defaultClerkProfileId || '',
+            maxTokens: getConfig().workers?.maxTokens || 3000,
+        }),
+        chooseAiTurnWithAgent: (opts = {}) => chooseAiTurnWithAgent({
+            ...opts,
+            profileId: getConfig().workers?.overrides?.combatAi || getConfig().workers?.defaultClerkProfileId || '',
+            maxTokens: getConfig().workers?.maxTokens || 2000,
+        }),
+        narrateLewdBeat: (opts = {}) => narrateLewdBeat({
+            ...opts,
+            profileId: getConfig().workers?.overrides?.wizards || getConfig().workers?.defaultClerkProfileId || '',
+            maxTokens: 800,
+        }),
+        compileLewdTechnique: (opts = {}) => compileLewdTechniqueWithAi({
+            ...opts,
+            profileId: getConfig().workers?.overrides?.wizards || getConfig().workers?.defaultClerkProfileId || '',
+        }),
+        generateCharacterWithAi: (opts = {}) => generateCharacterWithAi({
+            ...opts,
+            schema: getActiveSchema(),
+            profileId: getConfig().workers?.overrides?.wizards || getConfig().workers?.defaultClerkProfileId || '',
+            maxTokens: getConfig().workers?.maxTokens || 3000,
+        }),
+        buildQuickStartCampaign: (opts = {}) => buildQuickStartCampaign({ ...opts, schema: getActiveSchema() }),
+        cartridges: { exportCartridge, validateCartridge, applyCartridgeSelective },
+        startCombat,
+        finishCombat,
+        startLewdCombat,
+        finishLewdCombat,
+        getActiveScripts,
+        runScriptCommand,
+        invokeScriptTool,
+        importActiveMvuCard,
+        draftScriptWithAi: (opts) => draftScriptWithAi({
+            ...opts,
+            profileId: getConfig().workers?.overrides?.wizards || getConfig().workers?.defaultClerkProfileId || '',
+            maxTokens: getConfig().workers?.maxTokens || 4000,
+        }),
+        getActiveSchema,
+        syncClassToRpgSheet,
+        listLorebooks: () => listAvailableLorebooks(),
+        compileClassCard: (className, opts = {}) => {
+            const cfg = getConfig();
+            return compileClassCard({
+                className,
+                briefHint: opts.briefHint || '',
+                force: Boolean(opts.force),
+                schema: getActiveSchema(),
+                existingCodex: store.getState('classSystem')?.codex || {},
+                allowLewdClasses: Boolean(cfg.classSystem?.allowLewdClasses),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 4000,
+            });
+        },
+        discoverClassesBroadly: (opts = {}) => {
+            const cfg = getConfig();
+            return discoverClassesBroadly({
+                classState: store.getState('classSystem')?.state,
+                rpgState: store.getState('rpgSheet'),
+                recentText: getRecentText(4),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                allowLewdClasses: Boolean(cfg.classSystem?.allowLewdClasses),
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 3000,
+                useAi: opts.useAi !== false,
+            });
+        },
+        compileAmbitionChecklist: (opts = {}) => {
+            const cfg = getConfig();
+            return compileAmbitionChecklist({
+                ...opts,
+                classState: store.getState('classSystem')?.state || {},
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 2500,
+            });
+        },
+        compilePartyCompanionClasses: async () => {
+            const cfg = getConfig();
+            const res = await compilePartyCompanionClasses({
+                rpgState: store.getState('rpgSheet') || {},
+                codex: store.getState('classSystem')?.codex || {},
+                schema: getActiveSchema(),
+                allowLewdClasses: Boolean(cfg.classSystem?.allowLewdClasses),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 3500,
+            });
+            for (const card of res.cards || []) {
+                store.recordUserEdit('classSystem', { delta: { upsertCard: card }, summary: `Compiled party class ${card.name}` });
+            }
+            return res;
+        },
+        compileSkill: (skillName, existing = {}) => {
+            const cfg = getConfig();
+            return compileSkillWithAi({
+                skillName,
+                existing,
+                schema: getActiveSchema(),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 3000,
+            });
+        },
+        compilePendingSkills: async () => {
+            const cfg = getConfig();
+            const res = await compilePendingSkills({
+                registry: store.getState('skills'),
+                schema: getActiveSchema(),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 3000,
+            });
+            if (res.compiled?.length) {
+                store.recordUserEdit('skills', {
+                    delta: { registerSkills: res.compiled, force: true },
+                    summary: `AI-compiled ${res.compiled.length} pending skill(s)`,
+                });
+            }
+            return res;
+        },
+        backfillSkillRegistry: () => {
+            store.recordUserEdit('skills', {
+                delta: {
+                    backfillFromSheet: {
+                        rpgState: store.getState('rpgSheet'),
+                        classCodex: store.getState('classSystem')?.codex,
+                    },
+                },
+                summary: 'Scanned Sheet & Class Codex into Skill Registry',
+            });
+        },
+        getDefaultCodexBookName: () => buildDefaultCodexBookName(getCharKey()),
+        mirrorCodexToLorebook: async (opts = {}) => {
+            const cfg = getConfig();
+            const bookName = opts.bookName || buildDefaultCodexBookName(getCharKey());
+            return await mirrorCodexToLorebook({
+                bookName,
+                skillRegistry: store.getState('skills'),
+                classCodex: store.getState('classSystem')?.codex,
+                enableKeywords: Boolean(opts.enableKeywords ?? cfg.classSystem?.lorebookKeywords),
+            });
+        },
+        hydrateCodexFromLorebook: async (opts = {}) => {
+            const bookName = opts.bookName || buildDefaultCodexBookName(getCharKey());
+            const res = await hydrateCodexFromLorebook({ bookName });
+            if (res.ok && res.count > 0) {
+                if (Object.keys(res.skills || {}).length || Object.keys(res.forms || {}).length) {
+                    store.recordUserEdit('skills', {
+                        delta: { hydrateFromLorebook: { skills: res.skills, forms: res.forms } },
+                        summary: `Hydrated skills from ${bookName}`,
+                    });
+                }
+                if (Object.keys(res.classes || {}).length) {
+                    store.recordUserEdit('classSystem', {
+                        delta: { hydrateCards: res.classes },
+                        summary: `Hydrated classes from ${bookName}`,
+                    });
+                }
+            }
+            return res;
+        },
+        generateCustomRulesetWithAi: (description) => generateCustomRulesetWithAi({
+            description,
+            profileId: getConfig().workers?.overrides?.wizards || getConfig().workers?.defaultClerkProfileId || '',
+            maxTokens: getConfig().workers?.maxTokens || 3000,
+        }),
+    };
+
+    return runtimeApi;
+}

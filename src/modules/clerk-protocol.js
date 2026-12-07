@@ -1,0 +1,211 @@
+/**
+ * Batched Clerk Protocol:
+ * Compiles ONE structured JSON-extraction prompt covering all enabled Phase 1 trackers
+ * and robustly parses + validates the Clerk's JSON response.
+ * Pure JS — zero DOM/SillyTavern dependencies.
+ */
+
+import { resolveBondFields } from './bonds.js';
+
+export function buildClerkMessages({
+    config,
+    state = {},
+    recentMessages = [],
+    latestAssistantText = '',
+    userName = 'User',
+    lorebookContext = '',
+}) {
+    const enabled = config?.modules || {};
+    const schemaParts = [];
+
+    if (enabled.world) {
+        schemaParts.push(`"world": {
+  "time": "string (only if changed; format: ${config.world?.timeFormat || 'day_12h'})",
+  "location": "string (only if changed)",
+  "weather": "string (only if changed)",
+  "arcPhase": "Setup|Escalation|Complication|Crisis|Resolution (only if changed)",
+  "scenePhase": "Early Simmer|Building|Midpoint Tension|Climax|Breather (only if changed)",
+  "pc": { "outfit": "string", "position": "string", "visibleCondition": "string", "carrying": ["string"] },
+  "scene": { "here": ["Name or +NewName"], "remote": ["Name"] },
+  "cast": [{ "name": "string", "presence": "present|remote|offscreen", "outfit": "string", "position": "string", "mood": "string", "agenda": "string", "secret": "string" }],
+  "threadsAdd": ["string"],
+  "threadsRemove": ["string"],
+  "seedsAdd": ["string"],
+  "seedsRemove": ["string"],
+  "timers": ["string"],
+  "offscreenAdd": ["string"]
+}`);
+    }
+
+    if (enabled.bonds) {
+        const fields = resolveBondFields(config.bonds).map(f => `${f.id} (${f.type === 'meter' ? `delta number, max ±${config.bonds?.maxDeltaPerTurn ?? 15}` : 'string'})`).join(', ');
+        schemaParts.push(`"bonds": {
+  "updates": [{ "name": "NPC Name", "changes": { ${fields} }, "reason": "short reason" }]
+}`);
+    }
+
+    if (enabled.notebook) {
+        schemaParts.push(`"notebook": {
+  "addTruths": [{ "truth": "string", "hiddenFrom": ["PC"], "when": "reveal trigger", "changes": "stakes" }],
+  "addClues": [{ "truthId": "T1", "text": "exact clue planted in the reply" }],
+  "revealTruths": [{ "truthId": "T1", "how": "out|learned" }]
+}`);
+    }
+
+    if (enabled.npcs) {
+        schemaParts.push(`"npcs": {
+  "create": [{ "name": "Full Name", "age": "", "sex": "", "orientation": "", "role": "", "whereToFind": "ordinary Tuesday haunt", "appearance": "", "imageTags": "physical booru tags", "voice": "", "background": "", "innerCircle": [], "personality": "", "readOnPc": "", "agenda": "", "secrets": [], "canonLock": [] }],
+  "update": [{ "name": "Existing NPC Name", "field": "role|innerCircle|readOnPc|agenda|secrets", "op": "~|+|-", "value": "string" }]
+}`);
+    }
+
+    if (enabled.customTrackers && config.customTrackers?.schemas?.length) {
+        const list = config.customTrackers.schemas.map(s => `"${s.id}": ${s.kind === 'text' ? '"string"' : '{ ...fields }'}`).join(', ');
+        schemaParts.push(`"customTrackers": { "trackers": { ${list} } }`);
+    }
+
+    if (enabled.chatter) {
+        schemaParts.push(`"chatter": { "speaker": "NPC Name", "text": "private thought <= ${config.chatter?.maxWords || 30} words" }`);
+    }
+
+    if (enabled.rpgSheet && !config._combatBoardActive) {
+        schemaParts.push(`"rpgSheet": {
+  "pc": {
+    "hp": 25,
+    "willpower": 20,
+    "statuses": [{ "name": "string", "description": "short cause", "effect": "mechanical penalty/bonus", "duration": "2 rounds" }],
+    "traits": [{ "name": "string", "description": "what it is", "effect": "mechanical bonus" }],
+    "abilities": [{ "name": "string", "category": "Active|Passive|Utility", "description": "what it does", "effect": "concrete mechanical effect", "uses": 1, "maxUses": 1 }]
+  },
+  "awardXp": 0,
+  "questsAdd": [{ "title": "string", "giver": "string", "deadline": "Day 2, 06:00 PM", "objectives": ["string"] }],
+  "questsUpdate": [{ "title": "string", "status": "active|completed|failed" }]
+}`);
+    }
+
+    if (enabled.economy && !config._combatBoardActive) {
+        schemaParts.push(`"economy": {
+  "addItems": [{ "name": "string", "category": "weapon|armor|consumable|gear|key", "rarity": "Common|Uncommon|Rare", "qty": 1, "value": 10 }],
+  "currencyDelta": { "gold": 0 }
+}`);
+    }
+
+    if (enabled.factions) {
+        schemaParts.push(`"factions": {
+  "upsert": [{ "name": "Faction Name", "reputationDelta": 0, "heatDelta": 0, "territory": "string", "goals": "string" }]
+}`);
+    }
+
+    if (enabled.classSystem) {
+        schemaParts.push(`"classSystem": {
+  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress", "className": "string", "name": "string", "amount": 5, "reason": "string", "condition": "string" }]
+}`);
+    }
+
+    if (enabled.dungeonMaps) {
+        schemaParts.push(`"maps": {
+  "transactions": [{ "op": "create_node|move_pc|connect_nodes|discover_node|set_note", "id": "string", "label": "string", "from": "string", "to": "string", "note": "string" }]
+}`);
+    }
+
+    const systemPrompt = [
+        'You are the GameFramework State Clerk. Analyze the latest roleplay turn and output ONLY a single valid JSON object containing deltas for enabled modules.',
+        'Rules:',
+        '- Output ONLY raw JSON (no prose, no commentary). Omit any module or field that did not change.',
+        '- Track outfits, positions, time, and present/offscreen cast accurately. Prefix brand-new characters in scene.here with "+".',
+        '- Deep Currents (anti-churn): Mood, Agenda, Secret, and Threads move slowly. Do NOT rewrite them for minor beat-to-beat fluctuations; only update when a genuine shift occurred.',
+        '- 3-Gate NPC Creation Test: Only create a new NPC dossier when a character passes ALL THREE gates — (1) Named (distinct proper name), (2) Voiced (spoke or acted with agency), and (3) Staked (has an ongoing hook/role in the story) — and is not already in Known NPCs.',
+        '- 3-Tier Secrets Guidance: Distinguish minor personal quirks/habits (omit from Secrets), active hidden agendas/white lies (World secret or NPC secrets), and major plot-altering truths (Author\'s Notebook).',
+        '- Never invent bond changes for characters absent from the turn.',
+        '- Include a concise "summary" string (<= 15 words) describing what changed.',
+        '',
+        'Expected JSON schema (all top-level keys optional):',
+        `{\n  "summary": "short turn state summary",\n  ${schemaParts.join(',\n  ')}\n}`,
+    ].join('\n');
+
+    const snapshot = {};
+    if (enabled.world && state.world) snapshot.world = state.world;
+    if (enabled.bonds && state.bonds) snapshot.bonds = state.bonds;
+    if (enabled.notebook && state.notebook) snapshot.notebook = state.notebook;
+    if (enabled.npcs && state.npcs) {
+        snapshot.knownNpcs = Object.values(state.npcs.records || {}).map(r => r.name);
+    }
+    if (enabled.rpgSheet && state.rpgSheet) snapshot.rpgSheet = { pc: state.rpgSheet.pc, quests: state.rpgSheet.quests };
+    if (enabled.factions && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
+
+    const transcript = recentMessages
+        .slice(-4)
+        .map(m => `${m.is_user ? userName : (m.name || 'Narrator')}: ${String(m.mes || '').slice(0, 1200)}`)
+        .join('\n\n');
+
+    const userParts = [
+        'CURRENT STATE SNAPSHOT (JSON):',
+        JSON.stringify(snapshot),
+    ];
+    if (lorebookContext && String(lorebookContext).trim()) {
+        userParts.push('', 'ACTIVE LOREBOOK CONTEXT:', String(lorebookContext).trim().slice(0, 2000));
+    }
+    userParts.push(
+        '',
+        'RECENT CONTEXT:',
+        transcript,
+        '',
+        'LATEST REPLY TO EXTRACT DELTAS FROM:',
+        String(latestAssistantText || '').slice(0, 4000),
+    );
+    const userPrompt = userParts.join('\n');
+
+    return [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+    ];
+}
+
+/**
+ * Robustly extracts and parses the Clerk's JSON response (handles ```json fences and trailing commas).
+ */
+export function parseClerkResponse(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return { ok: false, updates: null, parseError: 'Empty Clerk response', raw };
+
+    let candidate = raw;
+    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence) {
+        candidate = fence[1].trim();
+    } else {
+        const first = raw.indexOf('{');
+        const last = raw.lastIndexOf('}');
+        if (first !== -1 && last > first) {
+            candidate = raw.slice(first, last + 1);
+        }
+    }
+
+    const tryParse = (str) => {
+        try { return { val: JSON.parse(str), err: null }; }
+        catch (err) { return { val: null, err }; }
+    };
+
+    let res = tryParse(candidate);
+    if (!res.val) {
+        // Recover trailing commas before } or ]
+        const cleaned = candidate.replace(/,\s*([}\]])/g, '$1');
+        res = tryParse(cleaned);
+    }
+
+    if (!res.val || typeof res.val !== 'object' || Array.isArray(res.val)) {
+        return {
+            ok: false,
+            updates: null,
+            parseError: res.err ? res.err.message : 'Clerk response was not a JSON object',
+            raw,
+        };
+    }
+
+    return {
+        ok: true,
+        updates: res.val,
+        summary: String(res.val.summary || '').trim(),
+        parseError: null,
+        raw,
+    };
+}

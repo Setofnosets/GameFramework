@@ -1,0 +1,962 @@
+/**
+ * Floating draggable/resizable HUD + Dock Left/Right/Float toggle + Detachable Per-Module Pop-Outs
+ * + Floating Launcher Button (#gf-launcher-btn).
+ */
+
+import { getContext } from '../host/st.js';
+import { BLUEPRINTS } from '../core/config/blueprints.js';
+import { resolveBondFields } from '../modules/bonds.js';
+import { NPC_DEFAULT_FIELDS } from '../modules/npcs.js';
+import { whoIs } from '../core/entities/names.js';
+import { loadUiGeometry, saveUiGeometry } from '../host/storage.js';
+import { computeEquipmentBonuses } from '../core/economy/economy.js';
+import { resolveCommittedRoll } from '../core/dice/dice.js';
+import { renderCustomCardHud } from './custom-hud-renderer.js';
+import { renderSpatialMap } from './map-viewer.js';
+import { createSampleDungeonSite } from '../modules/maps-module.js';
+import { computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
+import { openRulesetBuilder } from './ruleset-builder.js';
+import { openSheetEditor } from './sheet-editor.js';
+import { openClassCodexModal } from './class-codex.js';
+import {
+    openWorldStateEditor,
+    openBondsEditor,
+    openNotebookEditor,
+    openNpcBankEditor,
+    openCustomTrackerEditor,
+} from './tracker-editors.js';
+import { openCharacterCreatorModal } from './character-creator-modal.js';
+import { updateScopedConfig } from '../host/storage.js';
+import { tipAttr } from './tooltip.js';
+import { normalizeRichEntry } from '../modules/rpg-sheet.js';
+import { computeActiveClassLoadout } from '../core/class-system/engine.js';
+
+function esc(s) {
+    return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function makeDraggable(panelEl, handleEl, geomKey) {
+    let dragging = false;
+    let sx = 0, sy = 0, ox = 0, oy = 0;
+
+    handleEl.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button, select, input')) return;
+        if (panelEl.classList.contains('gf-dock-left') || panelEl.classList.contains('gf-dock-right')) return;
+        dragging = true;
+        handleEl.setPointerCapture(e.pointerId);
+        const rect = panelEl.getBoundingClientRect();
+        sx = e.clientX;
+        sy = e.clientY;
+        ox = rect.left;
+        oy = rect.top;
+    });
+
+    handleEl.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const nx = Math.max(8, Math.min(window.innerWidth - 120, ox + (e.clientX - sx)));
+        const ny = Math.max(8, Math.min(window.innerHeight - 60, oy + (e.clientY - sy)));
+        panelEl.style.left = `${nx}px`;
+        panelEl.style.top = `${ny}px`;
+        panelEl.style.right = 'auto';
+    });
+
+    handleEl.addEventListener('pointerup', () => {
+        if (!dragging) return;
+        dragging = false;
+        const rect = panelEl.getBoundingClientRect();
+        saveUiGeometry(geomKey, { left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+    });
+}
+
+export function createHudController(runtime, { onOpenSettings, onToggleCompanion } = {}) {
+    let launcherEl = null;
+    let hudEl = null;
+    let activeTab = 'world';
+    let rpgSubTab = 'sheet';
+    let hudVisible = true;
+    let clerkStatus = runtime.clerk.getStatus();
+    const popouts = new Map(); // moduleId -> HTMLElement
+
+    runtime.clerk.onStatus((st) => {
+        clerkStatus = st;
+        renderStatusLine();
+    });
+
+    function renderModuleContent(moduleId) {
+        const cfg = runtime.getConfig();
+        const state = runtime.store.getState(moduleId);
+        const container = document.createElement('div');
+        container.className = 'gf-mod-body';
+
+        if (moduleId === 'world') {
+            const w = state || {};
+            const present = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'present');
+            const remote = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'remote');
+            const offscreen = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'offscreen');
+
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-card">
+                    <div class="gf-kv"><span>Time</span><strong>${esc(w.time || 'Not set')}</strong></div>
+                    <div class="gf-kv"><span>Location</span><strong>${esc(w.location || 'Not set')}</strong></div>
+                    <div class="gf-kv"><span>Weather</span><strong>${esc(w.weather || '—')}</strong></div>
+                    <div class="gf-kv"><span>Pacing</span><strong>${esc(w.arcPhase || 'Setup')} · ${esc(w.scenePhase || 'Early Simmer')}</strong></div>
+                </div>
+                <div class="gf-card">
+                    <div class="gf-card-title">Player Character</div>
+                    <div class="gf-kv"><span>Outfit</span><span>${esc(w.pc?.outfit || '—')}</span></div>
+                    <div class="gf-kv"><span>Position</span><span>${esc(w.pc?.position || '—')}</span></div>
+                    <div class="gf-kv"><span>Condition</span><span>${esc(w.pc?.visibleCondition || '—')}</span></div>
+                    ${w.pc?.carrying?.length ? `<div class="gf-kv"><span>Carrying</span><span>${esc(w.pc.carrying.join(', '))}</span></div>` : ''}
+                </div>
+                <div class="gf-section-label">Present (${present.length})</div>
+                ${present.length ? present.map(([, c]) => `
+                    <div class="gf-card">
+                        <div class="gf-card-title">${esc(c.name)} <span class="gf-badge">${esc(c.mood || 'Present')}</span></div>
+                        ${c.outfit ? `<div class="gf-kv"><span>Outfit</span><span>${esc(c.outfit)}</span></div>` : ''}
+                        ${c.position ? `<div class="gf-kv"><span>Position</span><span>${esc(c.position)}</span></div>` : ''}
+                        ${c.agenda ? `<div class="gf-kv"><span>Agenda</span><span>${esc(c.agenda)}</span></div>` : ''}
+                        ${c.secret ? `<div class="gf-kv"><span>Secret</span><span class="gf-secret" title="Hover to reveal">${esc(c.secret)}</span></div>` : ''}
+                    </div>
+                `).join('') : '<div class="gf-empty">No present NPCs tracked yet.</div>'}
+                ${remote.length ? `<div class="gf-section-label">Remote (${remote.length})</div>` + remote.map(([, c]) => `<div class="gf-card"><strong>${esc(c.name)}</strong> — ${esc(c.mood || 'Remote')}</div>`).join('') : ''}
+                ${offscreen.length ? `<div class="gf-section-label">Offscreen (${offscreen.length})</div><div class="gf-chips">${offscreen.map(([, c]) => `<span class="gf-chip">${esc(c.name)}</span>`).join('')}</div>` : ''}
+                ${w.threads?.length ? `<div class="gf-section-label">Threads</div><ul class="gf-list">${w.threads.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+                ${w.seeds?.length ? `<div class="gf-section-label">Seeds</div><ul class="gf-list">${w.seeds.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+                ${w.timers?.length ? `<div class="gf-section-label">Timers</div><ul class="gf-list">${w.timers.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+            `;
+            container.querySelector('.gf-open-world-ed')?.addEventListener('click', () => openWorldStateEditor(runtime));
+            return container;
+        }
+
+        if (moduleId === 'bonds') {
+            const fields = resolveBondFields(cfg.bonds);
+            const chars = Object.entries(state?.characters || {});
+            const bondBar = `<div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-bonds-ed">✎ Edit Bonds</button></div>`;
+            if (!chars.length) {
+                container.innerHTML = `${bondBar}<div class="gf-empty">No bonds tracked yet.</div>`;
+                container.querySelector('.gf-open-bonds-ed').addEventListener('click', () => openBondsEditor(runtime));
+                return container;
+            }
+            container.innerHTML = bondBar + chars.map(([, c]) => `
+                <div class="gf-card">
+                    <div class="gf-card-title">${esc(c.name)} ${c.values?.mood ? `<span class="gf-badge">${esc(c.values.mood)}</span>` : ''}</div>
+                    ${fields.filter(f => f.type === 'meter').map(f => {
+                        const val = Number(c.values?.[f.id] ?? f.defaultValue ?? 0);
+                        const pct = Math.min(100, Math.max(0, (val / (f.max || 100)) * 100));
+                        return `
+                            <div class="gf-meter-row">
+                                <div class="gf-meter-label"><span>${esc(f.label)}</span><span>${val}/${f.max || 100}</span></div>
+                                <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${pct}%"></div></div>
+                            </div>
+                        `;
+                    }).join('')}
+                    ${c.recentReason ? `<div class="gf-muted-sm">${esc(c.recentReason)}</div>` : ''}
+                </div>
+            `).join('');
+            container.querySelector('.gf-open-bonds-ed')?.addEventListener('click', () => openBondsEditor(runtime));
+            return container;
+        }
+
+        if (moduleId === 'notebook') {
+            const truths = state?.truths || [];
+            const headerBar = `<div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-nb-ed">✎ Edit Notebook</button></div>`;
+            if (!truths.length) {
+                container.innerHTML = `${headerBar}<div class="gf-empty">No hidden truths in Author's Notebook yet.</div>`;
+                container.querySelector('.gf-open-nb-ed').addEventListener('click', () => openNotebookEditor(runtime));
+                return container;
+            }
+            container.innerHTML = headerBar + truths.map(t => `
+                <div class="gf-card ${t.revealed ? 'gf-revealed' : ''}">
+                    <div class="gf-card-title">[${esc(t.id)}] ${t.revealed ? '<span class="gf-badge">Revealed</span>' : '<span class="gf-badge">Hidden (click to peek)</span>'}</div>
+                    <div class="gf-secret ${t.revealed ? '' : 'gf-spoiler'}">${esc(t.truth)}</div>
+                    ${t.when ? `<div class="gf-muted-sm">Reveals when: ${esc(t.when)}</div>` : ''}
+                    ${t.clues?.length ? `<ul class="gf-list">${t.clues.map(c => `<li>${c.found ? '✓' : '⚠'} ${esc(c.text)}</li>`).join('')}</ul>` : ''}
+                </div>
+            `).join('');
+            container.querySelector('.gf-open-nb-ed').addEventListener('click', () => openNotebookEditor(runtime));
+            container.querySelectorAll('.gf-spoiler').forEach(el => el.addEventListener('click', () => el.classList.toggle('revealed')));
+            return container;
+        }
+
+        if (moduleId === 'npcs') {
+            const records = Object.entries(state?.records || {});
+            const topBar = document.createElement('div');
+            topBar.className = 'gf-chips';
+            topBar.innerHTML = `<button type="button" class="gf-btn-xs gf-btn-primary gf-open-npc-ed">✎ Open NPC Bank Editor</button>`;
+            topBar.querySelector('.gf-open-npc-ed').addEventListener('click', () => openNpcBankEditor(runtime));
+            container.appendChild(topBar);
+            if (!records.length) {
+                const empty = document.createElement('div');
+                empty.className = 'gf-empty';
+                empty.textContent = 'No NPCs registered yet.';
+                container.appendChild(empty);
+                return container;
+            }
+            for (const [key, rec] of records) {
+                const card = document.createElement('div');
+                card.className = 'gf-card';
+                const vitals = [rec.age, rec.sex, rec.orientation].filter(Boolean).join(' · ');
+                card.innerHTML = `
+                    <div class="gf-card-title">${esc(rec.name)} ${vitals ? `<span class="gf-badge">${esc(vitals)}</span>` : ''}</div>
+                    ${rec.role ? `<div class="gf-kv"><span>Role</span><span>${esc(rec.role)}</span></div>` : ''}
+                    ${rec.whereToFind ? `<div class="gf-kv"><span>Haunt</span><span>${esc(rec.whereToFind)}</span></div>` : ''}
+                    ${rec.appearance ? `<div class="gf-muted-sm">${esc(rec.appearance)}</div>` : ''}
+                    ${rec.agenda ? `<div class="gf-kv"><span>Agenda</span><span>${esc(rec.agenda)}</span></div>` : ''}
+                    ${rec.secrets?.length ? `<div class="gf-kv"><span>Secrets</span><span class="gf-secret">${esc(rec.secrets.join(' | '))}</span></div>` : ''}
+                    <div class="gf-card-actions">
+                        <button type="button" class="gf-btn-xs gf-npc-edit">✎ Edit</button>
+                        <button type="button" class="gf-btn-xs gf-npc-del">Delete</button>
+                    </div>
+                `;
+                card.querySelector('.gf-npc-edit').addEventListener('click', () => openNpcBankEditor(runtime, { focusKey: key }));
+                card.querySelector('.gf-npc-del').addEventListener('click', () => {
+                    runtime.store.recordUserEdit('npcs', { delta: { deleteKey: key }, summary: `Deleted ${rec.name}` });
+                });
+                container.appendChild(card);
+            }
+            return container;
+        }
+
+        if (moduleId === 'dungeonMaps') {
+            const maps = runtime.store.getState('maps') || {};
+            const site = maps.activeSiteId ? maps.sites?.[maps.activeSiteId] : null;
+            const controls = document.createElement('div');
+            controls.className = 'gf-chips';
+            controls.innerHTML = `
+                <button type="button" class="gf-btn-xs gf-btn-primary gf-map-sample">+ Create Sample Dungeon</button>
+                ${site ? '<button type="button" class="gf-btn-xs gf-map-evolve">↻ Run Evolution Tick</button>' : ''}
+            `;
+            controls.querySelector('.gf-map-sample').addEventListener('click', () => {
+                runtime.store.recordUserEdit('maps', { delta: { upsertSite: createSampleDungeonSite() }, summary: 'Created sample dungeon' });
+            });
+            controls.querySelector('.gf-map-evolve')?.addEventListener('click', () => {
+                runtime.mapArchitect.evolveActiveSite({ force: true }).catch(() => {});
+            });
+            container.appendChild(controls);
+
+            if (site) {
+                container.appendChild(renderSpatialMap({
+                    site,
+                    mapsState: maps,
+                    onMoveParty: (areaId) => {
+                        runtime.store.recordUserEdit('maps', {
+                            delta: { transactions: [{ type: 'MOVE_PARTY', areaId }] },
+                            summary: `Moved party to ${areaId}`,
+                        });
+                    },
+                    onMoveToArea: (areaId) => {
+                        runtime.store.recordUserEdit('maps', {
+                            delta: { transactions: [{ type: 'MOVE_PARTY', areaId }] },
+                            summary: `Moved party to ${areaId}`,
+                        });
+                    },
+                    onRevealAsset: (assetId) => {
+                        runtime.store.recordUserEdit('maps', {
+                            delta: { transactions: [{ type: 'SET_ASSET', assetId, playerKnowledge: 'KNOWN' }] },
+                            summary: `Revealed asset ${assetId}`,
+                        });
+                    },
+                    onNavigateSite: (siteId) => {
+                        runtime.store.recordUserEdit('maps', { delta: { setActiveSite: siteId }, summary: `Switched map to ${siteId}` });
+                    },
+                    onCrudAction: (delta, summary) => {
+                        runtime.store.recordUserEdit('maps', { delta, summary: summary || 'Edited map' });
+                    },
+                }));
+            } else {
+                const empty = document.createElement('div');
+                empty.className = 'gf-empty';
+                empty.textContent = 'No mapped site yet. Click "+ Create Sample Dungeon" or let the Narrator call CreateAreaMap.';
+                container.appendChild(empty);
+            }
+            return container;
+        }
+
+        if (moduleId === 'sceneView') {
+            const scenePrev = runtime.visuals.previewScenePrompt();
+            const cache = runtime.visuals.getSceneCache();
+            const world = runtime.store.getState('world') || {};
+            const present = Object.values(world.cast || {}).filter(c => c.presence === 'present');
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-card">
+                    <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene">🎨 Generate Scene</button></div>
+                    ${cache.lastUrl ? `<img src="${esc(cache.lastUrl)}" class="gf-custom-hud-portrait" alt="Scene" />` : ''}
+                    <div class="gf-muted-sm"><strong>Outfit-Aware Scene Prompt:</strong> ${esc(scenePrev.prompt)}</div>
+                </div>
+                <div class="gf-section-label">Present Cast Portraits (${present.length})</div>
+                ${present.length ? present.map(c => {
+                    const pPrev = runtime.visuals.previewPortraitPrompt(c.name);
+                    return `
+                        <div class="gf-card">
+                            <div class="gf-card-title">${esc(c.name)} <button type="button" class="gf-btn-xs gf-gen-port" data-name="${esc(c.name)}">🎨 Portrait</button></div>
+                            <div class="gf-muted-sm">${esc(pPrev.prompt)}</div>
+                        </div>
+                    `;
+                }).join('') : '<div class="gf-empty">No present cast members yet.</div>'}
+            `;
+            container.querySelector('.gf-gen-scene')?.addEventListener('click', () => {
+                runtime.visuals.generateSceneImage();
+            });
+            container.querySelectorAll('.gf-gen-port').forEach(b => {
+                b.addEventListener('click', () => runtime.visuals.generateNpcPortrait(b.dataset.name));
+            });
+            return container;
+        }
+
+        if (moduleId === 'customTrackers') {
+            const schemas = cfg.customTrackers?.schemas || [];
+            if (!schemas.length) {
+                container.innerHTML = '<div class="gf-empty">No custom trackers defined. Add one in Settings → Trackers.</div>';
+                return container;
+            }
+            container.innerHTML = schemas.map(s => {
+                const val = state?.values?.[s.id];
+                const body = typeof val === 'object' && val !== null
+                    ? Object.entries(val).map(([k, v]) => `<div class="gf-kv"><span>${esc(k)}</span><span>${esc(Array.isArray(v) ? v.join(', ') : v)}</span></div>`).join('')
+                    : `<div>${esc(val || '—')}</div>`;
+                return `<div class="gf-card"><div class="gf-card-title">${esc(s.name)}</div>${body}</div>`;
+            }).join('');
+            return container;
+        }
+
+        if (moduleId === 'chatter') {
+            const latest = state?.latest;
+            container.innerHTML = latest
+                ? `<div class="gf-card"><div class="gf-card-title">${esc(latest.speaker)}</div><div class="gf-quote">"${esc(latest.text)}"</div></div>`
+                : '<div class="gf-empty">No inner chatter captured yet.</div>';
+            return container;
+        }
+
+        if (moduleId === 'rpgSheet') {
+            const pc = state?.pc || {};
+            const schema = runtime.getActiveSchema();
+            const sec = { ...DEFAULT_SHEET_SECTIONS, ...(schema?.sections || {}) };
+            const equipBonuses = computeEquipmentBonuses(runtime.store.getState('economy'));
+            const derived = computeDerivedSheetStats(pc, schema, equipBonuses, pc.classBonuses || {});
+            const party = Object.entries(state?.party || {});
+            const benched = Object.entries(state?.benchedParty || {});
+            const quests = state?.quests || [];
+
+            container.innerHTML = `
+                <div class="gf-subtabs">
+                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'sheet' ? 'gf-btn-primary' : ''}" data-rst="sheet">Sheet</button>
+                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'abilities' ? 'gf-btn-primary' : ''}" data-rst="abilities">Abilities & Spells</button>
+                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'party' ? 'gf-btn-primary' : ''}" data-rst="party">Party (${party.length})</button>
+                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'quests' ? 'gf-btn-primary' : ''}" data-rst="quests">Quests (${quests.length})</button>
+                </div>
+                <div class="gf-chips">
+                    <button type="button" class="gf-btn-xs gf-open-sheet-ed">✎ Edit Sheet</button>
+                    <button type="button" class="gf-btn-xs gf-open-char-creator">✨ Character Creator</button>
+                    <button type="button" class="gf-btn-xs gf-open-skill-codex">⚡ Skill Codex</button>
+                    <button type="button" class="gf-btn-xs gf-open-ruleset-ed">⚙ Customize System (${esc(schema.name)})</button>
+                </div>
+                <div class="gf-rpg-subbody"></div>
+            `;
+            container.querySelectorAll('[data-rst]').forEach(b => b.addEventListener('click', () => { rpgSubTab = b.dataset.rst; render(); }));
+            container.querySelector('.gf-open-sheet-ed').addEventListener('click', () => openSheetEditor({ runtime }));
+            container.querySelector('.gf-open-char-creator').addEventListener('click', () => openCharacterCreatorModal(runtime));
+            container.querySelector('.gf-open-skill-codex').addEventListener('click', () => openClassCodexModal(runtime, { initialTab: 'skills' }));
+            container.querySelector('.gf-open-ruleset-ed').addEventListener('click', () => {
+                openRulesetBuilder({
+                    runtime,
+                    onApply: (newSchema) => {
+                        updateScopedConfig('rpgCombat', runtime.getCharKey(), t => {
+                            t.rpg = { ...(t.rpg || {}), rulesetId: newSchema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [newSchema.id]: newSchema } };
+                        });
+                        runtime.store.recordUserEdit('rpgSheet', { delta: { applySchema: newSchema }, summary: `Applied ${newSchema.name}` });
+                        runtime.refreshAllUi();
+                    },
+                });
+            });
+
+            const sub = container.querySelector('.gf-rpg-subbody');
+            if (rpgSubTab === 'sheet') {
+                sub.innerHTML = `
+                    <div class="gf-card">
+                        <div class="gf-card-title">${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${esc(pc.className || 'Warrior')}</span></div>
+                        <div class="gf-kv"><span>HP · Willpower</span><strong>${pc.hp ?? 25}/${pc.maxHp ?? 25} · ${pc.willpower ?? 20}/${pc.maxWillpower ?? 20}</strong></div>
+                        <div class="gf-kv"><span>${esc(schema.defenseLabel || 'AC')} (Base/Total)</span><strong>${derived.baseAc} / ${derived.totalAc}</strong></div>
+                        ${sec.hitDice && pc.hitDice ? `<div class="gf-kv"><span>Hit Dice</span><span>${esc(pc.hitDice.die)} (${pc.hitDice.cur}/${pc.hitDice.max})</span></div>` : ''}
+                        <div class="gf-kv"><span>XP</span><span>${pc.xp ?? 0}/${pc.xpToNext ?? 100}</span></div>
+                        ${pc.pendingLevelUp ? '<button type="button" class="gf-btn-xs gf-btn-primary gf-levelup-btn">★ Apply Level-Up</button>' : ''}
+                    </div>
+                    <div class="gf-stat-grid">
+                        ${(schema.attributes || []).map(a => {
+                            const mod = derived.modifiers[a.id] ?? 0;
+                            return `<div class="gf-stat-box"><div class="gf-muted-sm">${esc(a.id)}</div><strong>${derived.scores[a.id]}</strong>${schema.modifierMode !== 'none' ? `<span class="gf-badge">${mod >= 0 ? '+' : ''}${mod}</span>` : ''}</div>`;
+                        }).join('')}
+                    </div>
+                    ${sec.saves && Object.keys(derived.saves).length ? `<div class="gf-section-label">Saves</div><div class="gf-chips">${Object.entries(derived.saves).map(([k, v]) => `<span class="gf-chip">${esc(k)} ${v >= 0 ? '+' : ''}${v}</span>`).join('')}</div>` : ''}
+                    ${sec.skills && derived.skills.length ? `<div class="gf-section-label">Skills</div><div class="gf-chips">${derived.skills.map(s => {
+                        const raw = (pc.skills || []).find(x => (typeof x === 'string' ? x : x.name) === s.name);
+                        const r = normalizeRichEntry(raw || s, 'Skill');
+                        const tip = tipAttr({ title: `${r.name || s.name} (${s.total >= 0 ? '+' : ''}${s.total})`, badge: 'Skill', description: r.description || `Proficiency in ${s.name}.`, effect: r.effect || `Total modifier ${s.total >= 0 ? '+' : ''}${s.total} on ${s.name} checks.`, meta: r.meta });
+                        return `<span class="gf-chip gf-has-tip" ${tip}>${esc(s.name)} ${s.total >= 0 ? '+' : ''}${s.total}</span>`;
+                    }).join('')}</div>` : ''}
+                    ${sec.traits && pc.traits?.length ? `<div class="gf-section-label">Traits</div><div class="gf-chips">${pc.traits.map(t => {
+                        const r = normalizeRichEntry(t, 'Trait');
+                        const tip = tipAttr({ title: r.name, badge: r.category || 'Trait', description: r.description, effect: r.effect, meta: r.meta });
+                        return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
+                    }).join('')}</div>` : ''}
+                    ${sec.statuses && pc.statuses?.length ? `<div class="gf-section-label">Statuses</div><div class="gf-chips">${pc.statuses.map(s => {
+                        const r = normalizeRichEntry(s, 'Status');
+                        const tip = tipAttr({ title: r.name, badge: 'Status', description: r.description || 'Active condition.', effect: r.effect, meta: r.meta });
+                        return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
+                    }).join('')}</div>` : ''}
+                `;
+                sub.querySelector('.gf-levelup-btn')?.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: {} }, summary: 'Applied Class Level-Up' });
+                    if (cfg.modules?.classSystem) {
+                        runtime.store.recordUserEdit('classSystem', { delta: { levelUpTick: true }, summary: 'Level-up class mastery' });
+                        runtime.syncClassToRpgSheet();
+                    }
+                });
+            } else if (rpgSubTab === 'abilities') {
+                const abs = pc.abilities || [];
+                const slots = Object.entries(pc.spellSlots || {});
+                sub.innerHTML = `
+                    <div class="gf-section-label">Abilities (${abs.length})</div>
+                    ${abs.length ? abs.map(a => {
+                        const r = normalizeRichEntry(a, 'Active');
+                        const tip = tipAttr({ title: r.name, badge: r.category, description: r.description, effect: r.effect, meta: r.meta });
+                        return `<div class="gf-card gf-has-tip" ${tip}><div class="gf-card-title">${esc(r.name)} <span class="gf-badge">${esc(r.category)}</span></div>${r.description ? `<div class="gf-muted-sm">${esc(r.description)}</div>` : ''}${r.effect ? `<div class="gf-muted-sm" style="color:var(--gf-good);">${esc(r.effect)}</div>` : ''}</div>`;
+                    }).join('') : '<div class="gf-empty">No abilities yet.</div>'}
+                    ${sec.spells ? `
+                        <div class="gf-section-label">Spells & Slots</div>
+                        ${pc.cantrips?.length ? `<div class="gf-card"><div class="gf-muted-sm" style="margin-bottom:4px;"><strong>Cantrips</strong></div><div class="gf-chips">${pc.cantrips.map(c => {
+                            const r = normalizeRichEntry(c, 'Cantrip');
+                            const tip = tipAttr({ title: r.name, badge: 'Cantrip', description: r.description || 'At-will cantrip.', effect: r.effect, meta: r.meta });
+                            return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
+                        }).join('')}</div></div>` : ''}
+                        ${slots.map(([lvl, p]) => `<div class="gf-card"><div class="gf-kv"><strong>Level ${lvl} (${p.cur}/${p.max})</strong></div><div class="gf-chips" style="margin-top:4px;">${(p.spells || []).map(sp => {
+                            const r = normalizeRichEntry(sp, `L${lvl} Spell`);
+                            const tip = tipAttr({ title: r.name, badge: `L${lvl} Spell`, description: r.description || `Level ${lvl} spell.`, effect: r.effect, meta: r.meta });
+                            return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
+                        }).join('')}</div></div>`).join('')}
+                    ` : ''}
+                `;
+            } else if (rpgSubTab === 'party') {
+                sub.innerHTML = `
+                    <div class="gf-section-label">Active Party (${party.length})</div>
+                    ${party.length ? party.map(([k, m]) => `
+                        <div class="gf-card">
+                            <div class="gf-card-title">${esc(m.name)} (${esc(m.className)}) <button type="button" class="gf-btn-xs gf-bench-btn" data-k="${k}">Bench</button></div>
+                            <div class="gf-kv"><span>HP / WP</span><span>${m.hp}/${m.maxHp} · ${m.willpower}/${m.maxWillpower}</span></div>
+                        </div>
+                    `).join('') : '<div class="gf-empty">Solo adventuring.</div>'}
+                    ${benched.length ? `<div class="gf-section-label">Benched (${benched.length})</div>` + benched.map(([k, m]) => `
+                        <div class="gf-kv"><span>${esc(m.name)}</span><button type="button" class="gf-btn-xs gf-unbench-btn" data-k="${k}">Unbench</button></div>
+                    `).join('') : ''}
+                `;
+                sub.querySelectorAll('.gf-bench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { benchKey: b.dataset.k }, summary: 'Benched party member' })));
+                sub.querySelectorAll('.gf-unbench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { unbenchKey: b.dataset.k }, summary: 'Unbenched party member' })));
+            } else {
+                sub.innerHTML = quests.length ? quests.map(q => `
+                    <div class="gf-card">
+                        <div class="gf-card-title">${esc(q.title)} <span class="gf-badge">${esc(q.status)}</span></div>
+                        ${q.deadline ? `<div class="gf-muted-sm">Due: ${esc(q.deadline)}</div>` : ''}
+                    </div>
+                `).join('') : '<div class="gf-empty">No active quests.</div>';
+            }
+            return container;
+        }
+
+        if (moduleId === 'classSystem') {
+            const st = state?.state;
+            if (!st) return container;
+            const loadout = computeActiveClassLoadout(st, state?.codex || {});
+            const unlockedSkills = [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])];
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-card">
+                    <div class="gf-card-title">${esc(st.activeClassName)} <span class="gf-badge">${esc(st.tier.toUpperCase())}</span></div>
+                    <div class="gf-meter-label"><span>Mastery</span><span>${st.mastery}/100</span></div>
+                    <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${st.mastery}%"></div></div>
+                    <div class="gf-chips" style="margin-top:8px;">
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-open-codex">📜 Open Class Codex</button>
+                        <button type="button" class="gf-btn-xs gf-open-skill-tab">⚡ Skill Codex</button>
+                        <button type="button" class="gf-btn-xs gf-toggle-cwidget">${cfg.classSystem?.floatingWidget ? 'Hide' : 'Show'} Floating Widget</button>
+                    </div>
+                </div>
+                ${unlockedSkills.length ? `
+                    <div class="gf-section-label">Unlocked Class Skills (${unlockedSkills.length})</div>
+                    <div class="gf-chips">${unlockedSkills.map(sk => {
+                        const r = normalizeRichEntry(sk, 'Class Skill');
+                        const tip = tipAttr({ title: r.name, badge: r.category, description: r.description, effect: r.effect, meta: r.meta });
+                        return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
+                    }).join('')}</div>
+                ` : ''}
+                ${st.ambition ? `<div class="gf-card"><div class="gf-card-title">Ambition: ${esc(st.ambition.targetName)} <span class="gf-badge">${esc(st.ambition.status)}</span></div></div>` : ''}
+            `;
+            container.querySelector('.gf-open-codex').addEventListener('click', () => openClassCodexModal(runtime, { initialTab: 'classes' }));
+            container.querySelector('.gf-open-skill-tab')?.addEventListener('click', () => openClassCodexModal(runtime, { initialTab: 'skills' }));
+            container.querySelector('.gf-toggle-cwidget').addEventListener('click', () => {
+                updateScopedConfig('rpgCombat', runtime.getCharKey(), t => {
+                    t.classSystem = { ...(t.classSystem || {}), floatingWidget: !t.classSystem?.floatingWidget };
+                });
+                runtime.refreshAllUi();
+            });
+            return container;
+        }
+
+        if (moduleId === 'economy') {
+            const curr = Object.entries(state?.currency || {}).map(([k, v]) => `${v} ${k}`).join(' · ') || '0 gold';
+            const bonuses = computeEquipmentBonuses(state);
+            const items = state?.items || [];
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-card">
+                    <div class="gf-kv"><span>Currency</span><strong>${esc(curr)}</strong></div>
+                    <div class="gf-kv"><span>Equip Bonuses</span><span>AC +${bonuses.ac} · Atk +${bonuses.atk} · Dmg +${bonuses.dmg}</span></div>
+                </div>
+                <div class="gf-form-inline">
+                    <input class="gf-input gf-inv-name" placeholder="Item name" />
+                    <select class="gf-select-xs gf-inv-cat">
+                        <option value="weapon">Weapon</option>
+                        <option value="armor">Armor</option>
+                        <option value="consumable">Consumable</option>
+                        <option value="gear">Gear</option>
+                    </select>
+                    <button type="button" class="gf-btn-xs gf-inv-add">+ Add</button>
+                </div>
+                ${items.length ? items.map(it => {
+                    const bonusParts = Object.entries(it.bonuses || {}).map(([k, v]) => `${k.toUpperCase()} +${v}`);
+                    const effText = typeof it.effect === 'string'
+                        ? it.effect
+                        : it.effect?.heal ? `Restores ${it.effect.heal} HP` : bonusParts.join(', ');
+                    const tip = tipAttr({
+                        title: it.name,
+                        badge: `${it.rarity || 'Common'} ${it.category}`,
+                        description: it.description || `${it.category} item (Value: ${it.value ?? 0}g).`,
+                        effect: effText,
+                        meta: `Qty: ${it.qty}${it.equipped ? ' • Equipped' : ''}`,
+                    });
+                    return `
+                        <div class="gf-card gf-has-tip" ${tip}>
+                            <div class="gf-card-title">${esc(it.name)} <span class="gf-badge">${esc(it.category)} x${it.qty}</span></div>
+                            <div class="gf-chips">
+                                ${(it.category === 'weapon' || it.category === 'armor') ? `<button type="button" class="gf-btn-xs gf-inv-equip" data-id="${it.id}" data-eq="${it.equipped ? '0' : '1'}">${it.equipped ? 'Unequip' : 'Equip'}</button>` : ''}
+                                ${it.category === 'consumable' ? `<button type="button" class="gf-btn-xs gf-btn-primary gf-inv-use" data-id="${it.id}">Use</button>` : ''}
+                            </div>
+                        </div>
+                    `;
+                }).join('') : '<div class="gf-empty">Inventory empty.</div>'}
+            `;
+            container.querySelector('.gf-inv-add')?.addEventListener('click', () => {
+                const name = container.querySelector('.gf-inv-name').value.trim();
+                const category = container.querySelector('.gf-inv-cat').value;
+                if (!name) return;
+                const item = {
+                    name, category, qty: 1, value: 15,
+                    bonuses: category === 'weapon' ? { atk: 1, dmg: 2 } : category === 'armor' ? { ac: 2 } : {},
+                    effect: category === 'consumable' ? { heal: 15 } : null,
+                };
+                runtime.store.recordUserEdit('economy', { delta: { addItems: [item] }, summary: `Added ${name}` });
+            });
+            container.querySelectorAll('.gf-inv-equip').forEach(b => b.addEventListener('click', () => {
+                runtime.store.recordUserEdit('economy', { delta: { equip: { id: b.dataset.id, equipped: b.dataset.eq === '1' } }, summary: 'Updated equipment' });
+            }));
+            container.querySelectorAll('.gf-inv-use').forEach(b => b.addEventListener('click', () => {
+                runtime.store.recordUserEdit('economy', { delta: { use: { id: b.dataset.id, targetName: 'Self' } }, summary: 'Used consumable' });
+            }));
+            return container;
+        }
+
+        if (moduleId === 'factions') {
+            const facs = Object.values(state?.factions || {});
+            const reports = runtime.store.getState('worldProgression')?.reports || [];
+            container.innerHTML = `
+                <div class="gf-form-inline">
+                    <input class="gf-input gf-fac-name" placeholder="Add Faction..." />
+                    <button type="button" class="gf-btn-xs gf-fac-add">+ Add</button>
+                </div>
+                ${facs.length ? facs.map(f => `
+                    <div class="gf-card">
+                        <div class="gf-card-title">${esc(f.name)} <span class="gf-badge">${esc(f.disposition)}</span></div>
+                        <div class="gf-kv"><span>Reputation</span><span>${f.reputation}</span></div>
+                        <div class="gf-kv"><span>Heat</span><span>${f.heat}/100</span></div>
+                    </div>
+                `).join('') : '<div class="gf-empty">No factions tracked yet.</div>'}
+                <div class="gf-section-label">World Progression <button type="button" class="gf-btn-xs gf-wp-tick">↻ Advance Now</button></div>
+                ${reports.length ? reports.slice(-3).reverse().map(r => `<div class="gf-card"><div class="gf-muted-sm">${esc(r.time)} (+${r.elapsedHours}h)</div><div>${esc(r.summary)}</div></div>`).join('') : '<div class="gf-empty">No world progression reports yet.</div>'}
+            `;
+            container.querySelector('.gf-fac-add')?.addEventListener('click', () => {
+                const name = container.querySelector('.gf-fac-name').value.trim();
+                if (!name) return;
+                runtime.store.recordUserEdit('factions', { delta: { upsert: [{ name, reputation: 0, heat: 0 }] }, summary: `Added faction ${name}` });
+            });
+            container.querySelector('.gf-wp-tick')?.addEventListener('click', () => {
+                runtime.worldProg.maybeRun({ force: true }).catch(() => {});
+            });
+            return container;
+        }
+
+        if (moduleId === 'lorebookAgent') {
+            const active = runtime.lorebook.getActiveEntries();
+            const all = runtime.lorebook.getAllEntries();
+            const pinned = new Set(runtime.lorebook.getPinnedIds());
+            container.innerHTML = `
+                <div class="gf-chips">
+                    <button type="button" class="gf-btn-xs gf-lore-scan">↻ Scan Lorebooks (${all.length} indexed)</button>
+                </div>
+                <div class="gf-section-label">Active Entries (${active.length})</div>
+                ${active.length ? active.map(e => `
+                    <div class="gf-card">
+                        <div class="gf-card-title">${esc(e.title)} <span class="gf-badge">${e.readOnly ? 'Card RO' : 'Overlay'} · ${esc(e.activationSource)}</span></div>
+                        <div class="gf-muted-sm">${esc(e.content.slice(0, 140))}</div>
+                        <button type="button" class="gf-btn-xs gf-lore-pin" data-id="${esc(e.id)}">${pinned.has(e.id) ? 'Unpin' : 'Pin'}</button>
+                    </div>
+                `).join('') : '<div class="gf-empty">No active lorebook entries.</div>'}
+            `;
+            container.querySelector('.gf-lore-scan')?.addEventListener('click', () => {
+                runtime.lorebook.refreshIndex().then(() => runtime.refreshAllUi());
+            });
+            container.querySelectorAll('.gf-lore-pin').forEach(b => b.addEventListener('click', () => runtime.lorebook.togglePin(b.dataset.id)));
+            return container;
+        }
+
+        if (moduleId === 'combat') {
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-card">
+                    <div class="gf-card-title">Launch Combat Board</div>
+                    <div class="gf-chips">
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-launch-tac">Tactical Grid</button>
+                        <button type="button" class="gf-btn-xs gf-launch-trad">Traditional JRPG</button>
+                        ${cfg.combat?.lewdEnabled ? '<button type="button" class="gf-btn-xs gf-launch-lewd">Lewd Contest</button>' : ''}
+                    </div>
+                </div>
+                <div class="gf-card">
+                    <div class="gf-card-title">Quick Committed Dice Roll</div>
+                    <div class="gf-form-inline">
+                        <input class="gf-input gf-dice-formula" value="1d20+4" style="width:80px;" />
+                        <input class="gf-input gf-dice-dc" type="number" value="14" style="width:60px;" title="Committed DC" />
+                        <button type="button" class="gf-btn-xs gf-dice-go">Roll</button>
+                    </div>
+                    <div class="gf-dice-out gf-muted-sm"></div>
+                </div>
+            `;
+            container.querySelector('.gf-launch-tac')?.addEventListener('click', () => runtime.startCombat({ mode: 'tactical', enemyNames: ['Raider', 'Archer'] }));
+            container.querySelector('.gf-launch-trad')?.addEventListener('click', () => runtime.startCombat({ mode: 'traditional', enemyNames: ['Shadow Wolf'] }));
+            container.querySelector('.gf-launch-lewd')?.addEventListener('click', () => runtime.startLewdCombat({ partnerNames: ['Partner'] }));
+            container.querySelector('.gf-dice-go')?.addEventListener('click', () => {
+                const formula = container.querySelector('.gf-dice-formula').value;
+                const dc = Number(container.querySelector('.gf-dice-dc').value);
+                const res = resolveCommittedRoll({ who: 'PC', forAction: 'Quick Check', formula, dc });
+                container.querySelector('.gf-dice-out').textContent = res.ok ? res.formatted : res.error;
+            });
+            return container;
+        }
+
+        if (moduleId === 'scripting') {
+            const active = runtime.getActiveScripts();
+            const scriptStates = runtime.store.getState('scripts')?.states || {};
+            if (!active.length) {
+                container.innerHTML = '<div class="gf-empty">No active card scripts. Open Settings → Scripts & MVU to create or import one.</div>';
+                return container;
+            }
+            for (const script of active) {
+                const stData = scriptStates[script.id]?.data || {};
+                const card = renderCustomCardHud({
+                    script,
+                    stateData: stData,
+                    onCommand: (cmd) => runtime.runScriptCommand(script.id, cmd),
+                });
+                container.appendChild(card);
+            }
+            return container;
+        }
+
+        if (moduleId === 'dungeonMaps') {
+            const maps = runtime.store.getState('maps') || {};
+            const site = maps.activeSiteId ? maps.sites?.[maps.activeSiteId] : null;
+            const controls = document.createElement('div');
+            controls.className = 'gf-chips';
+            controls.innerHTML = `
+                <button type="button" class="gf-btn-xs gf-btn-primary gf-map-sample">+ Create Sample Dungeon</button>
+                ${site ? '<button type="button" class="gf-btn-xs gf-map-evolve">↻ Run Evolution Tick</button>' : ''}
+            `;
+            controls.querySelector('.gf-map-sample').addEventListener('click', () => {
+                runtime.store.recordUserEdit('maps', { delta: { upsertSite: createSampleDungeonSite() }, summary: 'Created sample dungeon' });
+            });
+            controls.querySelector('.gf-map-evolve')?.addEventListener('click', () => {
+                runtime.mapArchitect.evolveActiveSite({ force: true }).catch(() => {});
+            });
+            container.appendChild(controls);
+
+            if (site) {
+                container.appendChild(renderSpatialMap({
+                    site,
+                    onMoveParty: (areaId) => {
+                        runtime.store.recordUserEdit('maps', {
+                            delta: { transactions: [{ type: 'MOVE_PARTY', areaId }] },
+                            summary: `Moved party to ${areaId}`,
+                        });
+                    },
+                    onRevealAsset: (assetId) => {
+                        runtime.store.recordUserEdit('maps', {
+                            delta: { transactions: [{ type: 'SET_ASSET', assetId, playerKnowledge: 'KNOWN' }] },
+                            summary: `Revealed asset ${assetId}`,
+                        });
+                    },
+                }));
+            } else {
+                const empty = document.createElement('div');
+                empty.className = 'gf-empty';
+                empty.textContent = 'No mapped site yet. Click "+ Create Sample Dungeon" or let the Narrator call CreateAreaMap.';
+                container.appendChild(empty);
+            }
+            return container;
+        }
+
+        if (moduleId === 'sceneView') {
+            const scenePrev = runtime.visuals.previewScenePrompt();
+            const cache = runtime.visuals.getSceneCache();
+            const world = runtime.store.getState('world') || {};
+            const present = Object.values(world.cast || {}).filter(c => c.presence === 'present');
+            container.innerHTML = `
+                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-card">
+                    <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene">🎨 Generate Scene</button></div>
+                    ${cache.lastUrl ? `<img src="${esc(cache.lastUrl)}" class="gf-custom-hud-portrait" alt="Scene" />` : ''}
+                    <div class="gf-muted-sm"><strong>Outfit-Aware Scene Prompt:</strong> ${esc(scenePrev.prompt)}</div>
+                </div>
+                <div class="gf-section-label">Present Cast Portraits (${present.length})</div>
+                ${present.length ? present.map(c => {
+                    const pPrev = runtime.visuals.previewPortraitPrompt(c.name);
+                    return `
+                        <div class="gf-card">
+                            <div class="gf-card-title">${esc(c.name)} <button type="button" class="gf-btn-xs gf-gen-port" data-name="${esc(c.name)}">🎨 Portrait</button></div>
+                            <div class="gf-muted-sm">${esc(pPrev.prompt)}</div>
+                        </div>
+                    `;
+                }).join('') : '<div class="gf-empty">No present cast members yet.</div>'}
+            `;
+            container.querySelector('.gf-gen-scene')?.addEventListener('click', () => {
+                runtime.visuals.generateSceneImage();
+            });
+            container.querySelectorAll('.gf-gen-port').forEach(b => {
+                b.addEventListener('click', () => runtime.visuals.generateNpcPortrait(b.dataset.name));
+            });
+            return container;
+        }
+
+        return container;
+    }
+
+    function openPopout(moduleId) {
+        if (popouts.has(moduleId)) {
+            popouts.get(moduleId).style.zIndex = '9600';
+            return;
+        }
+        const pop = document.createElement('div');
+        pop.id = `gf-popout-${moduleId}`;
+        pop.className = 'gf-popout';
+        const geom = loadUiGeometry(`popout_${moduleId}`, { left: 120 + popouts.size * 30, top: 100 + popouts.size * 24, width: 320, height: 380 });
+        pop.style.left = `${geom.left}px`;
+        pop.style.top = `${geom.top}px`;
+        pop.style.width = `${geom.width}px`;
+        pop.style.height = `${geom.height}px`;
+
+        pop.innerHTML = `
+            <div class="gf-hud-header">
+                <span class="gf-hud-title">${esc(runtime.modules[moduleId]?.label || moduleId)}</span>
+                <button type="button" class="gf-icon-btn gf-pop-close" title="Close">✕</button>
+            </div>
+            <div class="gf-pop-content"></div>
+        `;
+        pop.querySelector('.gf-pop-close').addEventListener('click', () => {
+            pop.remove();
+            popouts.delete(moduleId);
+        });
+        makeDraggable(pop, pop.querySelector('.gf-hud-header'), `popout_${moduleId}`);
+        document.body.appendChild(pop);
+        popouts.set(moduleId, pop);
+        renderPopouts();
+    }
+
+    function renderPopouts() {
+        for (const [mid, pop] of popouts.entries()) {
+            const body = pop.querySelector('.gf-pop-content');
+            if (body) {
+                body.innerHTML = '';
+                body.appendChild(renderModuleContent(mid));
+            }
+        }
+    }
+
+    function renderStatusLine() {
+        const el = hudEl?.querySelector('.gf-clerk-status');
+        if (!el) return;
+        const st = clerkStatus;
+        el.className = `gf-clerk-status gf-status-${st.state || 'idle'}`;
+        el.innerHTML = `
+            <span>${st.state === 'running' ? '● Clerk running…' : st.state === 'holding_send' ? '● Holding send…' : st.state === 'error' ? `⚠ ${esc(st.message)}` : '● Clerk idle'}</span>
+            ${st.state === 'running' || st.state === 'holding_send' ? '<button type="button" class="gf-btn-xs gf-clerk-stop">Stop</button>' : '<button type="button" class="gf-btn-xs gf-clerk-reread" title="Re-read latest reply">↻ Read</button>'}
+        `;
+        el.querySelector('.gf-clerk-stop')?.addEventListener('click', () => runtime.clerk.stopAll('Stopped by user'));
+        el.querySelector('.gf-clerk-reread')?.addEventListener('click', () => {
+            const chat = getContext()?.chat || [];
+            for (let i = chat.length - 1; i >= 0; i--) {
+                if (chat[i] && !chat[i].is_user) {
+                    runtime.clerk.enqueueClerkTurn({ msgIndex: i, reason: 'manual' });
+                    break;
+                }
+            }
+        });
+    }
+
+    function mount() {
+        if (!launcherEl) {
+            launcherEl = document.createElement('div');
+            launcherEl.id = 'gf-launcher-btn';
+            launcherEl.className = 'gf-launcher';
+            launcherEl.innerHTML = `
+                <button type="button" class="gf-launcher-main" title="Toggle GameFramework HUD">GF</button>
+                <button type="button" class="gf-launcher-comp" title="Adventure Companion (OOC)">💬</button>
+                <button type="button" class="gf-launcher-gear" title="Open GameFramework Settings">⚙</button>
+            `;
+            launcherEl.querySelector('.gf-launcher-main').addEventListener('click', () => {
+                hudVisible = !hudVisible;
+                render();
+            });
+            launcherEl.querySelector('.gf-launcher-comp').addEventListener('click', () => onToggleCompanion?.());
+            launcherEl.querySelector('.gf-launcher-gear').addEventListener('click', () => onOpenSettings?.());
+            document.body.appendChild(launcherEl);
+        }
+
+        if (!hudEl) {
+            hudEl = document.createElement('div');
+            hudEl.id = 'gf-hud';
+            hudEl.className = 'gf-hud';
+            const geom = loadUiGeometry('hud_main', { left: null, top: 72, width: 340, height: 520 });
+            if (geom.left !== null) hudEl.style.left = `${geom.left}px`;
+            else hudEl.style.right = '18px';
+            hudEl.style.top = `${geom.top ?? 72}px`;
+            hudEl.style.width = `${geom.width ?? 340}px`;
+            hudEl.style.height = `${geom.height ?? 520}px`;
+
+            hudEl.innerHTML = `
+                <div class="gf-hud-header">
+                    <div class="gf-hud-title-wrap">
+                        <span class="gf-hud-title">GameFramework</span>
+                        <span class="gf-bp-pill"></span>
+                    </div>
+                    <div class="gf-hud-actions">
+                        <button type="button" class="gf-icon-btn gf-hud-dock" title="Cycle Float / Dock Left / Dock Right">◧</button>
+                        <button type="button" class="gf-icon-btn gf-hud-popout" title="Detach current tab">⧉</button>
+                        <button type="button" class="gf-icon-btn gf-hud-settings" title="Settings">⚙</button>
+                        <button type="button" class="gf-icon-btn gf-hud-close" title="Hide HUD">✕</button>
+                    </div>
+                </div>
+                <div class="gf-clerk-status"></div>
+                <div class="gf-hud-tabs"></div>
+                <div class="gf-hud-content"></div>
+            `;
+
+            makeDraggable(hudEl, hudEl.querySelector('.gf-hud-header'), 'hud_main');
+
+            hudEl.querySelector('.gf-hud-dock').addEventListener('click', () => {
+                const modes = ['float', 'dock-right', 'dock-left'];
+                const cur = hudEl.dataset.mode || 'float';
+                const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+                hudEl.dataset.mode = next;
+                hudEl.classList.remove('gf-dock-left', 'gf-dock-right');
+                if (next === 'dock-left') hudEl.classList.add('gf-dock-left');
+                if (next === 'dock-right') hudEl.classList.add('gf-dock-right');
+            });
+            hudEl.querySelector('.gf-hud-popout').addEventListener('click', () => openPopout(activeTab));
+            hudEl.querySelector('.gf-hud-settings').addEventListener('click', () => onOpenSettings?.());
+            hudEl.querySelector('.gf-hud-close').addEventListener('click', () => {
+                hudVisible = false;
+                render();
+            });
+
+            document.body.appendChild(hudEl);
+        }
+
+        render();
+    }
+
+    function render() {
+        if (!hudEl) return;
+        const cfg = runtime.getConfig();
+        const show = hudVisible && cfg.enabled && cfg.ui?.showHud !== false;
+        hudEl.style.display = show ? 'flex' : 'none';
+        if (!show) return;
+
+        const bp = BLUEPRINTS[cfg.blueprintId] || BLUEPRINTS.lite_rp;
+        const bpEl = hudEl.querySelector('.gf-bp-pill');
+        if (bpEl) bpEl.textContent = bp.name;
+
+        const tabOrder = [
+            ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'npcs', 'customTrackers', 'chatter']
+                .filter(id => cfg.modules?.[id]),
+            'sceneView',
+        ];
+        if (!tabOrder.includes(activeTab)) activeTab = tabOrder[0] || 'world';
+
+        const tabsEl = hudEl.querySelector('.gf-hud-tabs');
+        tabsEl.innerHTML = '';
+        const labels = {
+            world: 'World', scripting: 'Scripts', rpgSheet: 'RPG', classSystem: 'Class', economy: 'Inv', combat: 'Combat',
+            dungeonMaps: 'Maps', bonds: 'Bonds', factions: 'Factions', lorebookAgent: 'Lore',
+            notebook: 'Notebook', npcs: 'NPCs', customTrackers: 'Custom', chatter: 'Chatter', sceneView: 'Scene',
+        };
+        for (const id of tabOrder) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `gf-tab-btn ${id === activeTab ? 'active' : ''}`;
+            btn.textContent = labels[id] || id;
+            btn.addEventListener('click', () => {
+                activeTab = id;
+                render();
+            });
+            tabsEl.appendChild(btn);
+        }
+
+        const contentEl = hudEl.querySelector('.gf-hud-content');
+        contentEl.innerHTML = '';
+        contentEl.appendChild(renderModuleContent(activeTab));
+        renderStatusLine();
+        renderPopouts();
+    }
+
+    function openNpcDossier(name) {
+        hudVisible = true;
+        activeTab = 'npcs';
+        render();
+        const npcs = runtime.store.getState('npcs')?.records || {};
+        const key = whoIs(npcs, name, { nickname: true });
+        if (!key) return;
+        const rec = npcs[key];
+        const modal = document.createElement('div');
+        modal.className = 'gf-modal-backdrop';
+        modal.innerHTML = `
+            <div class="gf-modal gf-modal-sm">
+                <div class="gf-modal-header">
+                    <strong>${esc(rec.name)} — NPC Dossier</strong>
+                    <button type="button" class="gf-icon-btn gf-close">✕</button>
+                </div>
+                <div class="gf-modal-body">
+                    ${NPC_DEFAULT_FIELDS.filter(f => f.id !== 'name').map(f => {
+                        const v = rec[f.id];
+                        const txt = Array.isArray(v) ? v.join(', ') : String(v || '—');
+                        return `<div class="gf-kv"><span>${esc(f.label)}</span><span>${esc(txt)}</span></div>`;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+        modal.querySelector('.gf-close').addEventListener('click', () => modal.remove());
+        modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+        document.body.appendChild(modal);
+    }
+
+    return { mount, render, openNpcDossier };
+}

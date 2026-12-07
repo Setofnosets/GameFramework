@@ -1,0 +1,260 @@
+/**
+ * Full Character Sheet Editor Modal (#gf-sheet-editor).
+ * Directly edits PC attributes, skills, traits, categorized abilities, cantrips/spells, HD, and statuses.
+ */
+
+import { deepClone } from '../core/store/json-patch.js';
+import { computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
+
+function esc(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export function openSheetEditor({ runtime }) {
+    const schema = runtime.getActiveSchema();
+    const rpg = runtime.store.getState('rpgSheet');
+    const draftPc = deepClone(rpg?.pc || {});
+    const draftParty = deepClone(rpg?.party || {});
+    let activeKey = 'pc';
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'gf-sheet-editor';
+    backdrop.className = 'gf-modal-backdrop';
+
+    function getActiveUnit() {
+        return activeKey === 'pc' ? draftPc : (draftParty[activeKey] || draftPc);
+    }
+
+    function syncInputsToUnit(unit) {
+        const nameEl = backdrop.querySelector('#se-name');
+        if (!nameEl) return;
+        unit.name = nameEl.value.trim() || 'Hero';
+        unit.className = backdrop.querySelector('#se-class')?.value.trim() || 'Warrior';
+        unit.hp = Number(backdrop.querySelector('#se-hp')?.value) || 0;
+        unit.maxHp = Math.max(1, Number(backdrop.querySelector('#se-maxhp')?.value) || 25);
+        unit.willpower = Number(backdrop.querySelector('#se-wp')?.value) || 0;
+        unit.maxWillpower = Math.max(1, Number(backdrop.querySelector('#se-maxwp')?.value) || 20);
+        const hdDie = backdrop.querySelector('#se-hd-die')?.value.trim();
+        if (hdDie !== undefined) {
+            unit.hitDice = {
+                die: hdDie || 'd8',
+                cur: Number(backdrop.querySelector('#se-hd-cur')?.value) || 0,
+                max: Math.max(1, Number(backdrop.querySelector('#se-hd-max')?.value) || 1),
+            };
+        }
+        const cantripVal = backdrop.querySelector('#se-cantrips')?.value;
+        if (cantripVal !== undefined) {
+            const prevCantrips = new Map((unit.cantrips || []).map(c => [typeof c === 'string' ? c.toLowerCase() : String(c.name || '').toLowerCase(), c]));
+            unit.cantrips = cantripVal.split(',').map(x => x.trim()).filter(Boolean)
+                .map(name => prevCantrips.get(name.toLowerCase()) || { name, category: 'Cantrip', description: '', effect: '' });
+        }
+    }
+
+    function render() {
+        const pc = getActiveUnit();
+        const derived = computeDerivedSheetStats(pc, schema, {}, pc.classBonuses || {});
+        const partyEntries = Object.entries(draftParty);
+        const saveDefs = (schema.saves || []).length
+            ? schema.saves.map(s => (typeof s === 'string' ? { id: s, label: s.toUpperCase() } : s))
+            : Object.keys(pc.saves || { fort: 2, ref: 2, will: 2 }).map(id => ({ id, label: id.toUpperCase() }));
+        const slotEntries = Object.entries(pc.spellSlots || {});
+        const hd = pc.hitDice || { die: 'd8', cur: 1, max: 1 };
+
+        backdrop.innerHTML = `
+            <div class="gf-modal gf-combat-modal">
+                <div class="gf-modal-header">
+                    <strong>✎ Full Character Sheet Editor — ${esc(pc.name || 'Hero')}</strong>
+                    <div class="gf-header-right">
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-se-save">Save Sheet</button>
+                        <button type="button" class="gf-icon-btn gf-se-close">✕</button>
+                    </div>
+                </div>
+                <div class="gf-modal-body">
+                    <div class="gf-chips" style="margin-bottom:8px;">
+                        <button type="button" class="gf-btn-xs se-tab ${activeKey === 'pc' ? 'gf-btn-primary' : ''}" data-key="pc">PC: ${esc(draftPc.name || 'Hero')}</button>
+                        ${partyEntries.map(([k, m]) => `<button type="button" class="gf-btn-xs se-tab ${activeKey === k ? 'gf-btn-primary' : ''}" data-key="${esc(k)}">${esc(m.name || k)}</button>`).join('')}
+                    </div>
+
+                    <div class="gf-form-grid">
+                        <div class="gf-form-row"><label>Name</label><input id="se-name" class="gf-input" value="${esc(pc.name || '')}" /></div>
+                        <div class="gf-form-row"><label>Class</label><input id="se-class" class="gf-input" value="${esc(pc.className || '')}" /></div>
+                        <div class="gf-form-row"><label>HP / Max HP</label><div class="gf-form-inline"><input id="se-hp" type="number" class="gf-input" value="${pc.hp ?? 25}" /><input id="se-maxhp" type="number" class="gf-input" value="${pc.maxHp ?? 25}" /></div></div>
+                        <div class="gf-form-row"><label>Willpower / Max</label><div class="gf-form-inline"><input id="se-wp" type="number" class="gf-input" value="${pc.willpower ?? 20}" /><input id="se-maxwp" type="number" class="gf-input" value="${pc.maxWillpower ?? 20}" /></div></div>
+                    </div>
+
+                    <div class="gf-section-label">Attributes (${esc(schema.name)} · ${esc(schema.modifierMode)})</div>
+                    <div class="gf-stat-grid">
+                        ${(schema.attributes || []).map(a => {
+                            const mod = derived.modifiers[a.id] ?? 0;
+                            return `
+                                <div class="gf-card" style="margin:0;">
+                                    <div class="gf-muted-sm">${esc(a.label)} (${esc(a.id)})</div>
+                                    <div class="gf-form-inline" style="margin:4px 0 0;">
+                                        <input type="number" class="gf-input se-attr" data-id="${a.id}" value="${derived.scores[a.id]}" style="width:60px;" />
+                                        <span class="gf-badge">${mod >= 0 ? '+' : ''}${mod}</span>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+
+                    <div class="gf-section-label">Saving Throws & Hit Dice</div>
+                    <div class="gf-form-inline" style="flex-wrap:wrap;gap:6px;">
+                        ${saveDefs.map(s => `
+                            <label class="gf-muted-sm">${esc(s.label || s.id)}
+                                <input type="number" class="gf-input se-save-inp" data-id="${esc(s.id)}" value="${pc.saves?.[s.id] ?? 0}" style="width:58px;" />
+                            </label>
+                        `).join('')}
+                        <label class="gf-muted-sm">Hit Die <input id="se-hd-die" class="gf-input" value="${esc(hd.die || 'd8')}" style="width:55px;" /></label>
+                        <label class="gf-muted-sm">HD Cur/Max <input id="se-hd-cur" type="number" class="gf-input" value="${hd.cur ?? 1}" style="width:50px;" />/<input id="se-hd-max" type="number" class="gf-input" value="${hd.max ?? 1}" style="width:50px;" /></label>
+                    </div>
+
+                    <div class="gf-section-label">Spell Slots</div>
+                    <div class="gf-form-inline" style="flex-wrap:wrap;gap:6px;">
+                        ${slotEntries.map(([lvl, pool]) => `
+                            <span class="gf-chip">L${esc(lvl)}:
+                                <input type="number" class="gf-input se-slot-cur" data-lvl="${esc(lvl)}" value="${pool.cur ?? 0}" style="width:45px;" /> /
+                                <input type="number" class="gf-input se-slot-max" data-lvl="${esc(lvl)}" value="${pool.max ?? 0}" style="width:45px;" />
+                            </span>
+                        `).join('')}
+                        <button type="button" id="se-add-slot" class="gf-btn-xs">+ Add Slot Level</button>
+                    </div>
+
+                    <div class="gf-section-label">Timed Statuses (${(pc.statuses || []).length})</div>
+                    <div class="gf-form-inline">
+                        <input id="se-st-name" class="gf-input" placeholder="Status name (e.g. Exhausted)" style="flex:1;" />
+                        <input id="se-st-hrs" type="number" class="gf-input" placeholder="Hours (optional)" style="width:110px;" />
+                        <button type="button" id="se-add-st" class="gf-btn-xs">+ Add Status</button>
+                    </div>
+                    <div class="gf-chips">${(pc.statuses || []).map((st, i) => {
+                        const label = typeof st === 'string' ? st : `${st.name}${st.remainingHours != null ? ` (${st.remainingHours}h)` : ''}`;
+                        return `<span class="gf-chip">${esc(label)} <button type="button" class="gf-icon-btn se-del-st" data-i="${i}">✕</button></span>`;
+                    }).join('')}</div>
+
+                    <div class="gf-section-label">Skills (${(pc.skills || []).length})</div>
+                    <div class="gf-form-inline">
+                        <input id="se-sk-name" class="gf-input" placeholder="Skill name" style="flex:1;" />
+                        <input id="se-sk-bonus" type="number" class="gf-input" value="2" style="width:65px;" />
+                        <input id="se-sk-desc" class="gf-input" placeholder="Description" style="flex:1;" />
+                        <input id="se-sk-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
+                        <button type="button" id="se-add-sk" class="gf-btn-xs">+ Add Skill</button>
+                    </div>
+                    <div class="gf-chips">${(pc.skills || []).map((s, i) => `<span class="gf-chip">${esc(s.name)} +${s.bonus} <button type="button" class="gf-icon-btn se-del-sk" data-i="${i}">✕</button></span>`).join('')}</div>
+
+                    <div class="gf-section-label">Traits (${(pc.traits || []).length})</div>
+                    <div class="gf-form-inline">
+                        <input id="se-tr-name" class="gf-input" placeholder="Trait name" />
+                        <input id="se-tr-desc" class="gf-input" placeholder="Description" style="flex:1;" />
+                        <input id="se-tr-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
+                        <button type="button" id="se-add-tr" class="gf-btn-xs">+ Add Trait</button>
+                    </div>
+                    <div class="gf-chips">${(pc.traits || []).map((t, i) => `<span class="gf-chip">${esc(t.name)} <button type="button" class="gf-icon-btn se-del-tr" data-i="${i}">✕</button></span>`).join('')}</div>
+
+                    <div class="gf-section-label">Abilities (${(pc.abilities || []).length})</div>
+                    <div class="gf-form-inline">
+                        <select id="se-ab-cat" class="gf-select-xs"><option>Active</option><option>Passive</option><option>Utility</option><option>Noncombat</option></select>
+                        <input id="se-ab-name" class="gf-input" placeholder="Ability name" />
+                        <input id="se-ab-desc" class="gf-input" placeholder="Description" style="flex:1;" />
+                        <input id="se-ab-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
+                        <button type="button" id="se-add-ab" class="gf-btn-xs">+ Add Ability</button>
+                    </div>
+                    <div class="gf-chips">${(pc.abilities || []).map((a, i) => `<span class="gf-chip">[${esc(a.category || 'Active')}] ${esc(a.name)} <button type="button" class="gf-icon-btn se-del-ab" data-i="${i}">✕</button></span>`).join('')}</div>
+
+                    <div class="gf-section-label">Cantrips (comma-separated)</div>
+                    <input id="se-cantrips" class="gf-input" value="${esc((pc.cantrips || []).map(c => typeof c === 'string' ? c : c.name).join(', '))}" />
+                </div>
+            </div>
+        `;
+
+        backdrop.querySelector('.gf-se-close').addEventListener('click', () => backdrop.remove());
+        backdrop.querySelectorAll('.se-tab').forEach(btn => btn.addEventListener('click', () => {
+            syncInputsToUnit(getActiveUnit());
+            activeKey = btn.dataset.key;
+            render();
+        }));
+        backdrop.querySelector('.gf-se-save').addEventListener('click', () => {
+            syncInputsToUnit(getActiveUnit());
+            if (activeKey === 'pc') {
+                runtime.store.recordUserEdit('rpgSheet', { delta: { pc: draftPc }, summary: `Edited ${draftPc.name}'s sheet` });
+            } else {
+                const member = draftParty[activeKey];
+                runtime.store.recordUserEdit('rpgSheet', { delta: { partyAdd: [member] }, summary: `Edited party member ${member.name}` });
+            }
+            backdrop.remove();
+        });
+        backdrop.querySelectorAll('.se-attr').forEach(inp => inp.addEventListener('change', () => {
+            pc.attributes = { ...(pc.attributes || {}), [inp.dataset.id]: Number(inp.value) || 0 };
+            render();
+        }));
+        backdrop.querySelectorAll('.se-save-inp').forEach(inp => inp.addEventListener('change', () => {
+            pc.saves = { ...(pc.saves || {}), [inp.dataset.id]: Number(inp.value) || 0 };
+        }));
+        backdrop.querySelectorAll('.se-slot-cur').forEach(inp => inp.addEventListener('change', () => {
+            pc.spellSlots = pc.spellSlots || {};
+            pc.spellSlots[inp.dataset.lvl] = { ...(pc.spellSlots[inp.dataset.lvl] || { max: 1 }), cur: Number(inp.value) || 0 };
+        }));
+        backdrop.querySelectorAll('.se-slot-max').forEach(inp => inp.addEventListener('change', () => {
+            pc.spellSlots = pc.spellSlots || {};
+            pc.spellSlots[inp.dataset.lvl] = { ...(pc.spellSlots[inp.dataset.lvl] || { cur: 0 }), max: Math.max(0, Number(inp.value) || 0) };
+        }));
+        backdrop.querySelector('#se-add-slot')?.addEventListener('click', () => {
+            syncInputsToUnit(pc);
+            pc.spellSlots = pc.spellSlots || {};
+            const nextLvl = String(Object.keys(pc.spellSlots).length + 1);
+            pc.spellSlots[nextLvl] = { cur: 1, max: 1, spells: [] };
+            render();
+        });
+        backdrop.querySelector('#se-add-st')?.addEventListener('click', () => {
+            const name = backdrop.querySelector('#se-st-name').value.trim();
+            if (!name) return;
+            const hrsRaw = backdrop.querySelector('#se-st-hrs').value;
+            const entry = hrsRaw !== '' && Number.isFinite(Number(hrsRaw))
+                ? { name, remainingHours: Math.max(1, Number(hrsRaw)), durationHours: Math.max(1, Number(hrsRaw)) }
+                : name;
+            pc.statuses = [...(pc.statuses || []), entry];
+            render();
+        });
+        backdrop.querySelectorAll('.se-del-st').forEach(b => b.addEventListener('click', () => { pc.statuses.splice(Number(b.dataset.i), 1); render(); }));
+        backdrop.querySelector('#se-add-sk').addEventListener('click', () => {
+            const name = backdrop.querySelector('#se-sk-name').value.trim();
+            if (!name) return;
+            pc.skills = [...(pc.skills || []), {
+                name,
+                statId: '',
+                bonus: Number(backdrop.querySelector('#se-sk-bonus').value) || 0,
+                description: backdrop.querySelector('#se-sk-desc').value.trim(),
+                effect: backdrop.querySelector('#se-sk-eff').value.trim(),
+            }];
+            render();
+        });
+        backdrop.querySelectorAll('.se-del-sk').forEach(b => b.addEventListener('click', () => { pc.skills.splice(Number(b.dataset.i), 1); render(); }));
+        backdrop.querySelector('#se-add-tr').addEventListener('click', () => {
+            const name = backdrop.querySelector('#se-tr-name').value.trim();
+            if (!name) return;
+            pc.traits = [...(pc.traits || []), {
+                name,
+                category: 'Trait',
+                description: backdrop.querySelector('#se-tr-desc').value.trim(),
+                effect: backdrop.querySelector('#se-tr-eff').value.trim(),
+            }];
+            render();
+        });
+        backdrop.querySelectorAll('.se-del-tr').forEach(b => b.addEventListener('click', () => { pc.traits.splice(Number(b.dataset.i), 1); render(); }));
+        backdrop.querySelector('#se-add-ab').addEventListener('click', () => {
+            const name = backdrop.querySelector('#se-ab-name').value.trim();
+            if (!name) return;
+            pc.abilities = [...(pc.abilities || []), {
+                id: `ab_${Date.now()}`,
+                name,
+                category: backdrop.querySelector('#se-ab-cat').value,
+                description: backdrop.querySelector('#se-ab-desc').value.trim(),
+                effect: backdrop.querySelector('#se-ab-eff').value.trim(),
+            }];
+            render();
+        });
+        backdrop.querySelectorAll('.se-del-ab').forEach(b => b.addEventListener('click', () => { pc.abilities.splice(Number(b.dataset.i), 1); render(); }));
+    }
+
+    document.body.appendChild(backdrop);
+    render();
+}

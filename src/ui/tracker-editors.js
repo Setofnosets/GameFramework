@@ -1,0 +1,581 @@
+/**
+ * Self-contained modal editors for GameFramework trackers & Clerk diagnostics:
+ * - openWorldStateEditor(runtime)
+ * - openBondsEditor(runtime)
+ * - openNotebookEditor(runtime)
+ * - openNpcBankEditor(runtime, { focusKey })
+ * - openCustomTrackerEditor(runtime)
+ * - openPromptLogModal(runtime)
+ */
+
+import { getContext } from '../host/st.js';
+import { resolveBondFields } from '../modules/bonds.js';
+import { NPC_DEFAULT_FIELDS, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+
+function esc(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function currentMsgIdx() {
+    const chat = getContext()?.chat || [];
+    return Math.max(0, chat.length - 1);
+}
+
+function openModal(id, title, bodyHtml, { maxWidth = '720px' } = {}) {
+    document.getElementById(id)?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = id;
+    backdrop.className = 'gf-modal-backdrop';
+    backdrop.style.zIndex = '9850';
+    backdrop.innerHTML = `
+        <div class="gf-modal" style="max-width:${maxWidth};width:94vw;">
+            <div class="gf-modal-header">
+                <h3>${esc(title)}</h3>
+                <button type="button" class="gf-btn gf-modal-close" title="Close">✕</button>
+            </div>
+            <div class="gf-modal-body">${bodyHtml}</div>
+        </div>
+    `;
+    const close = () => backdrop.remove();
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('.gf-modal-close')?.addEventListener('click', close);
+    document.body.appendChild(backdrop);
+    return { backdrop, close };
+}
+
+function recordUserEdit(runtime, module, delta, summary) {
+    runtime.store.recordEntry(currentMsgIdx(), {
+        module,
+        delta,
+        summary,
+        source: 'user',
+    });
+    runtime.refreshUi?.();
+}
+
+export function openWorldStateEditor(runtime) {
+    const state = runtime.store.getState('world') || {};
+    const pc = state.pc || {};
+    const castEntries = Object.entries(state.cast || {});
+
+    const castRows = castEntries.map(([key, c]) => `
+        <div class="gf-cast-row" data-key="${esc(key)}" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
+            <strong style="min-width:110px;">${esc(c.name || key)}</strong>
+            <select class="gf-cast-presence gf-input" style="width:auto;">
+                <option value="present" ${c.presence === 'present' ? 'selected' : ''}>Present</option>
+                <option value="remote" ${c.presence === 'remote' ? 'selected' : ''}>Remote</option>
+                <option value="offscreen" ${c.presence === 'offscreen' ? 'selected' : ''}>Offscreen</option>
+            </select>
+            <input class="gf-cast-outfit gf-input" placeholder="Outfit" value="${esc(c.outfit)}" style="flex:1;min-width:120px;">
+            <input class="gf-cast-mood gf-input" placeholder="Mood" value="${esc(c.mood)}" style="width:110px;">
+            <button type="button" class="gf-btn gf-cast-remove" title="Remove from cast">🗑</button>
+        </div>
+    `).join('');
+
+    const html = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <label>Time<input id="gf-we-time" class="gf-input" value="${esc(state.time)}"></label>
+            <label>Location<input id="gf-we-loc" class="gf-input" value="${esc(state.location)}"></label>
+            <label>Weather<input id="gf-we-weather" class="gf-input" value="${esc(state.weather)}"></label>
+            <label>Arc Phase<input id="gf-we-arc" class="gf-input" value="${esc(state.arcPhase)}"></label>
+            <label>Scene Phase<input id="gf-we-scene" class="gf-input" value="${esc(state.scenePhase)}"></label>
+            <label>PC Outfit<input id="gf-we-pc-outfit" class="gf-input" value="${esc(pc.outfit)}"></label>
+            <label>PC Position<input id="gf-we-pc-pos" class="gf-input" value="${esc(pc.position)}"></label>
+            <label>PC Condition<input id="gf-we-pc-cond" class="gf-input" value="${esc(pc.visibleCondition)}"></label>
+        </div>
+        <h4 style="margin:12px 0 6px;">Cast</h4>
+        <div id="gf-we-cast">${castRows || '<div class="gf-muted">No cast tracked yet.</div>'}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px;">
+            <label>Threads (1 per line)<textarea id="gf-we-threads" class="gf-input" rows="4">${esc((state.threads || []).join('\n'))}</textarea></label>
+            <label>Seeds (1 per line)<textarea id="gf-we-seeds" class="gf-input" rows="4">${esc((state.seeds || []).join('\n'))}</textarea></label>
+            <label>Timers (1 per line)<textarea id="gf-we-timers" class="gf-input" rows="4">${esc((state.timers || []).join('\n'))}</textarea></label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+            <button type="button" id="gf-we-save" class="gf-btn gf-btn-primary">Save World State</button>
+        </div>
+    `;
+
+    const { backdrop, close } = openModal('gf-world-editor-modal', 'World State Editor', html, { maxWidth: '780px' });
+
+    backdrop.querySelectorAll('.gf-cast-remove').forEach(btn => {
+        btn.addEventListener('click', () => btn.closest('.gf-cast-row')?.remove());
+    });
+
+    backdrop.querySelector('#gf-we-save')?.addEventListener('click', () => {
+        const nextCast = {};
+        backdrop.querySelectorAll('.gf-cast-row').forEach(row => {
+            const key = row.dataset.key;
+            const orig = state.cast?.[key] || { name: key };
+            nextCast[key] = {
+                ...orig,
+                presence: row.querySelector('.gf-cast-presence')?.value || 'offscreen',
+                outfit: row.querySelector('.gf-cast-outfit')?.value?.trim() || '',
+                mood: row.querySelector('.gf-cast-mood')?.value?.trim() || '',
+            };
+        });
+        const splitLines = (sel) => String(backdrop.querySelector(sel)?.value || '')
+            .split('\n').map(s => s.trim()).filter(Boolean);
+
+        recordUserEdit(runtime, 'world', {
+            replaceWorld: {
+                time: backdrop.querySelector('#gf-we-time')?.value || '',
+                location: backdrop.querySelector('#gf-we-loc')?.value || '',
+                weather: backdrop.querySelector('#gf-we-weather')?.value || '',
+                arcPhase: backdrop.querySelector('#gf-we-arc')?.value || '',
+                scenePhase: backdrop.querySelector('#gf-we-scene')?.value || '',
+                pc: {
+                    ...pc,
+                    outfit: backdrop.querySelector('#gf-we-pc-outfit')?.value || '',
+                    position: backdrop.querySelector('#gf-we-pc-pos')?.value || '',
+                    visibleCondition: backdrop.querySelector('#gf-we-pc-cond')?.value || '',
+                },
+                cast: nextCast,
+                threads: splitLines('#gf-we-threads'),
+                seeds: splitLines('#gf-we-seeds'),
+                timers: splitLines('#gf-we-timers'),
+            },
+        }, 'User edited World State');
+        close();
+    });
+}
+
+export function openBondsEditor(runtime) {
+    const config = runtime.getConfig();
+    const fields = resolveBondFields(config?.bonds);
+    const state = runtime.store.getState('bonds') || { characters: {} };
+    const chars = Object.entries(state.characters || {});
+
+    const renderCharRow = ([key, rec]) => `
+        <div class="gf-bond-row" data-name="${esc(rec.name)}" style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:8px;">
+            <strong>${esc(rec.name)}</strong>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px;margin-top:6px;">
+                ${fields.map(f => {
+                    const val = rec.values?.[f.id] ?? f.defaultValue ?? '';
+                    const inputType = f.type === 'meter' ? 'number' : 'text';
+                    const bounds = f.type === 'meter' ? `min="${f.min ?? 0}" max="${f.max ?? 100}"` : '';
+                    return `<label>${esc(f.label)}<input class="gf-input gf-bond-field" data-field="${esc(f.id)}" data-type="${esc(f.type)}" type="${inputType}" ${bounds} value="${esc(val)}"></label>`;
+                }).join('')}
+            </div>
+        </div>
+    `;
+
+    const html = `
+        <div style="display:flex;gap:6px;margin-bottom:10px;">
+            <input id="gf-be-new-name" class="gf-input" placeholder="Add NPC bond by name..." style="flex:1;">
+            <button type="button" id="gf-be-add" class="gf-btn">+ Add NPC</button>
+        </div>
+        <div id="gf-be-list">${chars.map(renderCharRow).join('') || '<div class="gf-muted">No bonds tracked yet.</div>'}</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+            <button type="button" id="gf-be-save" class="gf-btn gf-btn-primary">Save Bonds</button>
+        </div>
+    `;
+
+    const { backdrop, close } = openModal('gf-bonds-editor-modal', 'Bonds Editor', html);
+
+    backdrop.querySelector('#gf-be-add')?.addEventListener('click', () => {
+        const input = backdrop.querySelector('#gf-be-new-name');
+        const name = String(input?.value || '').trim();
+        if (!name) return;
+        const initVals = {};
+        for (const f of fields) initVals[f.id] = f.defaultValue;
+        recordUserEdit(runtime, 'bonds', { updates: [{ name, changes: initVals, reason: 'Added by user' }] }, `Added bond for ${name}`);
+        openBondsEditor(runtime);
+    });
+
+    backdrop.querySelector('#gf-be-save')?.addEventListener('click', () => {
+        const updates = [];
+        backdrop.querySelectorAll('.gf-bond-row').forEach(row => {
+            const name = row.dataset.name;
+            const changes = {};
+            row.querySelectorAll('.gf-bond-field').forEach(inp => {
+                const fid = inp.dataset.field;
+                changes[fid] = inp.dataset.type === 'meter' ? Number(inp.value) : inp.value;
+            });
+            updates.push({ name, changes, reason: 'User edit' });
+        });
+        if (updates.length) {
+            recordUserEdit(runtime, 'bonds', { updates }, 'User edited Bonds');
+        }
+        close();
+    });
+}
+
+export function openNotebookEditor(runtime) {
+    const state = runtime.store.getState('notebook') || { truths: [] };
+    const active = (state.truths || []).filter(t => !t.revealed);
+    const past = (state.truths || []).filter(t => t.revealed);
+
+    const activeHtml = active.map(t => `
+        <div class="gf-nb-item" data-id="${esc(t.id)}" style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <strong>[${esc(t.id)}]</strong>
+                <div style="display:flex;gap:4px;">
+                    <button type="button" class="gf-btn gf-nb-partial" data-id="${esc(t.id)}" title="Partial Reveal to a character">Partial Reveal</button>
+                    <button type="button" class="gf-btn gf-nb-reveal" data-id="${esc(t.id)}">Mark Revealed</button>
+                    <button type="button" class="gf-btn gf-nb-delete" data-id="${esc(t.id)}">🗑</button>
+                </div>
+            </div>
+            <div class="gf-spoiler" title="Click to reveal spoiler" style="margin:6px 0;filter:blur(4px);cursor:pointer;transition:filter 0.15s;">
+                <textarea class="gf-input gf-nb-truth" rows="2" style="width:100%;">${esc(t.truth)}</textarea>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <label>Hidden From (comma-sep)<input class="gf-input gf-nb-hidden" value="${esc((t.hiddenFrom || []).join(', '))}"></label>
+                <label>Reveals When<input class="gf-input gf-nb-when" value="${esc(t.when)}"></label>
+            </div>
+            <label style="display:block;margin-top:4px;">Clue Ideas<input class="gf-input gf-nb-ideas" value="${esc(t.clueIdeas)}"></label>
+            <button type="button" class="gf-btn gf-nb-save-one" data-id="${esc(t.id)}" style="margin-top:6px;">Save Changes</button>
+        </div>
+    `).join('');
+
+    const pastHtml = past.map(t => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.08);">
+            <span><strong>[${esc(t.id)}]</strong> ${esc(t.truth)} <em class="gf-muted">(${esc(t.revealedHow || 'revealed')})</em></span>
+            <button type="button" class="gf-btn gf-nb-restore" data-id="${esc(t.id)}">Restore</button>
+        </div>
+    `).join('');
+
+    const html = `
+        <div style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:12px;">
+            <h4 style="margin:0 0 6px;">Add New Truth</h4>
+            <textarea id="gf-nb-new-truth" class="gf-input" rows="2" placeholder="Hidden story truth..."></textarea>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                <input id="gf-nb-new-hidden" class="gf-input" placeholder="Hidden from (default: PC)" value="PC">
+                <input id="gf-nb-new-when" class="gf-input" placeholder="Reveal trigger">
+            </div>
+            <button type="button" id="gf-nb-add" class="gf-btn gf-btn-primary" style="margin-top:6px;">+ Add Truth</button>
+        </div>
+        <h4>Active Truths (click blurred text to unblur)</h4>
+        ${activeHtml || '<div class="gf-muted">No active truths.</div>'}
+        <h4 style="margin-top:12px;">Past / Revealed Timeline</h4>
+        ${pastHtml || '<div class="gf-muted">No revealed truths yet.</div>'}
+    `;
+
+    const { backdrop } = openModal('gf-notebook-editor-modal', "Author's Notebook Editor", html, { maxWidth: '760px' });
+
+    backdrop.querySelectorAll('.gf-spoiler').forEach(el => {
+        el.addEventListener('click', () => { el.style.filter = 'none'; });
+    });
+
+    backdrop.querySelector('#gf-nb-add')?.addEventListener('click', () => {
+        const truth = backdrop.querySelector('#gf-nb-new-truth')?.value?.trim();
+        if (!truth) return;
+        const hiddenFrom = String(backdrop.querySelector('#gf-nb-new-hidden')?.value || 'PC')
+            .split(',').map(s => s.trim()).filter(Boolean);
+        const when = backdrop.querySelector('#gf-nb-new-when')?.value?.trim() || '';
+        recordUserEdit(runtime, 'notebook', { addTruths: [{ truth, hiddenFrom, when }] }, 'Added Notebook truth');
+        openNotebookEditor(runtime);
+    });
+
+    backdrop.querySelectorAll('.gf-nb-save-one').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const box = btn.closest('.gf-nb-item');
+            const id = btn.dataset.id;
+            recordUserEdit(runtime, 'notebook', {
+                editTruth: {
+                    id,
+                    truth: box.querySelector('.gf-nb-truth')?.value || '',
+                    when: box.querySelector('.gf-nb-when')?.value || '',
+                    clueIdeas: box.querySelector('.gf-nb-ideas')?.value || '',
+                    hiddenFrom: String(box.querySelector('.gf-nb-hidden')?.value || '').split(',').map(s => s.trim()).filter(Boolean),
+                },
+            }, `Edited truth ${id}`);
+            openNotebookEditor(runtime);
+        });
+    });
+
+    backdrop.querySelectorAll('.gf-nb-reveal').forEach(btn => {
+        btn.addEventListener('click', () => {
+            recordUserEdit(runtime, 'notebook', { revealTruths: [{ truthId: btn.dataset.id, how: 'out' }] }, `Revealed ${btn.dataset.id}`);
+            openNotebookEditor(runtime);
+        });
+    });
+
+    backdrop.querySelectorAll('.gf-nb-partial').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const who = window.prompt('Which character learned this truth? (e.g. PC)');
+            if (!who || !who.trim()) return;
+            recordUserEdit(runtime, 'notebook', { revealTruths: [{ truthId: btn.dataset.id, who: who.trim(), how: 'learned' }] }, `Partial reveal ${btn.dataset.id} -> ${who.trim()}`);
+            openNotebookEditor(runtime);
+        });
+    });
+
+    backdrop.querySelectorAll('.gf-nb-delete').forEach(btn => {
+        btn.addEventListener('click', () => {
+            recordUserEdit(runtime, 'notebook', { deleteTruthId: btn.dataset.id }, `Deleted ${btn.dataset.id}`);
+            openNotebookEditor(runtime);
+        });
+    });
+
+    backdrop.querySelectorAll('.gf-nb-restore').forEach(btn => {
+        btn.addEventListener('click', () => {
+            recordUserEdit(runtime, 'notebook', { restoreTruthId: btn.dataset.id }, `Restored ${btn.dataset.id}`);
+            openNotebookEditor(runtime);
+        });
+    });
+}
+
+export function openNpcBankEditor(runtime, { focusKey } = {}) {
+    const state = runtime.store.getState('npcs') || { records: {}, ignoredNames: [] };
+    const entries = Object.entries(state.records || {});
+    const selectedKey = (focusKey && state.records?.[focusKey]) ? focusKey : (entries[0]?.[0] || '');
+    const rec = selectedKey ? state.records[selectedKey] : null;
+
+    const listHtml = entries.map(([k, r]) => `
+        <button type="button" class="gf-btn gf-npc-select" data-key="${esc(k)}" style="width:100%;text-align:left;margin-bottom:4px;${k === selectedKey ? 'font-weight:bold;outline:1px solid currentColor;' : ''}">
+            ${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
+        </button>
+    `).join('');
+
+    const formHtml = rec ? `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px;flex-wrap:wrap;">
+            <strong>${esc(rec.name)}</strong>
+            <div style="display:flex;gap:4px;">
+                <button type="button" id="gf-npc-refresh" class="gf-btn">↻ Force Refresh</button>
+                <button type="button" id="gf-npc-delete" class="gf-btn">🗑 Delete</button>
+            </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            ${NPC_DEFAULT_FIELDS.map(f => {
+                const val = Array.isArray(rec[f.id]) ? rec[f.id].join('\n') : (rec[f.id] || '');
+                if (f.type === 'longtext' || f.type === 'list') {
+                    return `<label style="grid-column:span 2;">${esc(f.label)}${f.type === 'list' ? ' (1 per line)' : ''}<textarea class="gf-input gf-npc-field" data-field="${esc(f.id)}" data-type="${esc(f.type)}" rows="2">${esc(val)}</textarea></label>`;
+                }
+                return `<label>${esc(f.label)}<input class="gf-input gf-npc-field" data-field="${esc(f.id)}" data-type="${esc(f.type)}" value="${esc(val)}"></label>`;
+            }).join('')}
+            <label style="grid-column:span 2;">Portrait URL<input id="gf-npc-portrait" class="gf-input" value="${esc(rec.portrait || '')}"></label>
+            <label style="grid-column:span 2;display:flex;align-items:center;gap:6px;">
+                <input id="gf-npc-imageonly" type="checkbox" ${rec.imageOnly ? 'checked' : ''}> Image-Only (withhold from prose injection)
+            </label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+            <button type="button" id="gf-npc-save" class="gf-btn gf-btn-primary">Save NPC</button>
+        </div>
+        ${rec.history?.length ? `
+            <h5 style="margin:10px 0 4px;">Edit History</h5>
+            <div style="max-height:110px;overflow:auto;">
+                ${rec.history.slice(-6).reverse().map(h => `
+                    <div style="display:flex;justify-content:space-between;font-size:0.85em;padding:2px 0;">
+                        <span>${esc(h.field)} (${esc(h.op)})</span>
+                        <button type="button" class="gf-btn gf-npc-undo" data-hid="${esc(h.id)}">Undo</button>
+                    </div>
+                `).join('')}
+            </div>
+        ` : ''}
+    ` : '<div class="gf-muted">Select or scan an NPC to edit.</div>';
+
+    const ignoredHtml = (state.ignoredNames || []).map(n => `
+        <span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid rgba(255,255,255,0.2);border-radius:4px;margin:2px;">
+            ${esc(n)} <button type="button" class="gf-btn gf-npc-unignore" data-name="${esc(n)}" style="padding:0 4px;">✕</button>
+        </span>
+    `).join('');
+
+    const html = `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            <button type="button" id="gf-npc-scan" class="gf-btn">🔍 Scan Story</button>
+            <button type="button" id="gf-npc-export" class="gf-btn">⬇ Export JSON</button>
+            <button type="button" id="gf-npc-import" class="gf-btn">⬆ Import JSON</button>
+            <input id="gf-npc-ignore-input" class="gf-input" placeholder="Ignore name..." style="width:140px;">
+            <button type="button" id="gf-npc-ignore-add" class="gf-btn">+ Ignore</button>
+        </div>
+        ${ignoredHtml ? `<div style="margin-bottom:8px;"><small>Ignored:</small> ${ignoredHtml}</div>` : ''}
+        <div style="display:grid;grid-template-columns:200px 1fr;gap:12px;">
+            <div style="max-height:460px;overflow:auto;">${listHtml || '<div class="gf-muted">No NPCs yet.</div>'}</div>
+            <div style="max-height:460px;overflow:auto;">${formHtml}</div>
+        </div>
+    `;
+
+    const { backdrop } = openModal('gf-npc-bank-modal', 'NPC Bank Editor', html, { maxWidth: '880px' });
+
+    backdrop.querySelectorAll('.gf-npc-select').forEach(btn => {
+        btn.addEventListener('click', () => openNpcBankEditor(runtime, { focusKey: btn.dataset.key }));
+    });
+
+    backdrop.querySelector('#gf-npc-scan')?.addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        e.target.textContent = 'Scanning...';
+        try {
+            await runtime.clerk?.scanStoryForNpcs?.({ depth: 12 });
+            openNpcBankEditor(runtime, { focusKey: selectedKey });
+        } finally {
+            e.target.disabled = false;
+        }
+    });
+
+    backdrop.querySelector('#gf-npc-refresh')?.addEventListener('click', async (e) => {
+        if (!selectedKey) return;
+        e.target.disabled = true;
+        try {
+            await runtime.clerk?.refreshNpcDossier?.(selectedKey);
+            openNpcBankEditor(runtime, { focusKey: selectedKey });
+        } finally {
+            e.target.disabled = false;
+        }
+    });
+
+    backdrop.querySelector('#gf-npc-save')?.addEventListener('click', () => {
+        if (!selectedKey) return;
+        const updates = [];
+        backdrop.querySelectorAll('.gf-npc-field').forEach(el => {
+            const field = el.dataset.field;
+            const value = el.dataset.type === 'list'
+                ? String(el.value || '').split('\n').map(s => s.trim()).filter(Boolean)
+                : el.value;
+            updates.push({ key: selectedKey, field, op: '~', value });
+        });
+        updates.push({ key: selectedKey, field: 'portrait', op: '~', value: backdrop.querySelector('#gf-npc-portrait')?.value || '' });
+        updates.push({ key: selectedKey, field: 'imageOnly', op: '~', value: Boolean(backdrop.querySelector('#gf-npc-imageonly')?.checked) });
+        recordUserEdit(runtime, 'npcs', { update: updates }, `Edited NPC ${rec?.name || selectedKey}`);
+        openNpcBankEditor(runtime, { focusKey: selectedKey });
+    });
+
+    backdrop.querySelector('#gf-npc-delete')?.addEventListener('click', () => {
+        if (!selectedKey) return;
+        recordUserEdit(runtime, 'npcs', { deleteKey: selectedKey }, `Deleted NPC ${rec?.name || selectedKey}`);
+        openNpcBankEditor(runtime);
+    });
+
+    backdrop.querySelectorAll('.gf-npc-undo').forEach(btn => {
+        btn.addEventListener('click', () => {
+            recordUserEdit(runtime, 'npcs', { undo: { key: selectedKey, historyId: btn.dataset.hid } }, `Undid NPC edit`);
+            openNpcBankEditor(runtime, { focusKey: selectedKey });
+        });
+    });
+
+    backdrop.querySelector('#gf-npc-ignore-add')?.addEventListener('click', () => {
+        const name = backdrop.querySelector('#gf-npc-ignore-input')?.value?.trim();
+        if (!name) return;
+        recordUserEdit(runtime, 'npcs', { ignoreName: name }, `Ignored NPC name ${name}`);
+        openNpcBankEditor(runtime, { focusKey: selectedKey });
+    });
+
+    backdrop.querySelectorAll('.gf-npc-unignore').forEach(btn => {
+        btn.addEventListener('click', () => {
+            recordUserEdit(runtime, 'npcs', { unignoreName: btn.dataset.name }, `Unignored ${btn.dataset.name}`);
+            openNpcBankEditor(runtime, { focusKey: selectedKey });
+        });
+    });
+
+    backdrop.querySelector('#gf-npc-export')?.addEventListener('click', () => {
+        const json = exportPortableNpcs(state.records);
+        navigator.clipboard?.writeText(json).catch(() => {});
+        window.prompt('Portable NPC JSON (copied to clipboard if permitted):', json);
+    });
+
+    backdrop.querySelector('#gf-npc-import')?.addEventListener('click', () => {
+        const raw = window.prompt('Paste Portable NPC JSON to merge:');
+        if (!raw) return;
+        const res = importPortableNpcs(raw, { mode: 'merge', existing: state.records });
+        if (!res.ok) {
+            window.alert(res.error);
+            return;
+        }
+        recordUserEdit(runtime, 'npcs', { importRecords: res.records, importMode: 'replace' }, `Imported ${res.count} NPC(s)`);
+        openNpcBankEditor(runtime);
+    });
+}
+
+export function openCustomTrackerEditor(runtime) {
+    const schemas = runtime.getConfig()?.customTrackers?.schemas || [];
+    const state = runtime.store.getState('customTrackers') || { values: {} };
+
+    const body = schemas.map(s => {
+        const val = state.values?.[s.id];
+        if (s.kind === 'text') {
+            return `
+                <div style="margin-bottom:10px;">
+                    <label><strong>${esc(s.name)}</strong>
+                        <textarea class="gf-input gf-ct-text" data-tid="${esc(s.id)}" rows="2">${esc(val || '')}</textarea>
+                    </label>
+                </div>
+            `;
+        }
+        return `
+            <div class="gf-ct-group" data-tid="${esc(s.id)}" style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:10px;">
+                <strong>${esc(s.name)}</strong>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;margin-top:6px;">
+                    ${(s.fields || []).map(f => {
+                        const fv = val?.[f.id] ?? '';
+                        const disp = Array.isArray(fv) ? fv.join(', ') : fv;
+                        return `<label>${esc(f.label || f.id)}<input class="gf-input gf-ct-field" data-fid="${esc(f.id)}" data-type="${esc(f.type)}" value="${esc(disp)}"></label>`;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    const html = `
+        ${body || '<div class="gf-muted">No custom tracker schemas configured.</div>'}
+        <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+            <button type="button" id="gf-ct-save" class="gf-btn gf-btn-primary">Save Trackers</button>
+        </div>
+    `;
+
+    const { backdrop, close } = openModal('gf-custom-tracker-modal', 'Custom Trackers Editor', html);
+
+    backdrop.querySelector('#gf-ct-save')?.addEventListener('click', () => {
+        const trackers = {};
+        backdrop.querySelectorAll('.gf-ct-text').forEach(el => {
+            trackers[el.dataset.tid] = el.value;
+        });
+        backdrop.querySelectorAll('.gf-ct-group').forEach(grp => {
+            const obj = {};
+            grp.querySelectorAll('.gf-ct-field').forEach(inp => {
+                const t = inp.dataset.type;
+                obj[inp.dataset.fid] = (t === 'meter' || t === 'number')
+                    ? Number(inp.value)
+                    : (t === 'list' ? inp.value.split(',').map(s => s.trim()).filter(Boolean) : inp.value);
+            });
+            trackers[grp.dataset.tid] = obj;
+        });
+        recordUserEdit(runtime, 'customTrackers', { trackers }, 'User edited Custom Trackers');
+        close();
+    });
+}
+
+export function openPromptLogModal(runtime) {
+    const entries = runtime.clerk?.getPromptLog?.() || [];
+    const listHtml = entries.map((e, idx) => {
+        const ts = new Date(e.at).toLocaleTimeString();
+        const combined = (e.messages || []).map(m => `[${m.role.toUpperCase()}]\n${m.content}`).join('\n\n---\n\n');
+        return `
+            <details style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:8px;">
+                <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+                    <span><strong>${esc(e.job)}</strong> — ${esc(ts)} (~${e.tokenEstimate} tokens)</span>
+                    <button type="button" class="gf-btn gf-pl-copy" data-idx="${idx}">Copy</button>
+                </summary>
+                <pre style="white-space:pre-wrap;font-size:0.8em;max-height:240px;overflow:auto;margin-top:8px;">${esc(combined)}</pre>
+            </details>
+        `;
+    }).join('');
+
+    const html = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="gf-muted">Last ${entries.length} background Clerk prompt(s)</span>
+            <button type="button" id="gf-pl-clear" class="gf-btn">Clear Log</button>
+        </div>
+        ${listHtml || '<div class="gf-muted">No background Clerk prompts logged yet.</div>'}
+    `;
+
+    const { backdrop } = openModal('gf-prompt-log-modal', 'Clerk Prompt Log', html, { maxWidth: '820px' });
+
+    backdrop.querySelectorAll('.gf-pl-copy').forEach(btn => {
+        btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const e = entries[Number(btn.dataset.idx)];
+            if (!e) return;
+            const text = (e.messages || []).map(m => `[${m.role.toUpperCase()}]\n${m.content}`).join('\n\n---\n\n');
+            navigator.clipboard?.writeText(text).catch(() => {});
+            btn.textContent = 'Copied!';
+            setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+        });
+    });
+
+    backdrop.querySelector('#gf-pl-clear')?.addEventListener('click', () => {
+        runtime.clerk?.clearPromptLog?.();
+        openPromptLogModal(runtime);
+    });
+}
