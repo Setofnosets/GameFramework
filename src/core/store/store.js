@@ -233,7 +233,7 @@ export function createStateStore({
 
     /**
      * Records a Clerk or system update tied to a specific message & swipe.
-     * Replaces any previous entry for the same (uid, swipe, module).
+     * Replaces any previous entry for the same (uid, swipe, module, source), except user edits and `replace: false` entries, which accumulate.
      */
     function recordEntry(msgIndex, {
         module,
@@ -244,6 +244,7 @@ export function createStateStore({
         raw = null,
         swipe,
         source = 'clerk',
+        replace = true,
     }) {
         const r = root();
         const msg = chat()[msgIndex];
@@ -253,15 +254,21 @@ export function createStateStore({
         const targetSwipe = typeof swipe === 'number' ? swipe : currentSwipe(msg);
         r.swipeOf[s.uid] = currentSwipe(msg);
 
-        r.journal = r.journal.filter(
-            e => !(e.uid === s.uid && e.swipe === targetSwipe && e.module === module && e.source === source)
-        );
+        // Clerk/system entries replace the previous one for the same (uid, swipe, module).
+        // User edits accumulate instead: two manual edits on the same message must both survive,
+        // and they take a fresh seq so a later Clerk re-run on that message can't override them.
+        const isUserEdit = source === 'user';
+        if (!isUserEdit && replace) {
+            r.journal = r.journal.filter(
+                e => !(e.uid === s.uid && e.swipe === targetSwipe && e.module === module && e.source === source)
+            );
+        }
 
         const entry = {
             id: `e_${r.entryCounter}`,
             n: r.entryCounter++,
             uid: s.uid,
-            seq: s.seq,
+            seq: isUserEdit ? r.seqCounter++ : s.seq,
             swipe: targetSwipe,
             module,
             source,

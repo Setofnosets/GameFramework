@@ -308,13 +308,15 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
         }
     }
 
-    async function scanStoryForNpcs({ depth = 12 } = {}) {
+    async function scanStoryForNpcs({ depth = 12, timeoutMs = 120000 } = {}) {
         const ctx = getContext();
         const chat = ctx?.chat || [];
         if (!chat.length) return { ok: false, created: 0, message: 'No messages in chat to scan.' };
         const config = getConfig();
-        const known = Object.values(store.getModuleState('npcs')?.records || {}).map(r => r.name);
-        const ignored = store.getModuleState('npcs')?.ignoredNames || [];
+        const known = Object.values(store.getState('npcs')?.records || {})
+            .flatMap(r => [r.name, ...(Array.isArray(r.aliases) ? r.aliases : [])])
+            .filter(Boolean);
+        const ignored = store.getState('npcs')?.ignoredNames || [];
         const slice = chat.slice(-Math.max(1, depth))
             .map(m => `${m.is_user ? (name1 || 'User') : (m.name || 'Narrator')}: ${stripThinkBlocks(m.mes || '').slice(0, 1200)}`)
             .join('\n\n');
@@ -333,11 +335,39 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
             },
         ];
         logPrompt(`scan_npcs (depth=${depth})`, messages);
-        const raw = await sendLlmRequest({
-            profileId: config.workers?.defaultClerkProfileId || '',
-            messages,
-            maxTokens: 1400,
+        // A scan can stall (busy backend, generateRaw queued behind the main reply, reasoning model
+        // that never closes). Abort after a bounded wait so the UI always comes back.
+        const abort = new AbortController();
+        let timer = null;
+        let timedOut = false;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                timedOut = true;
+                abort.abort();
+                reject(new Error(`NPC scan timed out after ${Math.round(timeoutMs / 1000)}s.`));
+            }, Math.max(1000, timeoutMs));
         });
+        let raw;
+        try {
+            raw = await Promise.race([
+                sendLlmRequest({
+                    profileId: config.workers?.defaultClerkProfileId || '',
+                    messages,
+                    // Each dossier is ~16 fields; 1400 tokens truncated the JSON once 2+ NPCs were found.
+                    maxTokens: Math.max(3000, Number(config.workers?.maxTokens) || 0),
+                    signal: abort.signal,
+                }),
+                timeout,
+            ]);
+        } catch (err) {
+            if (timedOut) {
+                return { ok: false, created: 0, message: `NPC scan timed out after ${Math.round(timeoutMs / 1000)}s. Check the Clerk connection profile.` };
+            }
+            const diag = classifyWorkerError(err);
+            return { ok: false, created: 0, message: diag?.message || String(err?.message || err) };
+        } finally {
+            clearTimeout(timer);
+        }
         const parsed = parseClerkResponse(raw);
         if (!parsed.ok) return { ok: false, created: 0, message: parsed.parseError };
         const toCreate = Array.isArray(parsed.updates?.create) ? parsed.updates.create : [];
@@ -348,7 +378,9 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
             module: 'npcs',
             delta: { create: toCreate },
             summary: `Scanned ${toCreate.length} new NPC(s)`,
-            source: 'clerk',
+            // Own source, so a scan doesn't replace the turn Clerk's NPC entry for this message (or an earlier scan's).
+            source: 'scan',
+            replace: false,
         });
         if (onStateChanged) onStateChanged({ reason: 'scan_npcs', msgIndex: msgIdx });
         return { ok: true, created: toCreate.length, message: `Added ${toCreate.length} NPC(s).` };
@@ -357,7 +389,7 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
     async function refreshNpcDossier(npcKey) {
         const ctx = getContext();
         const chat = ctx?.chat || [];
-        const npcsState = store.getModuleState('npcs');
+        const npcsState = store.getState('npcs');
         const rec = npcsState?.records?.[npcKey];
         if (!rec) return { ok: false, message: 'NPC not found.' };
         const config = getConfig();
@@ -394,7 +426,9 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
             module: 'npcs',
             delta: { update: updates.map(u => ({ ...u, key: npcKey })) },
             summary: `Refreshed dossier for ${rec.name}`,
-            source: 'clerk',
+            // Don't replace the turn Clerk's NPC entry for this message, or an earlier refresh.
+            source: 'dossier',
+            replace: false,
         });
         if (onStateChanged) onStateChanged({ reason: 'refresh_npc', msgIndex: msgIdx });
         return { ok: true, updated: updates.length, message: `Refreshed ${updates.length} field(s) for ${rec.name}.` };

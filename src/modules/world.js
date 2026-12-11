@@ -148,6 +148,13 @@ export const worldModule = {
             return { state: next, applied: ['Replaced world state'], notes };
         }
 
+        // "Keep separate" on the newcomer picker: the newcomer is a distinct person.
+        if (delta.dismissNewcomer) {
+            const rec = state.cast[delta.dismissNewcomer];
+            if (rec) rec.unannounced = false;
+            return { state, applied: rec ? [`Kept ${rec.name} separate`] : [], notes };
+        }
+
         // Special merge op
         if (delta.merge && delta.merge.fromKey && delta.merge.toKey) {
             return {
