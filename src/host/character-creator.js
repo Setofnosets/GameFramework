@@ -17,6 +17,7 @@ import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
 import { inferClassFromContext } from '../core/entities/class-inference.js';
 import { STORY_FIT_RULES } from '../core/prompt/story-context.js';
 import { coerceSectionValue, isEmptySectionValue } from '../core/entities/card-sections.js';
+import { ABILITY_JSON_SHAPE, TRAIT_JSON_SHAPE, ABILITY_RULES, readAbilitiesFromReply } from '../core/entities/ability-entries.js';
 
 /** JSON-template tail + guidance line for card sections ({ ids, template, guide, types } from aiSectionSpec). */
 function sectionPromptBits(spec) {
@@ -37,6 +38,26 @@ function readSections(u, spec, prev = {}) {
         if (!isEmptySectionValue(val)) out[id] = val;
     }
     return out;
+}
+
+/**
+ * Reads abilities, traits and card sections from an AI reply. Ability entries that are really
+ * descriptions ("reads a room's mood") move to the narrative talents section, or to traits.
+ */
+function readSheetEntries(u, spec, prev) {
+    const sections = readSections(u, spec, prev.sections);
+    const talentsSection = !!spec?.ids?.includes('talents');
+    const r = readAbilitiesFromReply(u, { talentsSection });
+    if (r.talents.length) {
+        const cur = Array.isArray(sections.talents) ? sections.talents : [];
+        const have = new Set(cur.map(x => String(x).toLowerCase()));
+        sections.talents = [...cur, ...r.talents.filter(t => !have.has(t.toLowerCase()))];
+    }
+    return {
+        abilities: r.abilities || prev.abilities,
+        traits: r.traits || prev.traits,
+        sections,
+    };
 }
 
 export const CREATOR_GENRES = ['fantasy', 'modern', 'scifi', 'horror', 'isekai'];
@@ -282,7 +303,7 @@ export async function generateCharacterWithAi({
             messages: [
                 {
                     role: 'system',
-                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "gender": "gender identity", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sec.tail} }${sec.line ? ` ${sec.line}` : ''}`,
+                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "gender": "gender identity", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${sec.tail} } ${ABILITY_RULES}${sec.line ? ` ${sec.line}` : ''}`,
                 },
                 {
                     role: 'user',
@@ -312,9 +333,7 @@ export async function generateCharacterWithAi({
             bio: String(u.bio || fallback.bio),
             stats: (u.stats && typeof u.stats === 'object') ? { ...fallback.stats, ...u.stats } : fallback.stats,
             gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : fallback.gear,
-            traits: Array.isArray(u.traits) && u.traits.length ? u.traits.map(String) : fallback.traits,
-            abilities: Array.isArray(u.abilities) && u.abilities.length ? u.abilities.map(String) : fallback.abilities,
-            sections: readSections(u, sectionSpec, fallback.sections),
+            ...readSheetEntries(u, sectionSpec, fallback),
             source: 'ai',
         };
     } catch {
@@ -444,7 +463,8 @@ export async function buildCharacterDraftFromSource({
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
                         sectionPromptBits(sectionSpec).line,
-                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sectionPromptBits(sectionSpec).tail} }`,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${sectionPromptBits(sectionSpec).tail} }`,
+                        ABILITY_RULES,
                     ].filter(Boolean).join('\n'),
                 },
                 {
@@ -488,9 +508,7 @@ export async function buildCharacterDraftFromSource({
                 attributes: mergedAttrs,
                 stats: mergedAttrs,
                 gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : baseDraft.gear,
-                traits: Array.isArray(u.traits) && u.traits.length ? u.traits.map(String) : baseDraft.traits,
-                abilities: Array.isArray(u.abilities) && u.abilities.length ? u.abilities.map(String) : baseDraft.abilities,
-                sections: readSections(u, sectionSpec, baseDraft.sections),
+                ...readSheetEntries(u, sectionSpec, baseDraft),
                 source: 'ai_adapted',
                 fromStPersona,
             };

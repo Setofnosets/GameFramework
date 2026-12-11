@@ -179,6 +179,9 @@ export function buildClerkMessages({
             '- npcCardGaps lists on-screen NPCs whose card sections are still empty. When the latest turn (or what you already know of them) shows one of those things (a goal, like, dislike, strength, flaw, fear, ability, preference ...), fill it with npcs.update { "field": "<section key>", "op": "+" }.',
             '- NPC Form Swaps: emit npcs.swapForm ONLY when the latest reply clearly shows one of the listed npcState.possibleSwaps triggers actually happening. Never swap on hints, threats or foreshadowing.',
         ] : []),
+        ...(enabled.rpgSheet && !config._combatBoardActive ? [
+            '- rpgSheet.pc.abilities replaces the whole list: only send it when the PC gains or loses a NAMED ability, and include every ability they keep. Each entry is a real ability with a short Title Case name, a description and mechanics where they matter. Never put descriptions, knowledge or personality notes in abilities.',
+        ] : []),
         ...(enabled.classSystem ? [
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
         ] : []),
