@@ -179,7 +179,7 @@
 /* Settings Modal */
 .gf-modal-backdrop {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-    width: 100vw; height: 100vh; min-height: 100dvh;
+    width: 100%; height: var(--doc-height, 100dvh);
     z-index: 9800; background: rgba(0, 0, 0, 0.62);
     display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px);
 }
@@ -222,11 +222,12 @@
 .gf-toggle-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; font-size: 12.5px; }
 .gf-coming-soon { opacity: 0.55; }
 .gf-form-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 12px; }
-.gf-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.gf-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .gf-form-inline { display: flex; gap: 6px; margin-bottom: 6px; }
 .gf-input, .gf-select-xs {
     background: var(--gf-surface-2); border: 1px solid var(--gf-border); color: var(--gf-text);
     padding: 6px 8px; border-radius: 6px; font-size: 12px;
+    box-sizing: border-box; max-width: 100%; min-width: 0;
 }
 .gf-btn, .gf-btn-xs {
     background: var(--gf-surface-2); border: 1px solid var(--gf-border); color: var(--gf-text);
@@ -237,12 +238,6 @@
 .gf-xray-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 10px 0; }
 .gf-xray-table th, .gf-xray-table td { padding: 5px 8px; border-bottom: 1px solid var(--gf-border); text-align: left; }
 .gf-pre { background: rgba(0, 0, 0, 0.35); padding: 8px; border-radius: 6px; max-height: 180px; overflow: auto; font-size: 11px; white-space: pre-wrap; }
-
-@media (max-width: 768px) {
-    .gf-hud { left: 0 !important; right: 0 !important; width: 100vw !important; top: auto !important; bottom: 0 !important; height: 55vh !important; border-radius: 12px 12px 0 0; }
-    .gf-settings-shell { flex-direction: column; }
-    .gf-settings-nav { width: 100%; flex-direction: row; border-right: none; border-bottom: 1px solid var(--gf-border); }
-}
 
 /* Phase 2: Combat Boards & Tactical Grid */
 .gf-combat-modal { width: min(980px, 96vw); height: min(700px, 92vh); }
@@ -262,7 +257,7 @@
 .gf-action-preview { background: var(--gf-surface); border: 1px solid var(--gf-border); padding: 6px 10px; border-radius: 8px; font-size: 12px; color: var(--gf-good); }
 .gf-combat-toolbar { display: flex; flex-wrap: wrap; gap: 5px; }
 .gf-combat-log { font-size: 11.5px; color: var(--gf-muted); display: flex; flex-direction: column; gap: 3px; max-height: 280px; overflow-y: auto; }
-.gf-trad-arena { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; }
+.gf-trad-arena { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; flex: 1; }
 .gf-enemy-card { cursor: pointer; }
 .gf-enemy-card:hover { border-color: var(--gf-danger); }
 
@@ -291,6 +286,7 @@
 /* Refinement 1: Sub-tabs, Stat Grid, Floating Class Mini-Widget & Narrative Toasts */
 .gf-subtabs { display: flex; gap: 4px; margin-bottom: 6px; flex-wrap: wrap; }
 .gf-stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.gf-stat-grid-edit { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
 .gf-stat-box { background: var(--gf-surface); border: 1px solid var(--gf-border); border-radius: 8px; padding: 6px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .gf-class-widget {
     position: fixed; z-index: 9450; width: 220px; background: var(--gf-bg); color: var(--gf-text);
@@ -361,7 +357,7 @@
 }
 
 /* ── Card Import picker (NPC roadmap step 1) ─────────────────────────── */
-.gf-ci-layout { display: grid; grid-template-columns: 260px 1fr; gap: 12px; min-height: 360px; }
+.gf-ci-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; min-height: 360px; }
 .gf-ci-layout.is-file { grid-template-columns: 1fr; }
 .gf-ci-list-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .gf-ci-list { max-height: 62vh; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
@@ -377,7 +373,7 @@
 .gf-ci-detail { max-height: 68vh; overflow: auto; min-width: 0; }
 .gf-card-import-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .gf-card-import-head img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
-.gf-ci-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.gf-ci-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .gf-ci-grid label, .gf-ci-detail > label:not(.gf-toggle-row) { display: flex; flex-direction: column; gap: 2px; font-size: 0.9em; }
 .gf-ci-detail .gf-toggle-row { display: flex; flex-direction: row; align-items: flex-start; justify-content: flex-start; text-align: left; gap: 6px; margin: 4px 0; }
 .gf-ci-detail .gf-toggle-row input { flex: none; margin-top: 3px; }
@@ -418,7 +414,125 @@
 /* ── Off-screen NPC life (NPC roadmap step 4) ─────────────────────────── */
 .gf-life { margin-top: 12px; border-top: 1px solid var(--gf-border); padding-top: 6px; }
 .gf-life h5 { margin: 6px 0 4px; }
-.gf-life-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+.gf-life-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
 .gf-life-logs { max-height: 150px; overflow: auto; margin-top: 4px; }
 .gf-life-log { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; font-size: 0.92em; }
 .gf-life-log.is-major { font-weight: 600; }
+
+/* ── Shared responsive grids (replace inline `grid-template-columns`) ─────
+   minmax(0, 1fr) lets columns shrink below their content's min width, so long
+   <select> options or inputs can no longer blow a grid out sideways. */
+.gf-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gf-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gf-grid-side { display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+.gf-grid-2 > *, .gf-grid-3 > *, .gf-grid-side > *, .gf-form-grid > * { min-width: 0; }
+
+/* ── Mobile layout ────────────────────────────────────────────────────────
+   body.gf-mobile mirrors SillyTavern's own mobile breakpoint (<=1000px);
+   see src/ui/mobile.js for the host quirk html.gf-host-fixed works around. */
+html.gf-host-fixed { height: var(--doc-height, 100dvh); }
+
+.gf-sheet-handle { display: none; }
+.gf-mobile-only { display: none !important; }
+body.gf-mobile .gf-desktop-only { display: none !important; }
+body.gf-mobile .gf-mobile-only { display: inline-block !important; }
+
+/* Entry points: GF icon beside the wand (mobile only); floating launcher is desktop only. */
+body:not(.gf-mobile) #leftSendForm #gf-sendform-btn { display: none; }
+#gf-sendform-btn.gf-active { color: var(--gf-accent); }
+body.gf-mobile .gf-launcher { display: none; }
+
+/* HUD as a bottom sheet that ends at the top of ST's send form. */
+body.gf-mobile .gf-hud {
+    --gf-avail-h: calc(var(--doc-height, 100dvh) - var(--gf-send-h, 0px) - var(--gf-top-h, 0px));
+    --gf-sheet-h: calc(var(--gf-avail-h) * 0.55);
+    left: 0 !important; right: 0 !important; width: 100% !important;
+    top: auto !important; bottom: var(--gf-send-h, 0px) !important;
+    height: var(--gf-sheet-h) !important;
+    min-width: 0; min-height: 0; resize: none;
+    border-radius: 14px 14px 0 0; border-bottom: none;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
+    transition: height 0.18s ease;
+}
+body.gf-mobile .gf-hud[data-snap="full"] { --gf-sheet-h: var(--gf-avail-h); border-radius: 0; }
+body.gf-mobile .gf-hud[data-snap="peek"] { --gf-sheet-h: auto; }
+body.gf-mobile .gf-hud[data-snap="peek"]:not(.gf-sheet-dragging) .gf-hud-content { display: none; }
+body.gf-mobile .gf-hud.gf-sheet-dragging, body.gf-mobile .gf-hud.gf-sheet-measuring { transition: none; }
+body.gf-mobile .gf-sheet-handle {
+    display: block; flex: none; height: 18px; position: relative;
+    background: var(--gf-surface); cursor: grab; touch-action: none;
+}
+body.gf-mobile .gf-sheet-handle::after {
+    content: ''; position: absolute; left: 50%; top: 7px; width: 40px; height: 4px;
+    margin-left: -20px; border-radius: 999px; background: var(--gf-muted); opacity: 0.6;
+}
+body.gf-mobile .gf-hud .gf-hud-header { touch-action: none; cursor: default; padding-top: 2px; }
+body.gf-mobile .gf-hud-tabs { scrollbar-width: none; }
+body.gf-mobile .gf-hud-tabs::-webkit-scrollbar { display: none; }
+
+/* Overlapping chat on a phone, translucency just makes both unreadable: keep the
+   theme tint but lay it over a solid base. */
+body.gf-mobile .gf-hud, body.gf-mobile .gf-popout, body.gf-mobile .gf-companion-drawer {
+    background: linear-gradient(var(--gf-bg), var(--gf-bg)), #12141c;
+}
+
+/* Pop-outs become full panels between ST's top bar and send form. */
+body.gf-mobile .gf-popout {
+    left: 0 !important; right: 0 !important; width: 100% !important;
+    top: var(--gf-top-h, 0px) !important; bottom: var(--gf-send-h, 0px) !important; height: auto !important;
+    min-width: 0; min-height: 0; resize: none; border-radius: 0; z-index: 9600;
+}
+
+/* Companion drawer: full-width sheet above the send form. */
+body.gf-mobile .gf-companion-drawer {
+    left: 0; right: 0; width: auto; top: auto; bottom: var(--gf-send-h, 0px);
+    height: min(65%, calc(var(--doc-height, 100dvh) - var(--gf-send-h, 0px) - var(--gf-top-h, 0px)));
+    border-radius: 14px 14px 0 0; border-bottom: none;
+}
+
+body.gf-mobile .gf-toast-stack { left: 8px; right: 8px; top: calc(var(--gf-top-h, 0px) + 6px); max-width: none; }
+body.gf-mobile .gf-class-widget { max-width: calc(100vw - 16px); }
+body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
+
+/* Modals: full screen on phones; small dialogs stay as inset cards. */
+@media (max-width: 700px) {
+    .gf-modal-backdrop { align-items: stretch; }
+    .gf-modal {
+        width: 100% !important; max-width: none !important;
+        height: 100% !important; max-height: none !important;
+        border-radius: 0; border: none;
+    }
+    .gf-modal.gf-modal-sm {
+        width: calc(100% - 16px) !important; height: auto !important;
+        max-height: calc(100% - 24px) !important; margin: auto; border-radius: 14px;
+        border: 1px solid var(--gf-border);
+    }
+    .gf-modal-overlay { padding: 0 !important; align-items: stretch !important; }
+    .gf-modal-dialog {
+        width: 100% !important; max-width: none !important;
+        max-height: none !important; height: 100%; box-sizing: border-box;
+        border-radius: 0 !important; border: none !important;
+    }
+    .gf-modal-header { flex-wrap: wrap; padding: 8px 10px; }
+    .gf-modal-footer { flex-wrap: wrap; }
+    .gf-settings-body, .gf-modal-body { padding: 10px; }
+
+    /* Settings: nav becomes a single scrollable strip of pills. */
+    .gf-settings-shell { flex-direction: column; }
+    .gf-settings-nav {
+        width: auto; flex: none; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+        border-right: none; border-bottom: 1px solid var(--gf-border); scrollbar-width: none;
+    }
+    .gf-settings-nav::-webkit-scrollbar { display: none; }
+    .gf-nav-btn { flex: none; white-space: nowrap; padding: 7px 10px; }
+
+    .gf-bp-grid, .gf-mod-grid { grid-template-columns: minmax(0, 1fr); }
+    .gf-combat-body { flex-direction: column; overflow-y: auto; }
+    .gf-combat-side { width: auto; border-left: none; border-top: 1px solid var(--gf-border); padding: 8px 0 0; overflow: visible; }
+}
+
+@media (max-width: 600px) {
+    .gf-grid-2, .gf-grid-3, .gf-form-grid, .gf-life-grid, .gf-trad-arena { grid-template-columns: minmax(0, 1fr); }
+    .gf-grid-side { grid-template-columns: minmax(0, 1fr); }
+    .gf-grid-side > :first-child { max-height: 30vh !important; }
+}

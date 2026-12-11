@@ -100,14 +100,14 @@ export function openSheetEditor({ runtime }) {
                     <div class="gf-form-row" style="margin-top:4px;"><label>Bio / Background</label><textarea id="se-bio" class="gf-input" rows="2">${esc(pc.bio || '')}</textarea></div>
 
                     <div class="gf-section-label">Attributes (${esc(schema.name)} · ${esc(schema.modifierMode)})</div>
-                    <div class="gf-stat-grid">
+                    <div class="gf-stat-grid gf-stat-grid-edit">
                         ${(schema.attributes || []).map(a => {
                             const mod = derived.modifiers[a.id] ?? 0;
                             return `
                                 <div class="gf-card" style="margin:0;">
                                     <div class="gf-muted-sm">${esc(a.label)} (${esc(a.id)})</div>
                                     <div class="gf-form-inline" style="margin:4px 0 0;">
-                                        <input type="number" class="gf-input se-attr" data-id="${a.id}" value="${derived.scores[a.id]}" style="width:60px;" />
+                                        <input type="number" class="gf-input se-attr" data-id="${a.id}" value="${derived.scores[a.id]}" style="width:60px;flex:1 1 auto;" />
                                         <span class="gf-badge">${mod >= 0 ? '+' : ''}${mod}</span>
                                     </div>
                                 </div>

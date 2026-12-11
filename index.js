@@ -16,6 +16,7 @@ import { renderLewdCombatModal } from './src/ui/lewd-combat-board.js';
 import { createCompanionDrawerController } from './src/ui/companion-drawer.js';
 import { createFloatingClassWidget, showNarrativeToasts } from './src/ui/class-codex.js';
 import { initRichTooltips } from './src/ui/tooltip.js';
+import { initMobileLayout } from './src/ui/mobile.js';
 
 let initialized = false;
 
@@ -75,6 +76,7 @@ function initGameFramework() {
     });
     replyPill = createReplyPillController(runtime);
 
+    initMobileLayout();
     hud.mount();
     presentBar.mount();
     initRichTooltips();

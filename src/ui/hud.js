@@ -33,6 +33,9 @@ import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
 import { normalizeRichEntry } from '../modules/rpg-sheet.js';
 import { computeActiveClassLoadout } from '../core/class-system/engine.js';
+import { isMobileLayout, onMobileLayoutChange } from './mobile.js';
+
+const SHEET_SNAPS = ['peek', 'half', 'full'];
 
 function esc(s) {
     return String(s ?? '')
@@ -48,6 +51,7 @@ function makeDraggable(panelEl, handleEl, geomKey) {
 
     handleEl.addEventListener('pointerdown', (e) => {
         if (e.target.closest('button, select, input')) return;
+        if (isMobileLayout()) return; // mobile panels are laid out by CSS (bottom sheet / full screen)
         if (panelEl.classList.contains('gf-dock-left') || panelEl.classList.contains('gf-dock-right')) return;
         dragging = true;
         handleEl.setPointerCapture(e.pointerId);
@@ -75,12 +79,102 @@ function makeDraggable(panelEl, handleEl, geomKey) {
     });
 }
 
+/**
+ * Mobile bottom-sheet gestures: drag the grab handle (or header) to resize, release to snap to
+ * peek / half / full. A tap on the handle cycles the snaps; dragging well below "peek" dismisses.
+ * Heights for each snap live in CSS (driven by `data-snap`); while dragging we set an inline
+ * `--gf-sheet-h` that overrides them.
+ */
+function attachSheetGestures(sheetEl, handleEls, { getSnap, setSnap, onDismiss }) {
+    let active = null;
+
+    const snapHeights = () => {
+        // Measure with transitions off, or each read returns the animation's start height.
+        sheetEl.classList.add('gf-sheet-measuring');
+        const saved = sheetEl.style.getPropertyValue('--gf-sheet-h');
+        sheetEl.style.removeProperty('--gf-sheet-h');
+        const prevSnap = sheetEl.dataset.snap;
+        const heights = {};
+        for (const s of SHEET_SNAPS) {
+            sheetEl.dataset.snap = s;
+            heights[s] = sheetEl.getBoundingClientRect().height;
+        }
+        sheetEl.dataset.snap = prevSnap;
+        if (saved) sheetEl.style.setProperty('--gf-sheet-h', saved);
+        void sheetEl.offsetHeight; // commit the restored height before transitions come back
+        sheetEl.classList.remove('gf-sheet-measuring');
+        return heights;
+    };
+
+    const onDown = (e) => {
+        if (!isMobileLayout()) return;
+        if (e.target.closest('button, select, input, textarea, a')) return;
+        const heights = snapHeights();
+        active = {
+            id: e.pointerId,
+            el: e.currentTarget,
+            startY: e.clientY,
+            startH: sheetEl.getBoundingClientRect().height,
+            heights,
+            moved: false,
+        };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+    };
+
+    const onMove = (e) => {
+        if (!active || e.pointerId !== active.id) return;
+        const dy = e.clientY - active.startY;
+        if (!active.moved && Math.abs(dy) < 6) return;
+        active.moved = true;
+        const h = Math.max(48, Math.min(active.heights.full, active.startH - dy));
+        sheetEl.classList.add('gf-sheet-dragging');
+        sheetEl.style.setProperty('--gf-sheet-h', `${Math.round(h)}px`);
+    };
+
+    const onUp = (e) => {
+        if (!active || e.pointerId !== active.id) return;
+        const { moved, heights, el } = active;
+        const h = sheetEl.getBoundingClientRect().height;
+        active = null;
+        sheetEl.classList.remove('gf-sheet-dragging');
+        sheetEl.style.removeProperty('--gf-sheet-h');
+        if (!moved) {
+            if (el.classList.contains('gf-sheet-handle')) {
+                const cur = getSnap();
+                setSnap(cur === 'peek' ? 'half' : cur === 'half' ? 'full' : 'peek');
+            }
+            return;
+        }
+        if (h < heights.peek * 0.6) {
+            onDismiss();
+            return;
+        }
+        let best = 'half';
+        let bestDist = Infinity;
+        for (const s of SHEET_SNAPS) {
+            const d = Math.abs(heights[s] - h);
+            if (d < bestDist) { best = s; bestDist = d; }
+        }
+        setSnap(best);
+    };
+
+    for (const el of handleEls) {
+        el.addEventListener('pointerdown', onDown);
+        el.addEventListener('pointermove', onMove);
+        el.addEventListener('pointerup', onUp);
+        el.addEventListener('pointercancel', onUp);
+    }
+}
+
 export function createHudController(runtime, { onOpenSettings, onToggleCompanion } = {}) {
     let launcherEl = null;
     let hudEl = null;
     let activeTab = 'world';
     let rpgSubTab = 'sheet';
     let hudVisible = true;
+    // Mobile bottom-sheet height; defaults to "peek" (header + tabs) so chat stays readable on load.
+    const savedSheet = loadUiGeometry('hud_sheet', {});
+    let sheetSnap = SHEET_SNAPS.includes(savedSheet?.snap) ? savedSheet.snap : 'peek';
     let clerkStatus = runtime.clerk.getStatus();
     const popouts = new Map(); // moduleId -> HTMLElement
 
@@ -925,6 +1019,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             launcherEl.querySelector('.gf-launcher-comp').addEventListener('click', () => onToggleCompanion?.());
             launcherEl.querySelector('.gf-launcher-gear').addEventListener('click', () => onOpenSettings?.());
             document.body.appendChild(launcherEl);
+            mountHostEntryPoints();
+            onMobileLayoutChange(() => render());
         }
 
         if (!hudEl) {
@@ -938,15 +1034,18 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             hudEl.style.width = `${geom.width ?? 340}px`;
             hudEl.style.height = `${geom.height ?? 520}px`;
 
+            hudEl.dataset.snap = sheetSnap;
             hudEl.innerHTML = `
+                <div class="gf-sheet-handle" title="Drag to resize · tap to cycle size" aria-hidden="true"></div>
                 <div class="gf-hud-header">
                     <div class="gf-hud-title-wrap">
                         <span class="gf-hud-title">GameFramework</span>
                         <span class="gf-bp-pill"></span>
                     </div>
                     <div class="gf-hud-actions">
-                        <button type="button" class="gf-icon-btn gf-hud-dock" title="Cycle Float / Dock Left / Dock Right">◧</button>
-                        <button type="button" class="gf-icon-btn gf-hud-popout" title="Detach current tab">⧉</button>
+                        <button type="button" class="gf-icon-btn gf-hud-dock gf-desktop-only" title="Cycle Float / Dock Left / Dock Right">◧</button>
+                        <button type="button" class="gf-icon-btn gf-hud-popout gf-desktop-only" title="Detach current tab">⧉</button>
+                        <button type="button" class="gf-icon-btn gf-hud-comp gf-mobile-only" title="Adventure Companion (OOC)">💬</button>
                         <button type="button" class="gf-icon-btn gf-hud-settings" title="Settings">⚙</button>
                         <button type="button" class="gf-icon-btn gf-hud-close" title="Hide HUD">✕</button>
                     </div>
@@ -957,6 +1056,27 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             `;
 
             makeDraggable(hudEl, hudEl.querySelector('.gf-hud-header'), 'hud_main');
+            attachSheetGestures(hudEl, [hudEl.querySelector('.gf-sheet-handle'), hudEl.querySelector('.gf-hud-header')], {
+                getSnap: () => sheetSnap,
+                setSnap: (snap) => {
+                    sheetSnap = snap;
+                    hudEl.dataset.snap = snap;
+                    saveUiGeometry('hud_sheet', { snap });
+                },
+                onDismiss: () => {
+                    hudVisible = false;
+                    render();
+                },
+            });
+            hudEl.querySelector('.gf-hud-comp').addEventListener('click', () => onToggleCompanion?.());
+            // A tab tap while peeking means "show me this" — expand the sheet.
+            hudEl.querySelector('.gf-hud-tabs').addEventListener('click', (e) => {
+                if (isMobileLayout() && sheetSnap === 'peek' && e.target.closest('.gf-tab-btn')) {
+                    sheetSnap = 'half';
+                    hudEl.dataset.snap = 'half';
+                    saveUiGeometry('hud_sheet', { snap: 'half' });
+                }
+            });
 
             hudEl.querySelector('.gf-hud-dock').addEventListener('click', () => {
                 const modes = ['float', 'dock-right', 'dock-left'];
@@ -982,6 +1102,56 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         render();
     }
 
+    /**
+     * Entry points inside SillyTavern's own chrome: a GF icon beside the wand in the send form
+     * (shown on mobile, where the floating launcher is hidden) and items in the wand menu.
+     */
+    function mountHostEntryPoints() {
+        const toggleHud = () => {
+            hudVisible = !hudVisible;
+            render();
+        };
+        const activateOnKey = (el, fn) => el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
+        });
+
+        const leftForm = document.getElementById('leftSendForm');
+        if (leftForm && !document.getElementById('gf-sendform-btn')) {
+            const btn = document.createElement('div');
+            btn.id = 'gf-sendform-btn';
+            btn.className = 'fa-solid fa-dice-d20 interactable';
+            btn.title = 'GameFramework HUD';
+            btn.tabIndex = 0;
+            btn.setAttribute('role', 'button');
+            btn.addEventListener('click', toggleHud);
+            activateOnKey(btn, toggleHud);
+            leftForm.appendChild(btn);
+        }
+
+        const menu = document.getElementById('extensionsMenu');
+        if (menu && !document.getElementById('gf_wand_container')) {
+            const wrap = document.createElement('div');
+            wrap.id = 'gf_wand_container';
+            wrap.className = 'extension_container';
+            const items = [
+                ['fa-dice-d20', 'GameFramework HUD', toggleHud],
+                ['fa-comments', 'Adventure Companion', () => onToggleCompanion?.()],
+                ['fa-gear', 'GameFramework Settings', () => onOpenSettings?.()],
+            ];
+            for (const [icon, label, fn] of items) {
+                const item = document.createElement('div');
+                item.className = 'list-group-item flex-container flexGap5 interactable';
+                item.tabIndex = 0;
+                item.setAttribute('role', 'listitem');
+                item.innerHTML = `<div class="fa-fw fa-solid ${icon} extensionsMenuExtensionButton"></div><span>${esc(label)}</span>`;
+                item.addEventListener('click', fn);
+                activateOnKey(item, fn);
+                wrap.appendChild(item);
+            }
+            menu.appendChild(wrap);
+        }
+    }
+
     function syncLauncherPosition() {
         if (!launcherEl) return;
         if (hudVisible && hudEl && hudEl.style.display !== 'none' && hudEl.dataset.mode === 'dock-right') {
@@ -997,6 +1167,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         const cfg = runtime.getConfig();
         const show = hudVisible && cfg.enabled && cfg.ui?.showHud !== false;
         hudEl.style.display = show ? 'flex' : 'none';
+        document.getElementById('gf-sendform-btn')?.classList.toggle('gf-active', show);
         syncLauncherPosition();
         if (!show) return;
 
