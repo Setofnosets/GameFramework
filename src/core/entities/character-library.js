@@ -6,6 +6,12 @@
 
 import { deepClone } from '../store/json-patch.js';
 import { getRuleset } from '../rulesets/rulesets.js';
+import { normalizeCardSectionsData } from './card-sections.js';
+
+/** Copies a card's section values + one-off section definitions (deep, normalized). */
+function sectionData(src = {}) {
+    return deepClone(normalizeCardSectionsData(src || {}));
+}
 
 export const GF_CHAR_FORMAT = 'gameframework-char-v1';
 export const GF_CHAR_PACK_FORMAT = 'gameframework-char-pack-v1';
@@ -97,6 +103,7 @@ export function createLibraryCharacterRecord(input = {}) {
             : null,
         sourceText: String(input.sourceText || ''),
         buildSnapshot: input.buildSnapshot ? normalizeBuildSnapshot(input.buildSnapshot) : null,
+        ...sectionData(input),
         createdAt: Number(input.createdAt || now),
         updatedAt: now,
     };
@@ -124,6 +131,8 @@ export function extractIdentityFromNpc(npcRecord = {}) {
         notes: npcRecord.notes || '',
         exampleLines: npcRecord.exampleLines || [],
         portrait: npcRecord.portrait,
+        sections: npcRecord.sections,
+        customSections: npcRecord.customSections,
         buildSnapshot: null,
     });
 }
@@ -175,6 +184,8 @@ export function extractCharacterFromSheetUnit(unit = {}, {
         background: unit.bio || unit.background || '',
         personality: unit.personality || '',
         portrait: unit.portrait || '',
+        sections: unit.sections,
+        customSections: unit.customSections,
         buildSnapshot,
     });
 }
@@ -204,6 +215,7 @@ export function libraryRecordToNpcRecord(libRec = {}) {
         exampleLines: Array.isArray(libRec.exampleLines) ? [...libRec.exampleLines] : [],
         sourceCard: libRec.sourceCard ? { ...libRec.sourceCard, libraryId: libRec.id || '' } : null,
         portrait: sanitizePortraitRef(libRec.portrait),
+        ...sectionData(libRec),
     };
 }
 
@@ -260,6 +272,7 @@ export function libraryRecordToSheetUnit(libRec = {}, { schema = null, levelOver
         imageTags: libRec.imageTags || '',
         portrait: sanitizePortraitRef(libRec.portrait),
         libraryId: libRec.id || '',
+        ...sectionData(libRec),
     };
 }
 
@@ -318,6 +331,18 @@ export function parseMultihogCoreText(content = '') {
         voice: '',
         imageTags: '',
         secrets: [],
+        sections: {},
+    };
+    // Headers that map onto built-in card sections (stored in fields.sections as lists).
+    const cardSectionMap = {
+        likes: 'likes', loves: 'likes',
+        dislikes: 'dislikes', hates: 'dislikes',
+        strengths: 'strengths',
+        flaws: 'flaws', weaknesses: 'flaws', weakness: 'flaws',
+        fears: 'fears',
+        goals: 'goals', motivations: 'goals', motivation: 'goals',
+        abilities: 'talents', talents: 'talents', skills: 'talents',
+        preferences: 'preferences', habits: 'preferences', kinks: 'preferences',
     };
     const sectionMap = {
         species: 'species', race: 'species',
@@ -341,6 +366,13 @@ export function parseMultihogCoreText(content = '') {
         if (!line) continue;
         const hdr = line.match(/^([A-Za-z][A-Za-z\s/]{1,28})\s*:\s*(.*)$/);
         if (hdr) {
+            const cardSec = cardSectionMap[hdr[1].trim().toLowerCase()];
+            if (cardSec) {
+                currentKey = `section:${cardSec}`;
+                const val = hdr[2].trim();
+                if (val) (fields.sections[cardSec] ||= []).push(...val.split(/\s*[;,]\s*/).filter(Boolean));
+                continue;
+            }
             const mapped = sectionMap[hdr[1].trim().toLowerCase()];
             if (mapped) {
                 currentKey = mapped;
@@ -352,7 +384,9 @@ export function parseMultihogCoreText(content = '') {
                 continue;
             }
         }
-        if (currentKey) {
+        if (currentKey.startsWith('section:')) {
+            (fields.sections[currentKey.slice(8)] ||= []).push(line.replace(/^[-*•]\s*/, ''));
+        } else if (currentKey) {
             if (currentKey === 'secrets') fields.secrets.push(line.replace(/^[-*•]\s*/, ''));
             else fields[currentKey] = fields[currentKey] ? `${fields[currentKey]}\n${line}` : line;
         } else {

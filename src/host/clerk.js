@@ -15,6 +15,7 @@ import {
     invalidateChatCommitGuards,
 } from './pass-affinity.js';
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
+import { npcAiSchema } from '../modules/npcs.js';
 import { uploadGzipArchive } from './storage.js';
 
 export function classifyWorkerError(err, rawText = '') {
@@ -313,6 +314,7 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
         const chat = ctx?.chat || [];
         if (!chat.length) return { ok: false, created: 0, message: 'No messages in chat to scan.' };
         const config = getConfig();
+        const npcAi = npcAiSchema(config, { nameHint: '' });
         const known = Object.values(store.getState('npcs')?.records || {})
             .flatMap(r => [r.name, ...(Array.isArray(r.aliases) ? r.aliases : [])])
             .filter(Boolean);
@@ -326,7 +328,9 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
                 role: 'system',
                 content: [
                     'You are the GameFramework NPC Scanner. Scan the recent story transcript for named, voiced, story-relevant NPCs not already in Known or Ignored lists.',
-                    'Return ONLY valid JSON: { "create": [{ "name": "", "age": "", "sex": "", "orientation": "", "role": "", "whereToFind": "", "appearance": "", "imageTags": "", "voice": "", "background": "", "innerCircle": [], "personality": "", "readOnPc": "", "agenda": "", "secrets": [], "canonLock": [] }] }',
+                    `Return ONLY valid JSON: { "create": [{ ${npcAi.createTemplate} }] }`,
+                    'List fields (goals, likes, flaws, ...) hold short entries; leave any field empty when the transcript does not show it.',
+                    ...(npcAi.sectionGuide ? [`Section keys: ${npcAi.sectionGuide}.`] : []),
                 ].join('\n'),
             },
             {
@@ -393,6 +397,7 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
         const rec = npcsState?.records?.[npcKey];
         if (!rec) return { ok: false, message: 'NPC not found.' };
         const config = getConfig();
+        const npcAi = npcAiSchema(config);
         const slice = chat.slice(-10)
             .map(m => `${m.is_user ? (name1 || 'User') : (m.name || 'Narrator')}: ${stripThinkBlocks(m.mes || '').slice(0, 1000)}`)
             .join('\n\n');
@@ -401,8 +406,9 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
             {
                 role: 'system',
                 content: [
-                    'You are the GameFramework NPC Dossier Refresher. Update ONLY dynamic fields (role, innerCircle, readOnPc, agenda, secrets) for the target NPC based on recent events.',
-                    'Return ONLY valid JSON: { "update": [{ "key": "npc_key", "field": "role|innerCircle|readOnPc|agenda|secrets", "op": "~|+|-", "value": "..." }] }',
+                    `You are the GameFramework NPC Dossier Refresher. Update ONLY these fields for the target NPC based on recent events: ${npcAi.updateFields.split('|').join(', ')}. Card sections are under "sections" in the dossier; address them by their key.`,
+                    `Return ONLY valid JSON: { "update": [{ "key": "npc_key", "field": "${npcAi.updateFields}", "op": "~|+|-", "value": "..." }] }`,
+                    ...(npcAi.sectionGuide ? [`Section keys: ${npcAi.sectionGuide}.`] : []),
                 ].join('\n'),
             },
             {

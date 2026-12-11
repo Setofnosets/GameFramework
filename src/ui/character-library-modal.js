@@ -17,6 +17,8 @@ import {
     createLibraryCharacterRecord,
     libraryRecordToNpcRecord,
 } from '../core/entities/character-library.js';
+import { resolveSectionLayout } from '../core/entities/card-sections.js';
+import { sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import {
     buildCharacterDraftFromSource,
     collectKnownClassNames,
@@ -150,6 +152,8 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                         <label style="grid-column:span 2;">Background / Bio<textarea id="gf-le-bg" class="gf-input" rows="3">${esc(editing.background || '')}</textarea></label>
                         <label>Tags (comma-sep)<input id="gf-le-tags" class="gf-input" value="${esc((editing.tags || []).join(', '))}" /></label>
                         <label>Notes<input id="gf-le-notes" class="gf-input" value="${esc(editing.notes || '')}" /></label>
+                        ${sectionInputsHtml(resolveSectionLayout(runtime.getConfig?.(), editing), editing.sections, { cls: 'gf-le-section' })}
+                        ${addCardSectionFormHtml('gf-le-cs')}
                     </div>
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
                         ${editing.buildSnapshot ? `<button type="button" class="gf-btn-xs gf-lib-ed-clearsnap">Clear Build Snapshot (${esc(editing.buildSnapshot.className)} Lv.${editing.buildSnapshot.level})</button>` : '<span class="gf-muted-sm">No build snapshot attached</span>'}
@@ -218,10 +222,29 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             statusMsg = `Cleared build snapshot for "${editing.name}".`;
             render();
         });
+        const readEditorSections = () => mergeSectionInputs(editing?.sections, readSectionInputs(body, 'gf-le-section'));
+        body.querySelector('#gf-le-cs-add')?.addEventListener('click', async () => {
+            if (!editing) return;
+            const def = readAddCardSectionForm(body, 'gf-le-cs', resolveSectionLayout(runtime.getConfig?.(), editing, { includeHidden: true }).map(e => e.id));
+            if (!def) return;
+            await saveCharacterToLibrary({ ...editing, sections: readEditorSections(), customSections: [...(editing.customSections || []), def] }, { overwriteId: editing.id });
+            statusMsg = `Added section "${def.label}" to "${editing.name}".`;
+            render();
+        });
+        body.querySelectorAll('.gf-card-section-remove').forEach(b => b.addEventListener('click', async (e) => {
+            e.preventDefault();
+            if (!editing) return;
+            const id = b.dataset.section;
+            const sections = readEditorSections();
+            delete sections[id];
+            await saveCharacterToLibrary({ ...editing, sections, customSections: (editing.customSections || []).filter(d => d.id !== id) }, { overwriteId: editing.id });
+            render();
+        }));
         body.querySelector('.gf-lib-ed-save')?.addEventListener('click', async () => {
             if (!editing) return;
             await saveCharacterToLibrary({
                 ...editing,
+                sections: readEditorSections(),
                 name: body.querySelector('#gf-le-name')?.value.trim() || editing.name,
                 species: body.querySelector('#gf-le-species')?.value.trim() || '',
                 role: body.querySelector('#gf-le-role')?.value.trim() || '',

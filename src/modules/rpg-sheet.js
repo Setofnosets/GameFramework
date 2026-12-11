@@ -10,6 +10,7 @@ import { diffTimeHours } from '../core/time/clock.js';
 import { createSeededRng } from '../core/dice/dice.js';
 import { STARTER_CLASSES, applyClassProgression } from '../core/rulesets/classes.js';
 import { getRuleset, computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
+import { normalizeCardSectionsData, resolveSectionLayout, sectionPromptLines } from '../core/entities/card-sections.js';
 
 function slug(s) {
     return String(s || 'entry').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'entry';
@@ -73,6 +74,8 @@ export function createDefaultPc(name = 'Hero', classId = '', schema = null) {
         imageTags: '',
         portrait: '',
         libraryId: '',
+        sections: {},
+        customSections: [],
         classId,
         className: STARTER_CLASSES[classId]?.name || '',
         level: 1,
@@ -446,13 +449,16 @@ export const rpgSheetModule = {
         if (delta.pc && typeof delta.pc === 'object') {
             for (const f of [
                 'name', 'species', 'age', 'sex', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait', 'libraryId',
+                'sections', 'customSections',
                 'classId', 'className', 'level', 'hp', 'maxHp', 'willpower', 'maxWillpower',
                 'ac', 'bab', 'atkBonus', 'damage', 'attacksPerRound', 'spellDc',
                 'hitDice', 'combat', 'gear', 'proficiencies', 'attributes', 'saves', 'skills',
                 'traits', 'abilities', 'cantrips', 'spellSlots', 'statuses', 'customPools',
             ]) {
                 if (delta.pc[f] !== undefined) {
-                    state.pc[f] = deepClone(delta.pc[f]);
+                    state.pc[f] = f === 'sections' || f === 'customSections'
+                        ? normalizeCardSectionsData({ [f]: delta.pc[f] })[f]
+                        : deepClone(delta.pc[f]);
                     applied.push(`PC.${f}`);
                 }
             }
@@ -495,6 +501,7 @@ export const rpgSheetModule = {
                     imageTags: String(m.imageTags || ''),
                     portrait: String(m.portrait || ''),
                     libraryId: String(m.libraryId || ''),
+                    ...normalizeCardSectionsData(m),
                     className: String(m.className || 'Companion'),
                     level: Number(m.level || 1),
                     hp: Number(m.hp ?? m.maxHp ?? 20),
@@ -641,6 +648,8 @@ export const rpgSheetModule = {
             pc.bio ? `Bio: ${String(pc.bio).slice(0, 220)}` : '',
         ].filter(Boolean);
         if (idParts.length) lines.push(`Identity: ${idParts.join(' | ')}`);
+        // Card sections (Goals, Likes, Flaws, custom ...) — the player is always in the scene.
+        lines.push(...sectionPromptLines(pc, resolveSectionLayout(ctx.config, pc), { present: true, maxChars: 240 }));
 
         const attrStr = (schema.attributes || []).map(a => {
             const id = typeof a === 'string' ? a : a.id;

@@ -5,6 +5,8 @@
 
 import { deepClone } from '../core/store/json-patch.js';
 import { computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
+import { resolveSectionLayout } from '../core/entities/card-sections.js';
+import { sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -40,6 +42,9 @@ export function openSheetEditor({ runtime }) {
         if (persEl) unit.personality = persEl.value.trim();
         const portEl = backdrop.querySelector('#se-portrait');
         if (portEl) unit.portrait = portEl.value.trim();
+        if (backdrop.querySelector('.se-card-section')) {
+            unit.sections = mergeSectionInputs(unit.sections, readSectionInputs(backdrop, 'se-card-section'));
+        }
         unit.hp = Number(backdrop.querySelector('#se-hp')?.value) || 0;
         unit.maxHp = Math.max(1, Number(backdrop.querySelector('#se-maxhp')?.value) || 25);
         unit.willpower = Number(backdrop.querySelector('#se-wp')?.value) || 0;
@@ -98,6 +103,13 @@ export function openSheetEditor({ runtime }) {
                         <div class="gf-form-row"><label>Personality</label><input id="se-personality" class="gf-input" value="${esc(pc.personality || '')}" /></div>
                     </div>
                     <div class="gf-form-row" style="margin-top:4px;"><label>Bio / Background</label><textarea id="se-bio" class="gf-input" rows="2">${esc(pc.bio || '')}</textarea></div>
+                    <details class="gf-card-sections" ${Object.keys(pc.sections || {}).length ? 'open' : ''} style="margin-top:6px;">
+                        <summary class="gf-section-label" style="cursor:pointer;">Character Card (goals, likes, flaws, ...)</summary>
+                        <div class="gf-grid-2" style="gap:6px;margin-top:4px;">
+                            ${sectionInputsHtml(resolveSectionLayout(runtime.getConfig?.(), pc), pc.sections, { cls: 'se-card-section' })}
+                            ${addCardSectionFormHtml('se-cs')}
+                        </div>
+                    </details>
 
                     <div class="gf-section-label">Attributes (${esc(schema.name)} · ${esc(schema.modifierMode)})</div>
                     <div class="gf-stat-grid gf-stat-grid-edit">
@@ -216,6 +228,21 @@ export function openSheetEditor({ runtime }) {
             }
             backdrop.remove();
         });
+        backdrop.querySelector('#se-cs-add')?.addEventListener('click', () => {
+            syncInputsToUnit(pc);
+            const def = readAddCardSectionForm(backdrop, 'se-cs', resolveSectionLayout(runtime.getConfig?.(), pc, { includeHidden: true }).map(e => e.id));
+            if (!def) return;
+            pc.customSections = [...(pc.customSections || []), def];
+            render();
+        });
+        backdrop.querySelectorAll('.gf-card-section-remove').forEach(b => b.addEventListener('click', (e) => {
+            e.preventDefault();
+            syncInputsToUnit(pc);
+            const id = b.dataset.section;
+            pc.customSections = (pc.customSections || []).filter(d => d.id !== id);
+            if (pc.sections) delete pc.sections[id];
+            render();
+        }));
         backdrop.querySelectorAll('.se-attr').forEach(inp => inp.addEventListener('change', () => {
             pc.attributes = { ...(pc.attributes || {}), [inp.dataset.id]: Number(inp.value) || 0 };
             render();
