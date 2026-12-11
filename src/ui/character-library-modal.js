@@ -1,0 +1,335 @@
+/**
+ * Global Character Library Manager Modal & Save-to-Library Dialog.
+ * Supports browsing, searching, editing, importing (.gfchar.json / .mnpc.json),
+ * exporting packs, and deploying as Active PC, Party Member, or NPC (As-Is or Fit into Story).
+ */
+
+import {
+    listLibraryCharacters,
+    findLibraryCharacter,
+    saveCharacterToLibrary,
+    deleteLibraryCharacter,
+    exportLibraryCharacterToFile,
+    exportLibraryPackToFile,
+    importLibraryPackagesFromText,
+} from '../host/character-library.js';
+import {
+    createLibraryCharacterRecord,
+    libraryRecordToNpcRecord,
+} from '../core/entities/character-library.js';
+import {
+    buildCharacterDraftFromSource,
+    adaptLibraryNpcWithAi,
+    commitCharacterDraftToRuntime,
+} from '../host/character-creator.js';
+
+function esc(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function createShell(id, title, maxWidth = '780px') {
+    document.getElementById(id)?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = id;
+    overlay.className = 'gf-modal-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    const dialog = document.createElement('div');
+    dialog.className = 'gf-modal-dialog gf-card';
+    dialog.style.cssText = `width:min(${maxWidth},96vw);max-height:90vh;overflow:auto;padding:14px;border-radius:10px;background:#161925;color:#eef2ff;border:1px solid rgba(255,255,255,0.14);`;
+    dialog.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <strong style="font-size:15px;">${esc(title)}</strong>
+            <button type="button" class="gf-btn-xs gf-modal-close">✕</button>
+        </div>
+        <div class="gf-modal-body"></div>
+    `;
+    overlay.appendChild(dialog);
+    const close = () => overlay.remove();
+    dialog.querySelector('.gf-modal-close')?.addEventListener('click', close);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    document.body.appendChild(overlay);
+    return { overlay, dialog, body: dialog.querySelector('.gf-modal-body'), close };
+}
+
+export function openSaveToLibraryDialog(runtime, candidateRecord, { hasBuildSnapshot = false, onSaved = null } = {}) {
+    const existing = candidateRecord?.id
+        ? listLibraryCharacters().find(c => c.id === candidateRecord.id)
+        : findLibraryCharacter(candidateRecord?.name);
+    const { body, close } = createShell('gf-save-lib-modal', `📚 Save "${candidateRecord?.name || 'Character'}" to Library`, '460px');
+
+    body.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+            <label>Name<input id="gf-sl-name" class="gf-input" style="width:100%;" value="${esc(candidateRecord?.name || '')}" /></label>
+            <label>Tags (comma-separated)<input id="gf-sl-tags" class="gf-input" style="width:100%;" value="${esc((candidateRecord?.tags || []).join(', '))}" placeholder="e.g. fantasy, ally, mage" /></label>
+            ${hasBuildSnapshot ? `
+                <label class="gf-toggle-row"><input id="gf-sl-snap" type="checkbox" checked /><span>Include Mechanical Build Snapshot (class, race, level, stats, skills, gear)</span></label>
+            ` : ''}
+            ${existing ? `
+                <div class="gf-card" style="border-color:var(--gf-warn);padding:6px 8px;">
+                    <div class="gf-muted-sm">"${esc(existing.name)}" already exists in the Global Library.</div>
+                    <label class="gf-toggle-row" style="margin-top:4px;"><input id="gf-sl-overwrite" type="checkbox" checked /><span>Update existing entry (uncheck to save as a new copy)</span></label>
+                </div>
+            ` : ''}
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+                <button type="button" class="gf-btn gf-sl-cancel">Cancel</button>
+                <button type="button" class="gf-btn gf-btn-primary gf-sl-confirm">📚 Save to Library</button>
+            </div>
+        </div>
+    `;
+
+    body.querySelector('.gf-sl-cancel')?.addEventListener('click', close);
+    body.querySelector('.gf-sl-confirm')?.addEventListener('click', async () => {
+        const name = body.querySelector('#gf-sl-name')?.value.trim() || candidateRecord?.name || 'Character';
+        const tags = String(body.querySelector('#gf-sl-tags')?.value || '').split(',').map(t => t.trim()).filter(Boolean);
+        const includeSnap = hasBuildSnapshot ? Boolean(body.querySelector('#gf-sl-snap')?.checked) : false;
+        const overwrite = existing && Boolean(body.querySelector('#gf-sl-overwrite')?.checked);
+        const payload = {
+            ...candidateRecord,
+            name,
+            tags,
+            buildSnapshot: includeSnap ? candidateRecord.buildSnapshot : null,
+        };
+        const saved = await saveCharacterToLibrary(payload, { overwriteId: overwrite ? existing.id : '' });
+        onSaved?.(saved);
+        close();
+    });
+}
+
+export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null } = {}) {
+    const { body, close } = createShell('gf-char-library-modal', '📚 Global Character Library', '860px');
+    let query = '';
+    let editingId = null;
+    let partyDraft = null;
+    let statusMsg = '';
+
+    function render() {
+        const all = listLibraryCharacters();
+        const filtered = query
+            ? all.filter(c => `${c.name} ${c.species} ${c.role} ${(c.tags || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
+            : all;
+        const editing = editingId ? all.find(c => c.id === editingId) : null;
+
+        body.innerHTML = `
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
+                <input id="gf-lib-search" class="gf-input" placeholder="🔍 Search name, species, role, tag..." value="${esc(query)}" style="flex:1;min-width:180px;" />
+                <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-new">+ New Character</button>
+                <button type="button" class="gf-btn-xs gf-lib-import">⬆ Import (.gfchar / .mnpc)</button>
+                <button type="button" class="gf-btn-xs gf-lib-export-all" ${all.length ? '' : 'disabled'}>⬇ Export Pack</button>
+            </div>
+            ${statusMsg ? `<div class="gf-muted-sm" style="margin-bottom:6px;color:var(--gf-accent,#7c8cff);">${esc(statusMsg)}</div>` : ''}
+
+            ${partyDraft ? `
+                <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-bottom:10px;">
+                    <div class="gf-card-title"><strong>🛡 Preview Party Member: ${esc(partyDraft.name)}</strong><button type="button" class="gf-btn-xs gf-lib-party-cancel">Cancel</button></div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px;">
+                        <label>Name<input id="gf-lp-name" class="gf-input" value="${esc(partyDraft.name)}" /></label>
+                        <label>Species<input id="gf-lp-species" class="gf-input" value="${esc(partyDraft.species || '')}" /></label>
+                        <label>Class<input id="gf-lp-class" class="gf-input" value="${esc(partyDraft.className || 'Companion')}" /></label>
+                        <label>Level<input id="gf-lp-lvl" type="number" min="1" max="20" class="gf-input" value="${partyDraft.level || 1}" /></label>
+                        <label>Max HP<input id="gf-lp-hp" type="number" class="gf-input" value="${partyDraft.maxHp || 20}" /></label>
+                        <label>AC<input id="gf-lp-ac" type="number" class="gf-input" value="${partyDraft.ac || 12}" /></label>
+                    </div>
+                    <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;">
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-party-commit">Add to Active Party</button>
+                    </div>
+                </div>
+            ` : ''}
+
+            ${editing ? `
+                <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-bottom:10px;">
+                    <div class="gf-card-title"><strong>✎ Editing: ${esc(editing.name)}</strong><button type="button" class="gf-btn-xs gf-lib-ed-cancel">Cancel</button></div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                        <label>Name<input id="gf-le-name" class="gf-input" value="${esc(editing.name)}" /></label>
+                        <label>Species / Race<input id="gf-le-species" class="gf-input" value="${esc(editing.species || '')}" /></label>
+                        <label>Role / Archetype<input id="gf-le-role" class="gf-input" value="${esc(editing.role || '')}" /></label>
+                        <label>Age / Sex / Orientation<div style="display:flex;gap:4px;"><input id="gf-le-age" class="gf-input" placeholder="Age" value="${esc(editing.age || '')}" /><input id="gf-le-sex" class="gf-input" placeholder="Sex" value="${esc(editing.sex || '')}" /></div></label>
+                        <label style="grid-column:span 2;">Portrait URL<input id="gf-le-portrait" class="gf-input" value="${esc(editing.portrait || '')}" /></label>
+                        <label style="grid-column:span 2;">Appearance<textarea id="gf-le-app" class="gf-input" rows="2">${esc(editing.appearance || '')}</textarea></label>
+                        <label style="grid-column:span 2;">Personality<textarea id="gf-le-pers" class="gf-input" rows="2">${esc(editing.personality || '')}</textarea></label>
+                        <label style="grid-column:span 2;">Background / Bio<textarea id="gf-le-bg" class="gf-input" rows="3">${esc(editing.background || '')}</textarea></label>
+                        <label>Tags (comma-sep)<input id="gf-le-tags" class="gf-input" value="${esc((editing.tags || []).join(', '))}" /></label>
+                        <label>Notes<input id="gf-le-notes" class="gf-input" value="${esc(editing.notes || '')}" /></label>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+                        ${editing.buildSnapshot ? `<button type="button" class="gf-btn-xs gf-lib-ed-clearsnap">Clear Build Snapshot (${esc(editing.buildSnapshot.className)} Lv.${editing.buildSnapshot.level})</button>` : '<span class="gf-muted-sm">No build snapshot attached</span>'}
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-ed-save">Save Changes</button>
+                    </div>
+                </div>
+            ` : ''}
+
+            <div style="display:flex;flex-direction:column;gap:8px;max-height:58vh;overflow:auto;">
+                ${filtered.length ? filtered.map(c => `
+                    <div class="gf-card" style="display:flex;gap:10px;align-items:flex-start;">
+                        <div style="width:48px;height:48px;border-radius:8px;overflow:hidden;flex-shrink:0;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;">
+                            ${c.portrait ? `<img src="${esc(c.portrait)}" style="width:100%;height:100%;object-fit:cover;" />` : '👤'}
+                        </div>
+                        <div style="flex:1;min-width:0;">
+                            <div class="gf-card-title" style="margin-bottom:2px;">
+                                <span><strong>${esc(c.name)}</strong> ${c.species ? `<span class="gf-badge">${esc(c.species)}</span>` : ''} ${c.buildSnapshot ? `<span class="gf-badge">Lv.${c.buildSnapshot.level} ${esc(c.buildSnapshot.className)}</span>` : ''}</span>
+                            </div>
+                            <div class="gf-muted-sm" style="margin-bottom:6px;">${esc((c.background || c.appearance || c.personality || 'No description').slice(0, 140))}</div>
+                            <div class="gf-chips" style="margin:0;">
+                                <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-pc" data-id="${esc(c.id)}">▶ Open in Creator (PC)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-party-asis" data-id="${esc(c.id)}">+ Party (As-Is)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-party-ai" data-id="${esc(c.id)}">🤖 Party (Fit Story)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-npc-asis" data-id="${esc(c.id)}">+ NPC (As-Is)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-npc-ai" data-id="${esc(c.id)}">🤖 NPC (Fit Story)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-edit" data-id="${esc(c.id)}">✎ Edit</button>
+                                <button type="button" class="gf-btn-xs gf-lib-exp" data-id="${esc(c.id)}">⬇ Export</button>
+                                <button type="button" class="gf-btn-xs gf-lib-del" data-id="${esc(c.id)}">🗑</button>
+                            </div>
+                        </div>
+                    </div>
+                `).join('') : '<div class="gf-empty">No characters in the Global Library yet. Save an NPC, Party member, or PC, or import a .gfchar.json / .mnpc.json file.</div>'}
+            </div>
+        `;
+
+        body.querySelector('#gf-lib-search')?.addEventListener('input', e => { query = e.target.value; render(); });
+        body.querySelector('.gf-lib-new')?.addEventListener('click', async () => {
+            const rec = await saveCharacterToLibrary(createLibraryCharacterRecord({ name: 'New Character' }));
+            editingId = rec.id;
+            statusMsg = 'Created new blank character.';
+            render();
+        });
+        body.querySelector('.gf-lib-import')?.addEventListener('click', () => {
+            const inp = document.createElement('input');
+            inp.type = 'file';
+            inp.accept = '.json,.gfchar.json,.mnpc.json,application/json';
+            inp.addEventListener('change', async () => {
+                const file = inp.files?.[0];
+                if (!file) return;
+                const res = await importLibraryPackagesFromText(await file.text());
+                statusMsg = res.ok ? `Imported ${res.imported.length} character(s).` : `Import error: ${res.error}`;
+                render();
+            });
+            inp.click();
+        });
+        body.querySelector('.gf-lib-export-all')?.addEventListener('click', async () => {
+            await exportLibraryPackToFile();
+            statusMsg = 'Exported Global Character Library pack.';
+            render();
+        });
+
+        body.querySelector('.gf-lib-ed-cancel')?.addEventListener('click', () => { editingId = null; render(); });
+        body.querySelector('.gf-lib-ed-clearsnap')?.addEventListener('click', async () => {
+            if (!editing) return;
+            await saveCharacterToLibrary({ ...editing, buildSnapshot: null }, { overwriteId: editing.id });
+            statusMsg = `Cleared build snapshot for "${editing.name}".`;
+            render();
+        });
+        body.querySelector('.gf-lib-ed-save')?.addEventListener('click', async () => {
+            if (!editing) return;
+            await saveCharacterToLibrary({
+                ...editing,
+                name: body.querySelector('#gf-le-name')?.value.trim() || editing.name,
+                species: body.querySelector('#gf-le-species')?.value.trim() || '',
+                role: body.querySelector('#gf-le-role')?.value.trim() || '',
+                age: body.querySelector('#gf-le-age')?.value.trim() || '',
+                sex: body.querySelector('#gf-le-sex')?.value.trim() || '',
+                portrait: body.querySelector('#gf-le-portrait')?.value.trim() || '',
+                appearance: body.querySelector('#gf-le-app')?.value.trim() || '',
+                personality: body.querySelector('#gf-le-pers')?.value.trim() || '',
+                background: body.querySelector('#gf-le-bg')?.value.trim() || '',
+                tags: String(body.querySelector('#gf-le-tags')?.value || '').split(',').map(t => t.trim()).filter(Boolean),
+                notes: body.querySelector('#gf-le-notes')?.value.trim() || '',
+            }, { overwriteId: editing.id });
+            editingId = null;
+            statusMsg = 'Saved library changes.';
+            render();
+        });
+
+        body.querySelector('.gf-lib-party-cancel')?.addEventListener('click', () => { partyDraft = null; render(); });
+        body.querySelector('.gf-lib-party-commit')?.addEventListener('click', async () => {
+            if (!partyDraft) return;
+            partyDraft.name = body.querySelector('#gf-lp-name')?.value.trim() || partyDraft.name;
+            partyDraft.species = body.querySelector('#gf-lp-species')?.value.trim() || '';
+            partyDraft.className = body.querySelector('#gf-lp-class')?.value.trim() || 'Companion';
+            partyDraft.level = Number(body.querySelector('#gf-lp-lvl')?.value || 1);
+            partyDraft.maxHp = Number(body.querySelector('#gf-lp-hp')?.value || 20);
+            partyDraft.hp = partyDraft.maxHp;
+            partyDraft.ac = Number(body.querySelector('#gf-lp-ac')?.value || 12);
+            await commitCharacterDraftToRuntime(runtime, partyDraft, { target: 'party' });
+            statusMsg = `Added "${partyDraft.name}" to the active party.`;
+            partyDraft = null;
+            render();
+        });
+
+        const getById = (id) => all.find(c => c.id === id);
+        body.querySelectorAll('.gf-lib-pc').forEach(b => b.addEventListener('click', () => {
+            const rec = getById(b.dataset.id);
+            if (!rec) return;
+            close();
+            if (typeof onOpenInCreator === 'function') onOpenInCreator(rec);
+        }));
+        body.querySelectorAll('.gf-lib-party-asis').forEach(b => b.addEventListener('click', async () => {
+            const rec = getById(b.dataset.id);
+            if (!rec) return;
+            partyDraft = await buildCharacterDraftFromSource({
+                sourceType: 'library',
+                sourceData: rec,
+                mode: 'as_is',
+                schema: runtime.getActiveSchema?.(),
+            });
+            render();
+        }));
+        body.querySelectorAll('.gf-lib-party-ai').forEach(b => b.addEventListener('click', async () => {
+            const rec = getById(b.dataset.id);
+            if (!rec) return;
+            const cfg = runtime.getConfig?.() || {};
+            statusMsg = `Adapting "${rec.name}" to current story for Party...`;
+            render();
+            partyDraft = await buildCharacterDraftFromSource({
+                sourceType: 'library',
+                sourceData: rec,
+                mode: 'fit_story',
+                schema: runtime.getActiveSchema?.(),
+                worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+            });
+            statusMsg = `Preview ready for "${partyDraft.name}".`;
+            render();
+        }));
+        body.querySelectorAll('.gf-lib-npc-asis').forEach(b => b.addEventListener('click', () => {
+            const rec = getById(b.dataset.id);
+            if (!rec || !runtime.store) return;
+            runtime.store.recordUserEdit('npcs', { delta: { create: [libraryRecordToNpcRecord(rec)] }, summary: `Added NPC ${rec.name} from Library` });
+            runtime.refreshAllUi?.();
+            statusMsg = `Added "${rec.name}" to chat NPCs (As-Is).`;
+            render();
+        }));
+        body.querySelectorAll('.gf-lib-npc-ai').forEach(b => b.addEventListener('click', async () => {
+            const rec = getById(b.dataset.id);
+            if (!rec || !runtime.store) return;
+            const cfg = runtime.getConfig?.() || {};
+            statusMsg = `Adapting "${rec.name}" into current story as NPC...`;
+            render();
+            const res = await adaptLibraryNpcWithAi({
+                record: rec,
+                worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+            });
+            runtime.store.recordUserEdit('npcs', { delta: { create: [res.npc] }, summary: `Added AI-adapted NPC ${rec.name}` });
+            runtime.refreshAllUi?.();
+            statusMsg = `Added "${rec.name}" to chat NPCs (${res.source}).`;
+            render();
+        }));
+        body.querySelectorAll('.gf-lib-edit').forEach(b => b.addEventListener('click', () => { editingId = b.dataset.id; render(); }));
+        body.querySelectorAll('.gf-lib-exp').forEach(b => b.addEventListener('click', async () => {
+            await exportLibraryCharacterToFile(b.dataset.id);
+            statusMsg = 'Exported .gfchar.json package.';
+            render();
+        }));
+        body.querySelectorAll('.gf-lib-del').forEach(b => b.addEventListener('click', () => {
+            const rec = getById(b.dataset.id);
+            if (!rec) return;
+            if (typeof window !== 'undefined' && !window.confirm(`Delete "${rec.name}" from Global Library?`)) return;
+            deleteLibraryCharacter(rec.id);
+            if (editingId === rec.id) editingId = null;
+            statusMsg = `Deleted "${rec.name}".`;
+            render();
+        }));
+    }
+
+    render();
+    return { close };
+}

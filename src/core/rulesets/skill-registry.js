@@ -14,6 +14,7 @@ import { deepClone } from '../store/json-patch.js';
 export const SKILL_REGISTRY_VERSION = 2;
 export const MAX_REGISTRY_SKILLS = 400;
 export const MAX_REGISTRY_FORMS = 120;
+export const MAX_REGISTRY_RACES = 80;
 
 export const SKILL_TYPES = ['spell', 'ability', 'item', 'trait', 'technique', 'class-feature'];
 export const SKILL_INTENTS = ['attack', 'heal', 'buff', 'special', 'utility', 'passive', 'noncombat', 'unknown'];
@@ -255,6 +256,12 @@ export function normalizeSkillForm(raw = {}, now = Date.now()) {
         name,
         aliases: [...new Set((raw.aliases || []).map(a => String(a).trim()).filter(Boolean))].slice(0, 12),
         classLabel: String(raw.classLabel || 'Form'),
+        brief: String(raw.brief || raw.description || '').trim().slice(0, 400),
+        condition: String(raw.condition || '').trim().slice(0, 240),
+        lewdCompatible: Boolean(raw.lewdCompatible),
+        compiled: Boolean(raw.compiled ?? (raw.source === 'compiler' || raw.source === 'manual')),
+        tags: [...new Set((raw.tags || []).map(t => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 16),
+        statNotes: String(raw.statNotes || '').trim().slice(0, 240),
         maxHp: Number(raw.maxHp ?? raw.hp ?? 25),
         hp: Number(raw.hp ?? raw.maxHp ?? 25),
         maxWillpower: Number(raw.maxWillpower ?? raw.willpower ?? 20),
@@ -271,7 +278,97 @@ export function normalizeSkillForm(raw = {}, now = Date.now()) {
         source: raw.source in SOURCE_RANK ? raw.source : 'compiler',
         status: raw.status in STATUS_RANK ? raw.status : 'resolved',
         incomplete: Boolean(raw.incomplete),
+        locked: Boolean(raw.locked),
         owners: Array.isArray(raw.owners) ? deepClone(raw.owners) : [],
+        updatedAt: now,
+    };
+}
+
+export function normalizeSkillRace(raw = {}, now = Date.now()) {
+    const name = String(raw.name || 'Unnamed Race').trim().slice(0, 80);
+    const id = String(raw.id || slugifySkill(name));
+    const kind = ['base', 'evolution', 'forced', 'hybrid'].includes(raw.kind) ? raw.kind : 'base';
+    const rawTraits = raw.traits && typeof raw.traits === 'object' ? raw.traits : {};
+    const innateSkills = Array.isArray(raw.innateSkills)
+        ? raw.innateSkills.filter(Boolean).slice(0, 6).map((sk, idx) => {
+            if (typeof sk === 'string') {
+                return { id: `${id}_innate_${idx + 1}`, name: sk.trim(), type: 'trait', category: 'Passive', passive: true, description: '', effect: '', sourceRaceId: id };
+            }
+            return {
+                id: String(sk.id || slugifySkill(sk.name || `${id}_innate_${idx + 1}`)),
+                name: String(sk.name || `Innate Trait ${idx + 1}`).trim().slice(0, 80),
+                type: SKILL_TYPES.includes(sk.type) ? sk.type : (sk.passive ? 'trait' : 'ability'),
+                category: String(sk.category || (sk.passive ? 'Passive' : 'Active')),
+                passive: Boolean(sk.passive ?? (sk.category === 'Passive' || sk.type === 'trait')),
+                description: String(sk.description || sk.brief || '').trim().slice(0, 320),
+                effect: String(sk.effect || sk.effectSummary || '').trim().slice(0, 320),
+                ...(sk.maxUses ? { uses: Number(sk.uses ?? sk.maxUses), maxUses: Number(sk.maxUses) } : {}),
+                sourceRaceId: id,
+            };
+        })
+        : [];
+    const bonus = raw.bonus && raw.bonus.target
+        ? {
+            type: raw.bonus.type === 'save' ? 'save' : 'skill',
+            target: String(raw.bonus.target).trim(),
+            value: 1,
+        }
+        : null;
+    const rawAwakened = raw.awakened && typeof raw.awakened === 'object' ? raw.awakened : null;
+    const awakened = rawAwakened && rawAwakened.skill
+        ? {
+            minLevel: Math.max(1, Math.min(20, Number(rawAwakened.minLevel || 5))),
+            awakeningTrigger: String(rawAwakened.awakeningTrigger || '').trim().slice(0, 240),
+            skill: typeof rawAwakened.skill === 'string'
+                ? { id: `${id}_awakened`, name: rawAwakened.skill.trim(), type: 'ability', category: 'Active', description: '', effect: '', sourceRaceId: id, awakened: true }
+                : {
+                    id: String(rawAwakened.skill.id || slugifySkill(rawAwakened.skill.name || `${id}_awakened`)),
+                    name: String(rawAwakened.skill.name || `${name} Awakening`).trim().slice(0, 80),
+                    type: SKILL_TYPES.includes(rawAwakened.skill.type) ? rawAwakened.skill.type : 'ability',
+                    category: String(rawAwakened.skill.category || 'Active'),
+                    passive: Boolean(rawAwakened.skill.passive),
+                    description: String(rawAwakened.skill.description || rawAwakened.skill.brief || '').trim().slice(0, 320),
+                    effect: String(rawAwakened.skill.effect || rawAwakened.skill.effectSummary || '').trim().slice(0, 320),
+                    ...(rawAwakened.skill.maxUses ? { uses: Number(rawAwakened.skill.uses ?? rawAwakened.skill.maxUses), maxUses: Number(rawAwakened.skill.maxUses) } : {}),
+                    sourceRaceId: id,
+                    awakened: true,
+                },
+        }
+        : null;
+    const evolutionSeeds = Array.isArray(raw.evolutionSeeds)
+        ? raw.evolutionSeeds.filter(e => e?.name).slice(0, 4).map(e => ({
+            name: String(e.name).trim().slice(0, 80),
+            condition: String(e.condition || '').trim().slice(0, 240),
+            brief: String(e.brief || '').trim().slice(0, 240),
+        }))
+        : [];
+    const skillIds = [...new Set([
+        ...innateSkills.map(s => s.name),
+        ...(awakened?.skill?.name ? [awakened.skill.name] : []),
+        ...(Array.isArray(raw.skillIds) ? raw.skillIds.map(String) : []),
+    ])];
+    return {
+        id,
+        name,
+        brief: String(raw.brief || '').trim().slice(0, 400),
+        kind,
+        parents: Array.isArray(raw.parents) ? [...new Set(raw.parents.map(p => String(p).trim()).filter(Boolean))].slice(0, 6) : [],
+        lewdCompatible: Boolean(raw.lewdCompatible),
+        traits: {
+            summary: String(rawTraits.summary || '').trim().slice(0, 300),
+            affinities: Array.isArray(rawTraits.affinities) ? [...new Set(rawTraits.affinities.map(a => String(a).trim()).filter(Boolean))].slice(0, 8) : [],
+            weaknesses: Array.isArray(rawTraits.weaknesses) ? [...new Set(rawTraits.weaknesses.map(w => String(w).trim()).filter(Boolean))].slice(0, 8) : [],
+        },
+        innateSkills,
+        bonus,
+        awakened,
+        evolutionSeeds,
+        compiled: Boolean(raw.compiled ?? (raw.source === 'compiler' || raw.source === 'manual')),
+        locked: Boolean(raw.locked),
+        tags: [...new Set((raw.tags || []).map(t => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 16),
+        skillIds,
+        source: raw.source in SOURCE_RANK ? raw.source : 'fallback',
+        owners: Array.isArray(raw.owners) ? deepClone(raw.owners.slice(0, 32)) : [],
         updatedAt: now,
     };
 }
@@ -447,9 +544,95 @@ export function createEmptyRegistry() {
         version: SKILL_REGISTRY_VERSION,
         skills: deepClone(STARTER_SKILLS),
         forms: {},
+        races: {},
         classes: {},
         updatedAt: Date.now(),
     };
+}
+
+export function findSkillRace(registry, nameOrId) {
+    const raw = String(nameOrId || '').trim();
+    if (!raw || !registry?.races) return null;
+    const id = slugifySkill(raw);
+    if (registry.races[id]) return registry.races[id];
+    const lower = raw.toLowerCase();
+    return Object.values(registry.races).find(r => r && String(r.name || '').toLowerCase() === lower) || null;
+}
+
+export function upsertSkillRace(registry, def = {}, { force = false } = {}) {
+    const next = deepClone(registry || createEmptyRegistry());
+    next.races = next.races || {};
+    const norm = normalizeSkillRace(def);
+    if (!norm.name) return next;
+    const prev = next.races[norm.id];
+    if (prev?.locked && !force) {
+        next.races[norm.id] = { ...prev, owners: mergeOwners(prev.owners, norm.owners), updatedAt: Date.now() };
+        return next;
+    }
+    if (prev && !force && prev.compiled && prev.source === 'compiler' && !norm.compiled) {
+        next.races[norm.id] = { ...prev, owners: mergeOwners(prev.owners, norm.owners), updatedAt: Date.now() };
+        return next;
+    }
+    next.races[norm.id] = {
+        ...norm,
+        owners: mergeOwners(prev?.owners, norm.owners),
+        locked: force ? Boolean(def.locked ?? prev?.locked) : Boolean(prev?.locked || norm.locked),
+    };
+    const keys = Object.keys(next.races);
+    if (keys.length > MAX_REGISTRY_RACES) {
+        const prunable = keys.map(k => next.races[k]).filter(r => !r.locked).sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+        while (Object.keys(next.races).length > MAX_REGISTRY_RACES && prunable.length) {
+            delete next.races[prunable.shift().id];
+        }
+    }
+    next.updatedAt = Date.now();
+    return next;
+}
+
+export function deleteSkillRace(registry, raceId) {
+    const next = deepClone(registry || createEmptyRegistry());
+    if (next.races && raceId && next.races[raceId]) {
+        delete next.races[raceId];
+        next.updatedAt = Date.now();
+    }
+    return next;
+}
+
+export function findSkillForm(registry, nameOrId) {
+    const raw = String(nameOrId || '').trim();
+    if (!raw || !registry?.forms) return null;
+    const id = slugifySkill(raw);
+    if (registry.forms[id]) return registry.forms[id];
+    const lower = raw.toLowerCase();
+    return Object.values(registry.forms).find(f =>
+        f && (String(f.name || '').toLowerCase() === lower || (f.aliases || []).some(a => a.toLowerCase() === lower))
+    ) || null;
+}
+
+export function upsertSkillForm(registry, def = {}, { force = false } = {}) {
+    const next = deepClone(registry || createEmptyRegistry());
+    next.forms = next.forms || {};
+    const norm = normalizeSkillForm(def);
+    if (!norm.name) return next;
+    const prev = next.forms[norm.id];
+    if (prev?.locked && !force) {
+        next.forms[norm.id] = { ...prev, owners: mergeOwners(prev.owners, norm.owners), updatedAt: Date.now() };
+        return next;
+    }
+    next.forms[norm.id] = {
+        ...norm,
+        owners: mergeOwners(prev?.owners, norm.owners),
+        locked: force ? Boolean(def.locked ?? prev?.locked) : Boolean(prev?.locked || norm.locked),
+    };
+    const keys = Object.keys(next.forms);
+    if (keys.length > MAX_REGISTRY_FORMS) {
+        const prunable = keys.map(k => next.forms[k]).filter(f => !f.locked).sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+        while (Object.keys(next.forms).length > MAX_REGISTRY_FORMS && prunable.length) {
+            delete next.forms[prunable.shift().id];
+        }
+    }
+    next.updatedAt = Date.now();
+    return next;
 }
 
 export function registerSkill(registry, def = {}, { force = false } = {}) {

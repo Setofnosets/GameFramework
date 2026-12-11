@@ -62,6 +62,17 @@ export function createDefaultPc(name = 'Hero', classId = 'warrior', schema = nul
 
     const base = {
         name,
+        species: '',
+        age: '',
+        sex: '',
+        orientation: '',
+        appearance: '',
+        personality: '',
+        bio: '',
+        voice: '',
+        imageTags: '',
+        portrait: '',
+        libraryId: '',
         classId,
         className: STARTER_CLASSES[classId]?.name || 'Warrior',
         level: 1,
@@ -392,7 +403,8 @@ export const rpgSheetModule = {
 
         if (delta.pc && typeof delta.pc === 'object') {
             for (const f of [
-                'name', 'classId', 'className', 'level', 'hp', 'maxHp', 'willpower', 'maxWillpower',
+                'name', 'species', 'age', 'sex', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait', 'libraryId',
+                'classId', 'className', 'level', 'hp', 'maxHp', 'willpower', 'maxWillpower',
                 'ac', 'bab', 'atkBonus', 'damage', 'attacksPerRound', 'spellDc',
                 'hitDice', 'combat', 'gear', 'proficiencies', 'attributes', 'saves', 'skills',
                 'traits', 'abilities', 'cantrips', 'spellSlots', 'statuses', 'customPools',
@@ -430,6 +442,17 @@ export const rpgSheetModule = {
                 state.party[key] = {
                     id: key,
                     name: String(m.name || 'Ally'),
+                    species: String(m.species || ''),
+                    age: String(m.age || ''),
+                    sex: String(m.sex || ''),
+                    orientation: String(m.orientation || ''),
+                    appearance: String(m.appearance || ''),
+                    personality: String(m.personality || ''),
+                    bio: String(m.bio || ''),
+                    voice: String(m.voice || ''),
+                    imageTags: String(m.imageTags || ''),
+                    portrait: String(m.portrait || ''),
+                    libraryId: String(m.libraryId || ''),
                     className: String(m.className || 'Companion'),
                     level: Number(m.level || 1),
                     hp: Number(m.hp ?? m.maxHp ?? 20),
@@ -450,6 +473,14 @@ export const rpgSheetModule = {
                 };
                 applied.push(`+Party ${m.name}`);
             }
+        }
+
+        if (delta.partyUpdate && delta.partyUpdate.key && state.party[delta.partyUpdate.key]) {
+            const target = state.party[delta.partyUpdate.key];
+            for (const [k, v] of Object.entries(delta.partyUpdate.patch || {})) {
+                if (v !== undefined) target[k] = deepClone(v);
+            }
+            applied.push(`Updated Party ${target.name}`);
         }
 
         if (delta.benchKey && state.party[delta.benchKey]) {
@@ -560,7 +591,14 @@ export const rpgSheetModule = {
         const derived = computeDerivedSheetStats(pc, schema, ctx.equipBonuses || {}, pc.classBonuses || {});
 
         const lines = [];
-        lines.push(`${pc.name} (Lv.${pc.level} ${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}`);
+        const speciesTag = pc.species ? `${pc.species} ` : '';
+        lines.push(`${pc.name} (Lv.${pc.level} ${speciesTag}${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}`);
+        const idParts = [
+            pc.appearance ? `Appearance: ${String(pc.appearance).slice(0, 180)}` : '',
+            pc.personality ? `Personality: ${String(pc.personality).slice(0, 140)}` : '',
+            pc.bio ? `Bio: ${String(pc.bio).slice(0, 220)}` : '',
+        ].filter(Boolean);
+        if (idParts.length) lines.push(`Identity: ${idParts.join(' | ')}`);
 
         const attrStr = (schema.attributes || []).map(a => {
             const id = typeof a === 'string' ? a : a.id;
@@ -598,7 +636,7 @@ export const rpgSheetModule = {
         }
 
         const partyLines = Object.values(state.party || {}).map(
-            m => `- Ally ${m.name} (${m.className}): HP ${m.hp}/${m.maxHp} | WP ${m.willpower}/${m.maxWillpower} | AC ${m.ac}`
+            m => `- Ally ${m.name} (${m.species ? `${m.species} ` : ''}${m.className}): HP ${m.hp}/${m.maxHp} | WP ${m.willpower}/${m.maxWillpower} | AC ${m.ac}`
         );
         if (partyLines.length) lines.push('Party:', ...partyLines);
 

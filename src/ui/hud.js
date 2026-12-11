@@ -27,6 +27,8 @@ import {
     openCustomTrackerEditor,
 } from './tracker-editors.js';
 import { openCharacterCreatorModal } from './character-creator-modal.js';
+import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-library-modal.js';
+import { extractIdentityFromNpc, extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
 import { normalizeRichEntry } from '../modules/rpg-sheet.js';
@@ -188,8 +190,9 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const records = Object.entries(state?.records || {});
             const topBar = document.createElement('div');
             topBar.className = 'gf-chips';
-            topBar.innerHTML = `<button type="button" class="gf-btn-xs gf-btn-primary gf-open-npc-ed">✎ Open NPC Bank Editor</button>`;
+            topBar.innerHTML = `<button type="button" class="gf-btn-xs gf-btn-primary gf-open-npc-ed">✎ Open NPC Bank Editor</button><button type="button" class="gf-btn-xs gf-open-char-lib">📚 Character Library</button>`;
             topBar.querySelector('.gf-open-npc-ed').addEventListener('click', () => openNpcBankEditor(runtime));
+            topBar.querySelector('.gf-open-char-lib').addEventListener('click', () => openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) }));
             container.appendChild(topBar);
             if (!records.length) {
                 const empty = document.createElement('div');
@@ -211,10 +214,12 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     ${rec.secrets?.length ? `<div class="gf-kv"><span>Secrets</span><span class="gf-secret">${esc(rec.secrets.join(' | '))}</span></div>` : ''}
                     <div class="gf-card-actions">
                         <button type="button" class="gf-btn-xs gf-npc-edit">✎ Edit</button>
+                        <button type="button" class="gf-btn-xs gf-npc-save-lib">📚 Save</button>
                         <button type="button" class="gf-btn-xs gf-npc-del">Delete</button>
                     </div>
                 `;
                 card.querySelector('.gf-npc-edit').addEventListener('click', () => openNpcBankEditor(runtime, { focusKey: key }));
+                card.querySelector('.gf-npc-save-lib').addEventListener('click', () => openSaveToLibraryDialog(runtime, extractIdentityFromNpc(rec), { hasBuildSnapshot: false }));
                 card.querySelector('.gf-npc-del').addEventListener('click', () => {
                     runtime.store.recordUserEdit('npcs', { delta: { deleteKey: key }, summary: `Deleted ${rec.name}` });
                 });
@@ -404,6 +409,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 <div class="gf-chips">
                     <button type="button" class="gf-btn-xs gf-open-sheet-ed">✎ Edit Sheet</button>
                     <button type="button" class="gf-btn-xs gf-open-char-creator">✨ Character Creator</button>
+                    <button type="button" class="gf-btn-xs gf-open-char-lib-rpg">📚 Character Library</button>
                     <button type="button" class="gf-btn-xs gf-open-skill-codex">⚡ Skill Codex</button>
                     <button type="button" class="gf-btn-xs gf-open-ruleset-ed">⚙ Customize System (${esc(schema.name)})</button>
                 </div>
@@ -412,6 +418,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             container.querySelectorAll('[data-rst]').forEach(b => b.addEventListener('click', () => { rpgSubTab = b.dataset.rst; render(); }));
             container.querySelector('.gf-open-sheet-ed').addEventListener('click', () => openSheetEditor({ runtime }));
             container.querySelector('.gf-open-char-creator').addEventListener('click', () => openCharacterCreatorModal(runtime));
+            container.querySelector('.gf-open-char-lib-rpg').addEventListener('click', () => openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) }));
             container.querySelector('.gf-open-skill-codex').addEventListener('click', () => openClassCodexModal(runtime, { initialTab: 'skills' }));
             container.querySelector('.gf-open-ruleset-ed').addEventListener('click', () => {
                 openRulesetBuilder({
@@ -430,7 +437,11 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             if (rpgSubTab === 'sheet') {
                 sub.innerHTML = `
                     <div class="gf-card">
-                        <div class="gf-card-title">${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${esc(pc.className || 'Warrior')}</span></div>
+                        <div class="gf-card-title">
+                            <span>${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'Warrior')}</span></span>
+                            <button type="button" class="gf-btn-xs gf-save-pc-lib" title="Save PC to Global Character Library">📚 Save PC</button>
+                        </div>
+                        ${pc.bio ? `<div class="gf-muted-sm" style="margin-bottom:4px;">${esc(String(pc.bio).slice(0, 140))}</div>` : ''}
                         <div class="gf-kv"><span>HP · Willpower</span><strong>${pc.hp ?? 25}/${pc.maxHp ?? 25} · ${pc.willpower ?? 20}/${pc.maxWillpower ?? 20}</strong></div>
                         <div class="gf-kv"><span>${esc(schema.defenseLabel || 'AC')} (Base/Total)</span><strong>${derived.baseAc} / ${derived.totalAc}</strong></div>
                         ${sec.hitDice && pc.hitDice ? `<div class="gf-kv"><span>Hit Dice</span><span>${esc(pc.hitDice.die)} (${pc.hitDice.cur}/${pc.hitDice.max})</span></div>` : ''}
@@ -461,6 +472,10 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                         return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
                     }).join('')}</div>` : ''}
                 `;
+                sub.querySelector('.gf-save-pc-lib')?.addEventListener('click', () => {
+                    const csState = runtime.store.getState('classSystem')?.state;
+                    openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(pc, { includeBuildSnapshot: true, rulesetId: schema.id, classState: csState }), { hasBuildSnapshot: true });
+                });
                 sub.querySelector('.gf-levelup-btn')?.addEventListener('click', () => {
                     runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: {} }, summary: 'Applied Class Level-Up' });
                     if (cfg.modules?.classSystem) {
@@ -494,10 +509,17 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 `;
             } else if (rpgSubTab === 'party') {
                 sub.innerHTML = `
+                    <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-party-add-lib">📚 Add from Character Library</button></div>
                     <div class="gf-section-label">Active Party (${party.length})</div>
                     ${party.length ? party.map(([k, m]) => `
                         <div class="gf-card">
-                            <div class="gf-card-title">${esc(m.name)} (${esc(m.className)}) <button type="button" class="gf-btn-xs gf-bench-btn" data-k="${k}">Bench</button></div>
+                            <div class="gf-card-title">
+                                <span>${esc(m.name)} (${m.species ? `${esc(m.species)} ` : ''}${esc(m.className)})</span>
+                                <div class="gf-chips" style="margin:0;">
+                                    <button type="button" class="gf-btn-xs gf-party-save-lib" data-k="${k}">📚 Save</button>
+                                    <button type="button" class="gf-btn-xs gf-bench-btn" data-k="${k}">Bench</button>
+                                </div>
+                            </div>
                             <div class="gf-kv"><span>HP / WP</span><span>${m.hp}/${m.maxHp} · ${m.willpower}/${m.maxWillpower}</span></div>
                         </div>
                     `).join('') : '<div class="gf-empty">Solo adventuring.</div>'}
@@ -505,6 +527,11 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                         <div class="gf-kv"><span>${esc(m.name)}</span><button type="button" class="gf-btn-xs gf-unbench-btn" data-k="${k}">Unbench</button></div>
                     `).join('') : ''}
                 `;
+                sub.querySelector('.gf-party-add-lib')?.addEventListener('click', () => openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) }));
+                sub.querySelectorAll('.gf-party-save-lib').forEach(b => b.addEventListener('click', () => {
+                    const m = state?.party?.[b.dataset.k];
+                    if (m) openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(m, { includeBuildSnapshot: true, rulesetId: schema.id }), { hasBuildSnapshot: true });
+                }));
                 sub.querySelectorAll('.gf-bench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { benchKey: b.dataset.k }, summary: 'Benched party member' })));
                 sub.querySelectorAll('.gf-unbench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { unbenchKey: b.dataset.k }, summary: 'Unbenched party member' })));
             } else {

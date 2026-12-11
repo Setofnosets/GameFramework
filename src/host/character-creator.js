@@ -3,8 +3,17 @@
  * Falls back cleanly to rich genre-tuned deterministic templates when offline or LLM fails.
  */
 
-import { sendLlmRequest } from './st.js';
+import { sendLlmRequest, activateSillyTavernPersona } from './st.js';
 import { parseClerkResponse } from '../modules/clerk-protocol.js';
+import {
+    libraryRecordToSheetUnit,
+    stCardToDraftInput,
+    stPersonaToDraftInput,
+    extractCharacterFromSheetUnit,
+    libraryRecordToNpcRecord,
+} from '../core/entities/character-library.js';
+import { saveCharacterToLibrary } from './character-library.js';
+import { buildFallbackRaceCard, slugifyRace } from '../core/class-system/races.js';
 
 export const CREATOR_GENRES = ['fantasy', 'modern', 'scifi', 'horror', 'isekai'];
 
@@ -118,12 +127,13 @@ function buildStatsForLevel(level = 1, schema = null) {
         CHA: 10 + bonus,
     };
 
-    if (schema && Array.isArray(schema.stats) && schema.stats.length) {
+    const list = schema?.attributes || schema?.stats;
+    if (Array.isArray(list) && list.length) {
         const mapped = {};
-        for (const st of schema.stats) {
+        for (const st of list) {
             const key = typeof st === 'string' ? st : (st?.id || st?.key || st?.name);
             if (!key) continue;
-            mapped[key] = base[key.toUpperCase()] ?? (10 + bonus);
+            mapped[key] = base[key.toUpperCase()] ?? (typeof st === 'object' ? Number(st.default ?? 10) + bonus : 10 + bonus);
         }
         return mapped;
     }
@@ -132,10 +142,20 @@ function buildStatsForLevel(level = 1, schema = null) {
 
 export function buildDeterministicCharacter({
     name = '',
+    species = '',
+    className = '',
     genre = 'fantasy',
     archetype = '',
     level = 1,
     gearTier = 'starter',
+    age = '',
+    sex = '',
+    orientation = '',
+    appearance = '',
+    personality = '',
+    bio = '',
+    portrait = '',
+    libraryId = '',
     schema = null,
 } = {}) {
     const safeGenre = CREATOR_GENRES.includes(genre) ? genre : 'fantasy';
@@ -144,18 +164,31 @@ export function buildDeterministicCharacter({
     const tier = ['starter', 'standard', 'veteran'].includes(gearTier) ? gearTier : 'starter';
     const hpMax = 20 + lvl * 8;
     const mpMax = 10 + lvl * 5;
+    const stats = buildStatsForLevel(lvl, schema);
 
     return {
         name: String(name || tpl.defaultName).trim(),
+        species: String(species || '').trim(),
         genre: safeGenre,
         archetype: String(archetype || tpl.archetype).trim(),
-        className: tpl.className,
+        className: String(className || archetype || tpl.className).trim(),
         level: lvl,
         gearTier: tier,
         hp: { current: hpMax, max: hpMax },
         mp: { current: mpMax, max: mpMax },
-        stats: buildStatsForLevel(lvl, schema),
-        bio: tpl.bio,
+        maxHp: hpMax,
+        willpower: mpMax,
+        maxWillpower: mpMax,
+        stats,
+        attributes: { ...stats },
+        age: String(age || '').trim(),
+        sex: String(sex || '').trim(),
+        orientation: String(orientation || '').trim(),
+        appearance: String(appearance || '').trim(),
+        personality: String(personality || '').trim(),
+        bio: String(bio || tpl.bio).trim(),
+        portrait: String(portrait || '').trim(),
+        libraryId: String(libraryId || '').trim(),
         gear: [...(tpl.gearByTier[tier] || tpl.gearByTier.starter)],
         traits: [...tpl.traits],
         abilities: [...tpl.abilities],
@@ -247,4 +280,371 @@ export function buildQuickStartCampaign({ genre = 'fantasy', schema = null } = {
         },
         openingHook: `You stand at ${tpl.world.location} (${tpl.world.time}, ${tpl.world.weather}). Immediate threat: ${tpl.world.threat}.`,
     };
+}
+
+/**
+ * Builds an editable PC/Party draft from any of the 4 sources:
+ * 'scratch' | 'library' | 'st_card' | 'st_persona', in either 'as_is' (zero LLM) or 'fit_story' (AI with fallback).
+ */
+export async function buildCharacterDraftFromSource({
+    sourceType = 'scratch',
+    sourceData = {},
+    mode = 'as_is',
+    genre = 'fantasy',
+    level = 1,
+    gearTier = 'starter',
+    schema = null,
+    worldContext = '',
+    recentText = '',
+    profileId = '',
+    maxTokens = 1800,
+} = {}) {
+    let baseDraft;
+    let fromStPersona = false;
+
+    if (sourceType === 'library') {
+        const unit = libraryRecordToSheetUnit(sourceData, { schema, levelOverride: sourceData.buildSnapshot ? null : level, useSnapshot: true });
+        baseDraft = {
+            ...unit,
+            hp: { current: unit.hp, max: unit.maxHp },
+            mp: { current: unit.willpower, max: unit.maxWillpower },
+            stats: { ...unit.attributes },
+            source: 'library_as_is',
+            sourceType,
+        };
+    } else if (sourceType === 'st_card') {
+        const inp = stCardToDraftInput(sourceData);
+        baseDraft = {
+            ...buildDeterministicCharacter({
+                name: inp.name,
+                bio: inp.background,
+                personality: inp.personality,
+                appearance: inp.appearance,
+                portrait: inp.portrait,
+                genre,
+                level,
+                gearTier,
+                schema,
+            }),
+            source: 'st_card_as_is',
+            sourceType,
+        };
+    } else if (sourceType === 'st_persona') {
+        const inp = stPersonaToDraftInput(sourceData);
+        fromStPersona = true;
+        baseDraft = {
+            ...buildDeterministicCharacter({
+                name: inp.name,
+                bio: inp.background,
+                genre,
+                level,
+                gearTier,
+                schema,
+            }),
+            source: 'st_persona_as_is',
+            sourceType,
+            fromStPersona: true,
+        };
+    } else {
+        baseDraft = {
+            ...buildDeterministicCharacter({ ...sourceData, genre, level, gearTier, schema }),
+            source: 'scratch_as_is',
+            sourceType: 'scratch',
+        };
+    }
+
+    if (mode !== 'fit_story' || typeof sendLlmRequest !== 'function') {
+        return { ...baseDraft, fromStPersona };
+    }
+
+    try {
+        const attrKeys = Object.keys(baseDraft.attributes || baseDraft.stats || { STR: 10, DEX: 10, CON: 10, INT: 10, WIS: 10, CHA: 10 });
+        const raw = await sendLlmRequest({
+            profileId,
+            maxTokens,
+            messages: [
+                {
+                    role: 'system',
+                    content: `You are the GameFramework Character Adapter. Adapt this character naturally into the active campaign setting and ruleset. Return ONLY valid JSON: { "name": "...", "species": "...", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }`,
+                },
+                {
+                    role: 'user',
+                    content: [
+                        `Source (${sourceType}): ${baseDraft.name}`,
+                        baseDraft.species ? `Species: ${baseDraft.species}` : '',
+                        baseDraft.className ? `Class/Role: ${baseDraft.className}` : '',
+                        `Target Level: ${baseDraft.level} | Gear Tier: ${gearTier}`,
+                        baseDraft.bio ? `Bio/Description:\n${baseDraft.bio.slice(0, 1800)}` : '',
+                        baseDraft.personality ? `Personality:\n${baseDraft.personality.slice(0, 600)}` : '',
+                        worldContext ? `Current World:\n${worldContext.slice(0, 800)}` : '',
+                        recentText ? `Recent Story:\n${recentText.slice(0, 1000)}` : '',
+                    ].filter(Boolean).join('\n\n'),
+                },
+            ],
+        });
+        const parsed = parseClerkResponse(raw);
+        if (parsed.ok && parsed.updates && typeof parsed.updates === 'object') {
+            const u = parsed.updates;
+            const mergedAttrs = (u.attributes && typeof u.attributes === 'object')
+                ? { ...(baseDraft.attributes || baseDraft.stats), ...u.attributes }
+                : (baseDraft.attributes || baseDraft.stats);
+            return {
+                ...baseDraft,
+                name: String(u.name || baseDraft.name).trim(),
+                species: String(u.species ?? baseDraft.species ?? '').trim(),
+                className: String(u.className || baseDraft.className).trim(),
+                bio: String(u.bio || baseDraft.bio || '').trim(),
+                appearance: String(u.appearance ?? baseDraft.appearance ?? '').trim(),
+                personality: String(u.personality ?? baseDraft.personality ?? '').trim(),
+                attributes: mergedAttrs,
+                stats: mergedAttrs,
+                gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : baseDraft.gear,
+                traits: Array.isArray(u.traits) && u.traits.length ? u.traits.map(String) : baseDraft.traits,
+                abilities: Array.isArray(u.abilities) && u.abilities.length ? u.abilities.map(String) : baseDraft.abilities,
+                source: 'ai_adapted',
+                fromStPersona,
+            };
+        }
+    } catch { /* fallback to deterministic draft */ }
+
+    return { ...baseDraft, fromStPersona };
+}
+
+export async function adaptLibraryNpcWithAi({
+    record,
+    worldContext = '',
+    recentText = '',
+    profileId = '',
+    maxTokens = 1400,
+} = {}) {
+    const base = libraryRecordToNpcRecord(record);
+    if (typeof sendLlmRequest !== 'function') return { npc: base, source: 'deterministic' };
+    try {
+        const raw = await sendLlmRequest({
+            profileId,
+            maxTokens,
+            messages: [
+                {
+                    role: 'system',
+                    content: 'You are the GameFramework NPC Adapter. Fit this NPC naturally into the current story setting while preserving their core identity. Return ONLY valid JSON: { "role": "...", "whereToFind": "...", "appearance": "...", "background": "...", "personality": "...", "agenda": "..." }',
+                },
+                {
+                    role: 'user',
+                    content: [
+                        `NPC: ${base.name}`,
+                        base.role ? `Role: ${base.role}` : '',
+                        base.appearance ? `Appearance: ${base.appearance}` : '',
+                        base.background ? `Background: ${base.background}` : '',
+                        base.personality ? `Personality: ${base.personality}` : '',
+                        worldContext ? `World:\n${worldContext.slice(0, 800)}` : '',
+                        recentText ? `Recent Story:\n${recentText.slice(0, 1000)}` : '',
+                    ].filter(Boolean).join('\n\n'),
+                },
+            ],
+        });
+        const parsed = parseClerkResponse(raw);
+        if (parsed.ok && parsed.updates && typeof parsed.updates === 'object') {
+            const u = parsed.updates;
+            return {
+                npc: {
+                    ...base,
+                    role: String(u.role || base.role),
+                    whereToFind: String(u.whereToFind || base.whereToFind),
+                    appearance: String(u.appearance || base.appearance),
+                    background: String(u.background || base.background),
+                    personality: String(u.personality || base.personality),
+                    agenda: String(u.agenda || base.agenda),
+                },
+                source: 'ai',
+            };
+        }
+    } catch { /* fallback below */ }
+    return { npc: base, source: 'deterministic' };
+}
+
+/**
+ * Commits an edited character draft to rpgSheet (PC or Party), classSystem (class + race + companion),
+ * economy (starting gear), optional Global Character Library, and optional ST Persona sync.
+ */
+export async function commitCharacterDraftToRuntime(runtime, draft, {
+    target = 'pc',
+    seedClassSystem = true,
+    seedEconomyGear = true,
+    syncStPersona = false,
+    preservePersonaDesc = false,
+    saveToLibrary = false,
+    overwriteLibraryId = '',
+} = {}) {
+    if (!runtime?.store || !draft) return { ok: false, error: 'Missing runtime or draft' };
+    const cfg = runtime.getConfig?.() || {};
+    const store = runtime.store;
+    const maxHp = Number(draft.maxHp ?? draft.hp?.max ?? draft.hp ?? 25);
+    const curHp = Number(draft.hp?.current ?? draft.hp ?? maxHp);
+    const maxWp = Number(draft.maxWillpower ?? draft.mp?.max ?? draft.willpower ?? 20);
+    const curWp = Number(draft.willpower ?? draft.mp?.current ?? maxWp);
+    const attributes = draft.attributes || draft.stats || {};
+    const traits = (draft.traits || []).map(t => typeof t === 'string' ? { name: t, category: 'Trait', description: '', effect: '' } : t);
+    const abilities = (draft.abilities || []).map(a => typeof a === 'string' ? { name: a, category: 'Active', description: '', effect: '' } : a);
+
+    let libraryId = String(draft.libraryId || '');
+    if (saveToLibrary) {
+        try {
+            const libRec = extractCharacterFromSheetUnit({
+                ...draft,
+                hp: curHp,
+                maxHp,
+                willpower: curWp,
+                maxWillpower: maxWp,
+                attributes,
+                traits,
+                abilities,
+            }, {
+                includeBuildSnapshot: true,
+                rulesetId: cfg.rpg?.rulesetId || 'dnd_lite',
+            });
+            const saved = await saveCharacterToLibrary(libRec, { overwriteId: overwriteLibraryId || '' });
+            if (saved?.id) libraryId = saved.id;
+        } catch { /* non-fatal */ }
+    }
+
+    if (target === 'party') {
+        store.recordUserEdit('rpgSheet', {
+            delta: {
+                partyAdd: [{
+                    name: draft.name || 'Ally',
+                    species: draft.species || '',
+                    age: draft.age || '',
+                    sex: draft.sex || '',
+                    orientation: draft.orientation || '',
+                    appearance: draft.appearance || '',
+                    personality: draft.personality || '',
+                    bio: draft.bio || '',
+                    voice: draft.voice || '',
+                    imageTags: draft.imageTags || '',
+                    portrait: draft.portrait || '',
+                    libraryId,
+                    className: draft.className || 'Companion',
+                    level: Number(draft.level || 1),
+                    hp: curHp,
+                    maxHp,
+                    willpower: curWp,
+                    maxWillpower: maxWp,
+                    ac: Number(draft.ac ?? 12),
+                    atkBonus: Number(draft.atkBonus ?? 3),
+                    damage: String(draft.damage || '1d6+2'),
+                    attributes,
+                    saves: draft.saves || {},
+                    skills: draft.skills || [],
+                    traits,
+                    abilities,
+                    cantrips: draft.cantrips || [],
+                    spellSlots: draft.spellSlots || {},
+                }],
+            },
+            summary: `Added party member ${draft.name}`,
+        });
+
+        if (seedClassSystem && cfg.modules?.classSystem && cfg.classSystem?.trackCompanions) {
+            const rpgNow = store.getState('rpgSheet');
+            store.recordUserEdit('classSystem', {
+                delta: { syncPartyCompanions: Object.values(rpgNow?.party || {}) },
+                summary: `Synced companion ${draft.name} to Class System`,
+            });
+            if (draft.species && cfg.classSystem?.racesEnabled) {
+                const sk = store.getState('skills');
+                if (!sk?.races?.[slugifyRace(draft.species)]) {
+                    store.recordUserEdit('skills', {
+                        delta: { upsertRace: buildFallbackRaceCard(draft.species, runtime.getActiveSchema?.()) },
+                        summary: `Seeded race ${draft.species}`,
+                    });
+                }
+            }
+        }
+        runtime.refreshAllUi?.();
+        return { ok: true, target: 'party', libraryId };
+    }
+
+    // Target === 'pc'
+    store.recordUserEdit('rpgSheet', {
+        delta: {
+            pc: {
+                name: draft.name || 'Hero',
+                species: draft.species || '',
+                age: draft.age || '',
+                sex: draft.sex || '',
+                orientation: draft.orientation || '',
+                appearance: draft.appearance || '',
+                personality: draft.personality || '',
+                bio: draft.bio || '',
+                voice: draft.voice || '',
+                imageTags: draft.imageTags || '',
+                portrait: draft.portrait || '',
+                libraryId,
+                className: draft.className || 'Adventurer',
+                level: Number(draft.level || 1),
+                hp: curHp,
+                maxHp,
+                willpower: curWp,
+                maxWillpower: maxWp,
+                attributes,
+                ...(draft.saves ? { saves: draft.saves } : {}),
+                ...(Array.isArray(draft.skills) && draft.skills.length ? { skills: draft.skills } : {}),
+                traits,
+                abilities,
+                ...(Array.isArray(draft.gear) ? { gear: draft.gear } : {}),
+            },
+        },
+        summary: `Character Creator: ${draft.name}`,
+    });
+
+    if (draft.worldSeed) {
+        store.recordUserEdit('world', {
+            delta: draft.worldSeed,
+            summary: `Quick Start World: ${draft.worldSeed.location || 'Start'}`,
+        });
+    }
+
+    if (seedClassSystem && cfg.modules?.classSystem) {
+        if (draft.className) {
+            store.recordUserEdit('classSystem', {
+                delta: { transition: { targetName: draft.className, kind: 'base' } },
+                summary: `Seeded class ${draft.className}`,
+            });
+        }
+        if (draft.species && cfg.classSystem?.racesEnabled) {
+            const sk = store.getState('skills');
+            if (!sk?.races?.[slugifyRace(draft.species)]) {
+                store.recordUserEdit('skills', {
+                    delta: { upsertRace: buildFallbackRaceCard(draft.species, runtime.getActiveSchema?.()) },
+                    summary: `Seeded race ${draft.species}`,
+                });
+            }
+            store.recordUserEdit('classSystem', {
+                delta: { raceAction: { type: 'setRace', raceName: draft.species } },
+                summary: `Seeded race ${draft.species}`,
+            });
+        }
+        runtime.syncClassToRpgSheet?.();
+    }
+
+    if (seedEconomyGear && cfg.modules?.economy && Array.isArray(draft.gear) && draft.gear.length) {
+        store.recordUserEdit('economy', {
+            delta: {
+                addItems: draft.gear.map(g => (typeof g === 'string'
+                    ? { name: g, category: 'gear', rarity: 'Common', qty: 1, value: 10 }
+                    : g)),
+            },
+            summary: `Seeded ${draft.gear.length} starting gear item(s)`,
+        });
+    }
+
+    if (syncStPersona && draft.name) {
+        await activateSillyTavernPersona(draft.name, {
+            preserveExistingDescription: Boolean(preservePersonaDesc || draft.fromStPersona),
+            lockToChat: true,
+        }).catch(() => {});
+    }
+
+    runtime.refreshAllUi?.();
+    return { ok: true, target: 'pc', libraryId };
 }

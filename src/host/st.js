@@ -118,6 +118,33 @@ export async function sendLlmRequest({ profileId = '', messages = [], maxTokens 
 }
 
 /**
+ * Lists SillyTavern character cards (preserving exact avatar filename for lazy hydration).
+ */
+export function listCharacterCards() {
+    const ctx = getContext();
+    const chars = Array.isArray(ctx?.characters) ? ctx.characters : [];
+    return chars
+        .filter(c => c && typeof c === 'object' && c.name)
+        .map(c => {
+            const data = c.data && typeof c.data === 'object' ? c.data : {};
+            const desc = String(c.description || data.description || '');
+            const pers = String(c.personality || data.personality || '');
+            const avatar = typeof c.avatar === 'string' ? c.avatar : '';
+            const shallow = Boolean(c.shallow === true || (!desc && !pers && avatar && avatar !== 'none'));
+            return {
+                name: String(c.name || data.name || '').trim(),
+                avatar,
+                description: desc,
+                personality: pers,
+                scenario: String(c.scenario || data.scenario || ''),
+                first_mes: String(c.first_mes || data.first_mes || ''),
+                creator_notes: String(c.creator_notes || data.creator_notes || ''),
+                shallow,
+            };
+        });
+}
+
+/**
  * Hydrates a shallow/lazy-loaded character card on demand via POST /api/characters/get.
  */
 export async function hydrateCharacterCard(avatarUrl) {
@@ -145,6 +172,99 @@ export async function hydrateCharacterCard(avatarUrl) {
         };
     } catch {
         return null;
+    }
+}
+
+/**
+ * Lists saved SillyTavern personas safely (returns [] outside ST).
+ */
+export async function listSillyTavernPersonas() {
+    try {
+        const [{ user_avatar }, { power_user }] = await Promise.all([
+            import('../../../../../personas.js'),
+            import('../../../../../power-user.js'),
+        ]);
+        const personas = power_user?.personas || {};
+        const descs = power_user?.persona_descriptions || {};
+        return Object.entries(personas).map(([avatarId, name]) => ({
+            avatarId,
+            name: String(name || '').trim(),
+            description: String(descs[avatarId]?.description ?? (user_avatar === avatarId ? power_user.persona_description : '') ?? '').trim(),
+            isActive: avatarId === user_avatar,
+        })).filter(p => p.name || p.description);
+    } catch {
+        return [];
+    }
+}
+
+export async function getActiveSillyTavernPersona() {
+    const all = await listSillyTavernPersonas();
+    return all.find(p => p.isActive) || null;
+}
+
+/**
+ * Finds or creates a SillyTavern persona, activates it, and optionally locks it to the chat.
+ * Preserves existing description when `preserveExistingDescription` is true.
+ */
+export async function activateSillyTavernPersona(name, { preserveExistingDescription = false, lockToChat = true } = {}) {
+    const trimmed = String(name || '').replace(/['"\\]/g, '').trim();
+    if (!trimmed) return { ok: false, error: 'Missing persona name' };
+    try {
+        const [
+            { initPersona, setUserAvatar, getUserAvatars, setPersonaDescription, user_avatar, persona_description_positions },
+            { findPersona },
+            { power_user },
+        ] = await Promise.all([
+            import('../../../../../personas.js'),
+            import('../../../../../utils.js'),
+            import('../../../../../power-user.js'),
+        ]);
+
+        const existing = typeof findPersona === 'function'
+            ? findPersona({ name: trimmed, preferCurrentPersona: preserveExistingDescription, quiet: true })
+            : null;
+
+        let avatarId;
+        if (existing?.avatar) {
+            avatarId = existing.avatar;
+            const storedDesc = power_user.persona_descriptions?.[avatarId]?.description
+                ?? (user_avatar === avatarId ? power_user.persona_description : '');
+            const nextDesc = preserveExistingDescription ? String(storedDesc || '') : '';
+            if (!power_user.persona_descriptions) power_user.persona_descriptions = {};
+            if (!power_user.persona_descriptions[avatarId]) {
+                power_user.persona_descriptions[avatarId] = {
+                    description: nextDesc,
+                    position: persona_description_positions?.IN_PROMPT ?? 0,
+                    depth: 4,
+                    role: 0,
+                    lorebook: '',
+                    connections: [],
+                    title: '',
+                };
+            } else {
+                power_user.persona_descriptions[avatarId].description = nextDesc;
+            }
+            if (user_avatar === avatarId) power_user.persona_description = nextDesc;
+        } else {
+            avatarId = `${Date.now()}-${trimmed.replace(/[^a-zA-Z0-9]/g, '') || 'pc'}.png`;
+            if (typeof initPersona === 'function') {
+                await initPersona(avatarId, trimmed, '', '');
+            }
+        }
+
+        if (typeof setUserAvatar === 'function') await setUserAvatar(avatarId);
+        if (typeof setPersonaDescription === 'function') setPersonaDescription();
+        if (typeof getUserAvatars === 'function') await getUserAvatars(true, avatarId).catch(() => {});
+
+        if (lockToChat) {
+            const ctx = getContext();
+            if (typeof ctx?.executeSlashCommandsWithOptions === 'function') {
+                await ctx.executeSlashCommandsWithOptions('/persona-lock').catch(() => {});
+            }
+        }
+        return { ok: true, avatarId };
+    } catch (err) {
+        return { ok: false, error: String(err?.message || err) };
     }
 }
 

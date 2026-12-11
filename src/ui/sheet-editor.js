@@ -30,6 +30,16 @@ export function openSheetEditor({ runtime }) {
         if (!nameEl) return;
         unit.name = nameEl.value.trim() || 'Hero';
         unit.className = backdrop.querySelector('#se-class')?.value.trim() || 'Warrior';
+        const spEl = backdrop.querySelector('#se-species');
+        if (spEl) unit.species = spEl.value.trim();
+        const bioEl = backdrop.querySelector('#se-bio');
+        if (bioEl) unit.bio = bioEl.value.trim();
+        const appEl = backdrop.querySelector('#se-appearance');
+        if (appEl) unit.appearance = appEl.value.trim();
+        const persEl = backdrop.querySelector('#se-personality');
+        if (persEl) unit.personality = persEl.value.trim();
+        const portEl = backdrop.querySelector('#se-portrait');
+        if (portEl) unit.portrait = portEl.value.trim();
         unit.hp = Number(backdrop.querySelector('#se-hp')?.value) || 0;
         unit.maxHp = Math.max(1, Number(backdrop.querySelector('#se-maxhp')?.value) || 25);
         unit.willpower = Number(backdrop.querySelector('#se-wp')?.value) || 0;
@@ -78,9 +88,16 @@ export function openSheetEditor({ runtime }) {
                     <div class="gf-form-grid">
                         <div class="gf-form-row"><label>Name</label><input id="se-name" class="gf-input" value="${esc(pc.name || '')}" /></div>
                         <div class="gf-form-row"><label>Class</label><input id="se-class" class="gf-input" value="${esc(pc.className || '')}" /></div>
+                        <div class="gf-form-row"><label>Species / Race</label><input id="se-species" class="gf-input" value="${esc(pc.species || '')}" placeholder="e.g. High Elf, Human..." /></div>
+                        <div class="gf-form-row"><label>Portrait URL</label><input id="se-portrait" class="gf-input" value="${esc(pc.portrait || '')}" placeholder="https:// or /characters/..." /></div>
                         <div class="gf-form-row"><label>HP / Max HP</label><div class="gf-form-inline"><input id="se-hp" type="number" class="gf-input" value="${pc.hp ?? 25}" /><input id="se-maxhp" type="number" class="gf-input" value="${pc.maxHp ?? 25}" /></div></div>
                         <div class="gf-form-row"><label>Willpower / Max</label><div class="gf-form-inline"><input id="se-wp" type="number" class="gf-input" value="${pc.willpower ?? 20}" /><input id="se-maxwp" type="number" class="gf-input" value="${pc.maxWillpower ?? 20}" /></div></div>
                     </div>
+                    <div class="gf-form-grid" style="margin-top:6px;">
+                        <div class="gf-form-row"><label>Appearance</label><input id="se-appearance" class="gf-input" value="${esc(pc.appearance || '')}" /></div>
+                        <div class="gf-form-row"><label>Personality</label><input id="se-personality" class="gf-input" value="${esc(pc.personality || '')}" /></div>
+                    </div>
+                    <div class="gf-form-row" style="margin-top:4px;"><label>Bio / Background</label><textarea id="se-bio" class="gf-input" rows="2">${esc(pc.bio || '')}</textarea></div>
 
                     <div class="gf-section-label">Attributes (${esc(schema.name)} · ${esc(schema.modifierMode)})</div>
                     <div class="gf-stat-grid">

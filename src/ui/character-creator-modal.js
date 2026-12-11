@@ -6,7 +6,16 @@ import {
     CREATOR_GENRES,
     generateCharacterWithAi,
     buildQuickStartCampaign,
+    buildCharacterDraftFromSource,
+    commitCharacterDraftToRuntime,
 } from '../host/character-creator.js';
+import {
+    listCharacterCards,
+    hydrateCharacterCard,
+    listSillyTavernPersonas,
+} from '../host/st.js';
+import { listLibraryCharacters } from '../host/character-library.js';
+import { openCharacterLibraryModal } from './character-library-modal.js';
 import {
     CARTRIDGE_GROUPS,
     exportCartridge,
@@ -52,100 +61,298 @@ function createModalShell(title) {
     return { overlay, dialog, body: dialog.querySelector('.gf-modal-body'), close };
 }
 
-export function openCharacterCreatorModal(runtime = {}) {
+export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scratch', initialRecord = null } = {}) {
     const { body, close } = createModalShell('Character Creator & Quick Start');
+    const cfg = runtime.getConfig?.() || {};
+    let sourceTab = initialSource; // 'scratch' | 'library' | 'st_card' | 'st_persona'
     let draft = null;
+    let statusMsg = '';
+    let stCards = listCharacterCards();
+    let stPersonas = [];
+    let selectedPersonaId = '';
+    let searchFilter = '';
 
-    const genreOptions = CREATOR_GENRES.map(g => `<option value="${esc(g)}">${esc(g.toUpperCase())}</option>`).join('');
+    listSillyTavernPersonas().then(list => {
+        stPersonas = list || [];
+        const active = stPersonas.find(p => p.isActive) || stPersonas[0];
+        selectedPersonaId = active?.avatarId || '';
+        if (sourceTab === 'st_persona') render();
+    }).catch(() => {});
 
-    body.innerHTML = `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
-            <label>Genre<br/><select class="gf-input gf-cc-genre" style="width:100%;">${genreOptions}</select></label>
-            <label>Name<br/><input type="text" class="gf-input gf-cc-name" placeholder="Optional name..." style="width:100%;" /></label>
-            <label>Archetype<br/><input type="text" class="gf-input gf-cc-archetype" placeholder="e.g. Spellblade, Fixer..." style="width:100%;" /></label>
-            <label>Level<br/><input type="number" class="gf-input gf-cc-level" min="1" max="20" value="1" style="width:100%;" /></label>
-            <label style="grid-column:1 / -1;">Gear Tier<br/>
-                <select class="gf-input gf-cc-gear" style="width:100%;">
-                    <option value="starter">Starter</option>
-                    <option value="standard">Standard</option>
-                    <option value="veteran">Veteran</option>
-                </select>
-            </label>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-            <button type="button" class="gf-btn gf-cc-ai">✨ Generate with AI</button>
-            <button type="button" class="gf-btn gf-cc-quick">⚡ Instant Action Quick Start</button>
-            <button type="button" class="gf-btn gf-cc-apply" disabled>Apply to Sheet &amp; Class System</button>
-        </div>
-        <div class="gf-cc-status gf-muted-sm" style="margin-bottom:8px;"></div>
-        <pre class="gf-cc-preview" style="background:rgba(0,0,0,0.3);padding:8px;border-radius:6px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;">No character generated yet.</pre>
-    `;
-
-    const statusEl = body.querySelector('.gf-cc-status');
-    const previewEl = body.querySelector('.gf-cc-preview');
-    const applyBtn = body.querySelector('.gf-cc-apply');
-
-    function renderDraft(pc, worldSeed = null) {
-        draft = { pc, worldSeed };
-        applyBtn.disabled = false;
-        previewEl.textContent = JSON.stringify(worldSeed ? { pc, world: worldSeed } : pc, null, 2);
+    async function loadInitialRecord() {
+        if (initialRecord && initialSource === 'library') {
+            draft = await buildCharacterDraftFromSource({
+                sourceType: 'library',
+                sourceData: initialRecord,
+                mode: 'as_is',
+                schema: runtime.getActiveSchema?.(),
+            });
+            statusMsg = `Loaded "${draft.name}" from Character Library (As-Is). Edit below or click Fit into Story.`;
+            render();
+        }
     }
 
-    body.querySelector('.gf-cc-ai')?.addEventListener('click', async () => {
-        statusEl.textContent = 'Generating character...';
-        const cfg = runtime.getConfig?.() || {};
-        const pc = await generateCharacterWithAi({
-            genre: body.querySelector('.gf-cc-genre')?.value || 'fantasy',
-            name: body.querySelector('.gf-cc-name')?.value || '',
-            archetype: body.querySelector('.gf-cc-archetype')?.value || '',
-            level: Number(body.querySelector('.gf-cc-level')?.value || 1),
-            gearTier: body.querySelector('.gf-cc-gear')?.value || 'starter',
-            profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
-            maxTokens: cfg.workers?.maxTokens || 1600,
+    function readDraftFromPreviewInputs() {
+        if (!draft) return null;
+        const next = { ...draft };
+        next.name = body.querySelector('#gf-cc-prev-name')?.value.trim() || next.name;
+        next.species = body.querySelector('#gf-cc-prev-species')?.value.trim() || '';
+        next.className = body.querySelector('#gf-cc-prev-class')?.value.trim() || next.className;
+        next.level = Math.max(1, Math.min(20, Number(body.querySelector('#gf-cc-prev-level')?.value || next.level || 1)));
+        next.bio = body.querySelector('#gf-cc-prev-bio')?.value.trim() || '';
+        next.appearance = body.querySelector('#gf-cc-prev-app')?.value.trim() || '';
+        next.personality = body.querySelector('#gf-cc-prev-pers')?.value.trim() || '';
+        const gearRaw = body.querySelector('#gf-cc-prev-gear')?.value;
+        if (gearRaw !== undefined) next.gear = gearRaw.split(',').map(s => s.trim()).filter(Boolean);
+        const attrs = { ...(next.attributes || next.stats || {}) };
+        body.querySelectorAll('.gf-cc-prev-attr').forEach(inp => {
+            attrs[inp.dataset.id] = Number(inp.value) || 10;
         });
-        statusEl.textContent = `Generated ${pc.name} (${pc.className}, Lv.${pc.level}) [${pc.source}]`;
-        renderDraft(pc, null);
-    });
+        next.attributes = attrs;
+        next.stats = attrs;
+        return next;
+    }
 
-    body.querySelector('.gf-cc-quick')?.addEventListener('click', () => {
-        const genre = body.querySelector('.gf-cc-genre')?.value || 'fantasy';
-        const campaign = buildQuickStartCampaign({ genre });
-        statusEl.textContent = `Quick Start ready: ${campaign.pc.name} @ ${campaign.world.location}`;
-        renderDraft(campaign.pc, campaign.world);
-    });
+    function render() {
+        const genreOptions = CREATOR_GENRES.map(g => `<option value="${esc(g)}">${esc(g.toUpperCase())}</option>`).join('');
+        const libChars = listLibraryCharacters();
+        const filteredLib = searchFilter
+            ? libChars.filter(c => `${c.name} ${c.species} ${c.role}`.toLowerCase().includes(searchFilter.toLowerCase()))
+            : libChars;
+        const filteredCards = searchFilter
+            ? stCards.filter(c => c.name.toLowerCase().includes(searchFilter.toLowerCase()))
+            : stCards;
+        const activePersona = stPersonas.find(p => p.avatarId === selectedPersonaId) || stPersonas[0] || null;
 
-    applyBtn?.addEventListener('click', () => {
-        if (!draft?.pc) return;
-        const pc = draft.pc;
-        const store = runtime.store;
-        if (store?.recordUserEdit) {
-            store.recordUserEdit('rpg', {
-                delta: {
-                    pc: {
-                        name: pc.name,
-                        className: pc.className,
-                        level: pc.level,
-                        bio: pc.bio,
-                        hp: pc.hp,
-                        mp: pc.mp,
-                        stats: pc.stats,
-                        traits: pc.traits,
-                        abilities: pc.abilities,
-                    },
-                },
-                summary: `Character Creator: ${pc.name}`,
-            });
-            if (draft.worldSeed) {
-                store.recordUserEdit('world', {
-                    delta: draft.worldSeed,
-                    summary: `Quick Start World: ${draft.worldSeed.location}`,
-                });
-            }
+        let sourceHtml = '';
+        if (sourceTab === 'scratch') {
+            sourceHtml = `
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                    <label>Genre<br/><select class="gf-input gf-cc-genre" style="width:100%;">${genreOptions}</select></label>
+                    <label>Name<br/><input type="text" class="gf-input gf-cc-name" placeholder="Optional name..." style="width:100%;" /></label>
+                    <label>Species / Race<br/><input type="text" class="gf-input gf-cc-species" placeholder="e.g. High Elf, Human..." style="width:100%;" /></label>
+                    <label>Class / Archetype<br/><input type="text" class="gf-input gf-cc-archetype" placeholder="e.g. Spellblade, Fixer..." style="width:100%;" /></label>
+                    <label>Level<br/><input type="number" class="gf-input gf-cc-level" min="1" max="20" value="1" style="width:100%;" /></label>
+                    <label>Gear Tier<br/>
+                        <select class="gf-input gf-cc-gear" style="width:100%;">
+                            <option value="starter">Starter</option>
+                            <option value="standard">Standard</option>
+                            <option value="veteran">Veteran</option>
+                        </select>
+                    </label>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                    <button type="button" class="gf-btn gf-cc-ai">✨ Generate with AI</button>
+                    <button type="button" class="gf-btn gf-cc-quick">⚡ Instant Action Quick Start</button>
+                    <button type="button" class="gf-btn gf-cc-det">📝 Deterministic Draft</button>
+                </div>
+            `;
+        } else if (sourceTab === 'library') {
+            sourceHtml = `
+                <div style="display:flex;gap:6px;margin-bottom:8px;">
+                    <input class="gf-input gf-cc-search" placeholder="🔍 Search Character Library..." value="${esc(searchFilter)}" style="flex:1;" />
+                    <button type="button" class="gf-btn-xs gf-cc-open-lib">📚 Full Library Manager</button>
+                </div>
+                <div style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
+                    ${filteredLib.length ? filteredLib.map(c => `
+                        <div class="gf-card" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                            <div style="min-width:0;"><strong>${esc(c.name)}</strong> ${c.species ? `<span class="gf-badge">${esc(c.species)}</span>` : ''} ${c.buildSnapshot ? `<span class="gf-badge">Lv.${c.buildSnapshot.level} ${esc(c.buildSnapshot.className)}</span>` : ''}</div>
+                            <div class="gf-chips" style="margin:0;">
+                                <button type="button" class="gf-btn-xs gf-cc-lib-asis" data-id="${esc(c.id)}">📋 As-Is</button>
+                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-lib-ai" data-id="${esc(c.id)}">🤖 Fit Story</button>
+                            </div>
+                        </div>
+                    `).join('') : '<div class="gf-muted-sm">No characters in Global Library yet.</div>'}
+                </div>
+            `;
+        } else if (sourceTab === 'st_card') {
+            sourceHtml = `
+                <div style="display:flex;gap:6px;margin-bottom:8px;">
+                    <input class="gf-input gf-cc-search" placeholder="🔍 Search SillyTavern Character Cards..." value="${esc(searchFilter)}" style="flex:1;" />
+                </div>
+                <div style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
+                    ${filteredCards.length ? filteredCards.slice(0, 25).map((c, idx) => `
+                        <div class="gf-card" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(c.name)}</strong> ${c.shallow ? '<span class="gf-badge">Lazy</span>' : ''}</div>
+                            <div class="gf-chips" style="margin:0;">
+                                <button type="button" class="gf-btn-xs gf-cc-card-asis" data-idx="${idx}">📋 As-Is</button>
+                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-card-ai" data-idx="${idx}">🤖 Fit Story</button>
+                            </div>
+                        </div>
+                    `).join('') : '<div class="gf-muted-sm">No SillyTavern character cards detected.</div>'}
+                </div>
+            `;
+        } else if (sourceTab === 'st_persona') {
+            sourceHtml = `
+                <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;">
+                    ${stPersonas.length ? `
+                        <label>Choose SillyTavern Persona<br/>
+                            <select class="gf-input gf-cc-persona-sel" style="width:100%;">
+                                ${stPersonas.map(p => `<option value="${esc(p.avatarId)}" ${p.avatarId === selectedPersonaId ? 'selected' : ''}>${esc(p.name || p.avatarId)}${p.isActive ? ' (Active)' : ''}</option>`).join('')}
+                            </select>
+                        </label>
+                        <div class="gf-muted-sm" style="background:rgba(0,0,0,0.25);padding:6px 8px;border-radius:6px;max-height:80px;overflow:auto;">${esc(activePersona?.description || '(No persona description set)')}</div>
+                        <div style="display:flex;gap:8px;">
+                            <button type="button" class="gf-btn gf-cc-pers-asis">📋 Use As-Is</button>
+                            <button type="button" class="gf-btn gf-btn-primary gf-cc-pers-ai">🤖 Fit into Story (AI)</button>
+                        </div>
+                    ` : '<div class="gf-muted-sm">No SillyTavern personas detected in this session.</div>'}
+                </div>
+            `;
         }
-        runtime.onUpdated?.();
-        close();
-    });
 
+        const previewHtml = draft ? `
+            <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-top:8px;">
+                <div class="gf-card-title"><strong>✎ Review &amp; Edit Draft (${esc(draft.source || 'draft')})</strong></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                    <label>Name<input id="gf-cc-prev-name" class="gf-input" value="${esc(draft.name || '')}" /></label>
+                    <label>Species / Race<input id="gf-cc-prev-species" class="gf-input" value="${esc(draft.species || '')}" /></label>
+                    <label>Class<input id="gf-cc-prev-class" class="gf-input" value="${esc(draft.className || '')}" /></label>
+                    <label>Level<input id="gf-cc-prev-level" type="number" min="1" max="20" class="gf-input" value="${draft.level || 1}" /></label>
+                    <label style="grid-column:span 2;">Appearance<input id="gf-cc-prev-app" class="gf-input" value="${esc(draft.appearance || '')}" /></label>
+                    <label style="grid-column:span 2;">Personality<input id="gf-cc-prev-pers" class="gf-input" value="${esc(draft.personality || '')}" /></label>
+                    <label style="grid-column:span 2;">Bio / Background<textarea id="gf-cc-prev-bio" class="gf-input" rows="2">${esc(draft.bio || '')}</textarea></label>
+                    <label style="grid-column:span 2;">Starting Gear (comma-separated)<input id="gf-cc-prev-gear" class="gf-input" value="${esc((draft.gear || []).map(g => typeof g === 'string' ? g : g.name).join(', '))}" /></label>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                    ${Object.entries(draft.attributes || draft.stats || {}).map(([k, v]) => `
+                        <label class="gf-muted-sm">${esc(k)} <input type="number" class="gf-input gf-cc-prev-attr" data-id="${esc(k)}" value="${Number(v) || 10}" style="width:54px;" /></label>
+                    `).join('')}
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">
+                    ${cfg.modules?.classSystem ? '<label class="gf-toggle-row"><input id="gf-cc-opt-cs" type="checkbox" checked /><span>Seed Class System (and Race if enabled)</span></label>' : ''}
+                    ${cfg.modules?.economy ? '<label class="gf-toggle-row"><input id="gf-cc-opt-eco" type="checkbox" checked /><span>Add starting gear to Inventory / Economy</span></label>' : ''}
+                    <label class="gf-toggle-row"><input id="gf-cc-opt-lib" type="checkbox" /><span>Save finished character to Global Character Library</span></label>
+                    <label class="gf-toggle-row"><input id="gf-cc-opt-persona" type="checkbox" /><span>Sync &amp; Lock SillyTavern Persona (name-only; preserves description if built from Persona)</span></label>
+                </div>
+                <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                    <button type="button" class="gf-btn gf-btn-primary gf-cc-apply">✔ Apply as Active PC</button>
+                </div>
+            </div>
+        ` : '<div class="gf-muted-sm" style="margin-top:8px;">Pick a source above to generate or load a draft for review.</div>';
+
+        body.innerHTML = `
+            <div class="gf-subtabs" style="margin-bottom:10px;">
+                <button type="button" class="gf-btn-xs ${sourceTab === 'scratch' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="scratch">✨ Scratch</button>
+                <button type="button" class="gf-btn-xs ${sourceTab === 'library' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="library">📚 Library (${libChars.length})</button>
+                <button type="button" class="gf-btn-xs ${sourceTab === 'st_card' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="st_card">🃏 ST Cards (${stCards.length})</button>
+                <button type="button" class="gf-btn-xs ${sourceTab === 'st_persona' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="st_persona">🎭 ST Persona</button>
+            </div>
+            ${sourceHtml}
+            ${statusMsg ? `<div class="gf-cc-status gf-muted-sm" style="margin:6px 0;color:var(--gf-accent,#7c8cff);">${esc(statusMsg)}</div>` : ''}
+            ${previewHtml}
+        `;
+
+        body.querySelectorAll('.gf-cc-tab').forEach(b => b.addEventListener('click', () => { sourceTab = b.dataset.tab; render(); }));
+        body.querySelector('.gf-cc-search')?.addEventListener('input', e => { searchFilter = e.target.value; render(); });
+        body.querySelector('.gf-cc-open-lib')?.addEventListener('click', () => {
+            close();
+            openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) });
+        });
+
+        const getAiOpts = () => ({
+            schema: runtime.getActiveSchema?.(),
+            worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
+            profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+            maxTokens: cfg.workers?.maxTokens || 1800,
+        });
+
+        body.querySelector('.gf-cc-ai')?.addEventListener('click', async () => {
+            statusMsg = 'Generating character with AI...';
+            render();
+            const pc = await generateCharacterWithAi({
+                genre: body.querySelector('.gf-cc-genre')?.value || 'fantasy',
+                name: body.querySelector('.gf-cc-name')?.value || '',
+                archetype: body.querySelector('.gf-cc-archetype')?.value || '',
+                level: Number(body.querySelector('.gf-cc-level')?.value || 1),
+                gearTier: body.querySelector('.gf-cc-gear')?.value || 'starter',
+                ...getAiOpts(),
+            });
+            pc.species = body.querySelector('.gf-cc-species')?.value.trim() || pc.species || '';
+            draft = pc;
+            statusMsg = `Generated ${pc.name} (${pc.className}, Lv.${pc.level}) [${pc.source}]`;
+            render();
+        });
+        body.querySelector('.gf-cc-quick')?.addEventListener('click', () => {
+            const genre = body.querySelector('.gf-cc-genre')?.value || 'fantasy';
+            const campaign = buildQuickStartCampaign({ genre, schema: runtime.getActiveSchema?.() });
+            draft = { ...campaign.pc, worldSeed: campaign.world };
+            statusMsg = `Quick Start ready: ${campaign.pc.name} @ ${campaign.world.location}`;
+            render();
+        });
+        body.querySelector('.gf-cc-det')?.addEventListener('click', async () => {
+            draft = await buildCharacterDraftFromSource({
+                sourceType: 'scratch',
+                sourceData: {
+                    name: body.querySelector('.gf-cc-name')?.value || '',
+                    species: body.querySelector('.gf-cc-species')?.value || '',
+                    archetype: body.querySelector('.gf-cc-archetype')?.value || '',
+                },
+                mode: 'as_is',
+                genre: body.querySelector('.gf-cc-genre')?.value || 'fantasy',
+                level: Number(body.querySelector('.gf-cc-level')?.value || 1),
+                gearTier: body.querySelector('.gf-cc-gear')?.value || 'starter',
+                schema: runtime.getActiveSchema?.(),
+            });
+            statusMsg = `Built deterministic draft for ${draft.name}.`;
+            render();
+        });
+
+        body.querySelectorAll('.gf-cc-lib-asis, .gf-cc-lib-ai').forEach(b => b.addEventListener('click', async () => {
+            const rec = libChars.find(c => c.id === b.dataset.id);
+            if (!rec) return;
+            const mode = b.classList.contains('gf-cc-lib-ai') ? 'fit_story' : 'as_is';
+            statusMsg = mode === 'fit_story' ? `Adapting "${rec.name}" to current story...` : `Loading "${rec.name}" As-Is...`;
+            render();
+            draft = await buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, ...getAiOpts() });
+            statusMsg = `Draft ready: ${draft.name} [${draft.source}]`;
+            render();
+        }));
+
+        body.querySelectorAll('.gf-cc-card-asis, .gf-cc-card-ai').forEach(b => b.addEventListener('click', async () => {
+            let card = filteredCards[Number(b.dataset.idx)];
+            if (!card) return;
+            const mode = b.classList.contains('gf-cc-card-ai') ? 'fit_story' : 'as_is';
+            statusMsg = `Loading SillyTavern Card "${card.name}"...`;
+            render();
+            if (card.shallow && card.avatar) {
+                const full = await hydrateCharacterCard(card.avatar);
+                if (full) card = full;
+            }
+            draft = await buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, ...getAiOpts() });
+            statusMsg = `Draft ready from ST Card: ${draft.name} [${draft.source}]`;
+            render();
+        }));
+
+        body.querySelector('.gf-cc-persona-sel')?.addEventListener('change', e => { selectedPersonaId = e.target.value; render(); });
+        body.querySelectorAll('.gf-cc-pers-asis, .gf-cc-pers-ai').forEach(b => b.addEventListener('click', async () => {
+            if (!activePersona) return;
+            const mode = b.classList.contains('gf-cc-pers-ai') ? 'fit_story' : 'as_is';
+            statusMsg = mode === 'fit_story' ? `Adapting Persona "${activePersona.name}"...` : `Loading Persona "${activePersona.name}" As-Is...`;
+            render();
+            draft = await buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, ...getAiOpts() });
+            statusMsg = `Draft ready from ST Persona: ${draft.name} [${draft.source}]`;
+            render();
+        }));
+
+        body.querySelector('.gf-cc-apply')?.addEventListener('click', async () => {
+            const finalDraft = readDraftFromPreviewInputs();
+            if (!finalDraft) return;
+            await commitCharacterDraftToRuntime(runtime, finalDraft, {
+                target: 'pc',
+                seedClassSystem: Boolean(body.querySelector('#gf-cc-opt-cs')?.checked ?? true),
+                seedEconomyGear: Boolean(body.querySelector('#gf-cc-opt-eco')?.checked ?? true),
+                saveToLibrary: Boolean(body.querySelector('#gf-cc-opt-lib')?.checked),
+                syncStPersona: Boolean(body.querySelector('#gf-cc-opt-persona')?.checked),
+                preservePersonaDesc: Boolean(finalDraft.fromStPersona),
+            });
+            runtime.onUpdated?.();
+            close();
+        });
+    }
+
+    render();
+    void loadInitialRecord();
     return { close };
 }
 

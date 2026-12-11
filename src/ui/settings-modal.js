@@ -19,6 +19,7 @@ import { openRulesetBuilder } from './ruleset-builder.js';
 import { openClassCodexModal } from './class-codex.js';
 import { openPromptLogModal, openWorldStateEditor, openBondsEditor, openNotebookEditor, openNpcBankEditor, openCustomTrackerEditor } from './tracker-editors.js';
 import { openCharacterCreatorModal, openCartridgeModal } from './character-creator-modal.js';
+import { openCharacterLibraryModal } from './character-library-modal.js';
 import { listConnectionProfiles, getContext } from '../host/st.js';
 import {
     updateScopedConfig,
@@ -490,6 +491,7 @@ export function createSettingsModalController(runtime) {
                     <button type="button" id="gf-open-codex-s" class="gf-btn">📜 Open Class Codex</button>
                     <button type="button" id="gf-open-skill-codex-s" class="gf-btn">⚡ Open Skill Codex</button>
                     <button type="button" id="gf-open-cc-s" class="gf-btn">✨ Character Creator</button>
+                    <button type="button" id="gf-open-lib-s" class="gf-btn">📚 Character Library</button>
                     <button type="button" id="gf-open-cart-s" class="gf-btn">📦 Game Cartridges</button>
                 </div>
                 <div class="gf-section-label">Dynamic Class System Options</div>
@@ -499,6 +501,12 @@ export function createSettingsModalController(runtime) {
                     <label class="gf-toggle-row"><input id="gf-cs-sandbox" type="checkbox" ${cfg.classSystem?.sandboxBypass ? 'checked' : ''} /><span>Sandbox Bypass (Override Gates)</span></label>
                     <label class="gf-toggle-row"><input id="gf-cs-widget" type="checkbox" ${cfg.classSystem?.floatingWidget ? 'checked' : ''} /><span>Show Floating Class Mini-Widget</span></label>
                     <label class="gf-toggle-row"><input id="gf-cs-inline" type="checkbox" ${cfg.classSystem?.parseInlineAnnotations ? 'checked' : ''} /><span>Also Parse Inline *(Class ...)* Annotations</span></label>
+                    <label class="gf-toggle-row"><input id="gf-cs-comp" type="checkbox" ${cfg.classSystem?.trackCompanions ? 'checked' : ''} /><span>Track Party Companion &amp; NPC Classes (Opt-In)</span></label>
+                    <label class="gf-toggle-row"><input id="gf-cs-races" type="checkbox" ${cfg.classSystem?.racesEnabled ? 'checked' : ''} /><span>Enable Race &amp; Species Registry (Opt-In)</span></label>
+                </div>
+                <div id="gf-cs-race-sub" class="gf-mod-grid" style="${cfg.classSystem?.racesEnabled ? '' : 'display:none;'}margin-left:14px;border-left:2px solid rgba(255,255,255,0.12);padding-left:10px;">
+                    <label class="gf-toggle-row"><input id="gf-cs-race-evo" type="checkbox" ${cfg.classSystem?.raceEvolutionsEnabled ? 'checked' : ''} /><span>Enable Racial Evolutions &amp; Lineage Ambitions</span></label>
+                    <label class="gf-toggle-row"><input id="gf-cs-race-forms" type="checkbox" ${cfg.classSystem?.transformationsEnabled ? 'checked' : ''} /><span>Enable Transformations &amp; Alternate Forms</span></label>
                 </div>
                 <div class="gf-form-row">
                     <label>Class Mastery Speed Multiplier</label>
@@ -532,12 +540,21 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-open-codex-s').addEventListener('click', () => openClassCodexModal(runtime, { initialTab: 'classes' }));
             body.querySelector('#gf-open-skill-codex-s').addEventListener('click', () => openClassCodexModal(runtime, { initialTab: 'skills' }));
             body.querySelector('#gf-open-cc-s').addEventListener('click', () => openCharacterCreatorModal(runtime));
+            body.querySelector('#gf-open-lib-s')?.addEventListener('click', () => openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) }));
             body.querySelector('#gf-open-cart-s').addEventListener('click', () => openCartridgeModal(runtime));
             body.querySelector('#gf-cs-cap').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), requireCapstone: e.target.checked }; }));
             body.querySelector('#gf-cs-lewd').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), allowLewdClasses: e.target.checked }; }));
             body.querySelector('#gf-cs-sandbox').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), sandboxBypass: e.target.checked }; }));
             body.querySelector('#gf-cs-widget').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), floatingWidget: e.target.checked }; }));
             body.querySelector('#gf-cs-inline').addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), parseInlineAnnotations: e.target.checked }; }));
+            body.querySelector('#gf-cs-comp')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), trackCompanions: e.target.checked }; }));
+            body.querySelector('#gf-cs-races')?.addEventListener('change', e => {
+                mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), racesEnabled: e.target.checked }; });
+                const sub = body.querySelector('#gf-cs-race-sub');
+                if (sub) sub.style.display = e.target.checked ? '' : 'none';
+            });
+            body.querySelector('#gf-cs-race-evo')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), raceEvolutionsEnabled: e.target.checked }; }));
+            body.querySelector('#gf-cs-race-forms')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), transformationsEnabled: e.target.checked }; }));
             body.querySelector('#gf-cs-speed')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), masterySpeed: Number(e.target.value) || 1 }; }));
             return;
         }
