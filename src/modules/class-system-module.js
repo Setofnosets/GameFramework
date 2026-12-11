@@ -21,6 +21,7 @@ import {
     closeAmbitionHook,
     removeAmbitionHook,
     unlockReclaimClass,
+    pruneUnusedPastStarterClasses,
 } from '../core/class-system/engine.js';
 import {
     setCharacterRace,
@@ -39,33 +40,37 @@ import {
 } from '../core/class-system/races.js';
 import { CLASS_MASTERY_TICK_AMOUNTS } from '../core/class-system/constants.js';
 
+/** Adds a class card's promotion seeds to a character's roster (once each). */
+function seedPromotions(holder, classId, card) {
+    if (!holder || !card?.promotionSeeds?.length) return;
+    holder.roster = holder.roster || { promotions: [], hybrids: [], discoverables: [] };
+    holder.roster.promotions = holder.roster.promotions || [];
+    for (const seed of card.promotionSeeds) {
+        const sid = slugifyClass(seed.name);
+        if (holder.roster.promotions.some(p => slugifyClass(p.name) === sid)) continue;
+        holder.roster.promotions.push({
+            id: `prom_${sid}`,
+            name: seed.name,
+            classId: sid,
+            kind: 'promotion',
+            condition: seed.condition || '',
+            brief: seed.brief || '',
+            status: 'available',
+            fromClassId: classId,
+        });
+    }
+}
+
 export const classSystemModule = {
     id: 'classSystem',
     label: 'Dynamic Class System',
 
     empty() {
-        const init = createEmptyClassState('Warrior');
-        const card = buildFallbackClassCard(init.activeClassName);
-        if (Array.isArray(card.promotionSeeds) && card.promotionSeeds.length) {
-            init.roster.promotions = card.promotionSeeds.map(seed => {
-                const sid = slugifyClass(seed.name);
-                return {
-                    id: `prom_${sid}`,
-                    name: seed.name,
-                    classId: sid,
-                    kind: 'promotion',
-                    condition: seed.condition || '',
-                    brief: seed.brief || '',
-                    status: 'available',
-                    fromClassId: init.activeClassId,
-                };
-            });
-        }
+        // Nobody starts with a class: the PC's class is seeded from the sheet / creator,
+        // companions' from their own sheets or the story.
         return {
-            state: init,
-            codex: {
-                [init.activeClassId]: card,
-            },
+            state: createEmptyClassState(''),
+            codex: {},
             lastToasts: [],
         };
     },
@@ -90,6 +95,9 @@ export const classSystemModule = {
         const forms = ctx.forms || {};
         root.appliedNarrativeMsgIds = Array.isArray(root.appliedNarrativeMsgIds) ? root.appliedNarrativeMsgIds : [];
         root.state.companions = root.state.companions || {};
+        // Old chats: drop the unused placeholder Warrior left behind as an unlocked past class.
+        pruneUnusedPastStarterClasses(root.state);
+        for (const comp of Object.values(root.state.companions)) if (comp) pruneUnusedPastStarterClasses(comp);
 
         const getTarget = () => (delta.targetCompanionId && root.state.companions[delta.targetCompanionId])
             ? root.state.companions[delta.targetCompanionId]
@@ -105,24 +113,9 @@ export const classSystemModule = {
         if (delta.upsertCard && delta.upsertCard.name) {
             const id = delta.upsertCard.id || slugifyClass(delta.upsertCard.name);
             root.codex[id] = mergeClassCardData(root.codex[id], { ...delta.upsertCard, id }, { force: Boolean(delta.force) });
-            // Seed promotion paths if this is the active class
-            if (id === root.state.activeClassId && root.codex[id]?.promotionSeeds?.length) {
-                root.state.roster.promotions = root.state.roster.promotions || [];
-                for (const seed of root.codex[id].promotionSeeds) {
-                    const sid = slugifyClass(seed.name);
-                    if (!root.state.roster.promotions.some(p => slugifyClass(p.name) === sid)) {
-                        root.state.roster.promotions.push({
-                            id: `prom_${sid}`,
-                            name: seed.name,
-                            classId: sid,
-                            kind: 'promotion',
-                            condition: seed.condition || '',
-                            brief: seed.brief || '',
-                            status: 'available',
-                            fromClassId: id,
-                        });
-                    }
-                }
+            // Seed promotion paths for every character whose active class this is
+            for (const holder of [root.state, ...Object.values(root.state.companions || {})]) {
+                if (holder && holder.activeClassId === id) seedPromotions(holder, id, root.codex[id]);
             }
             applied.push(`Saved class card: ${delta.upsertCard.name}`);
         }
@@ -200,8 +193,9 @@ export const classSystemModule = {
             const res = transitionClass(getTarget(), { ...delta.transition, codex: root.codex });
             setTarget(res.state);
             toasts.push(...(res.toasts || []));
-            if (!root.codex[res.state.activeClassId]) {
+            if (res.state.activeClassId && !root.codex[res.state.activeClassId]) {
                 root.codex[res.state.activeClassId] = buildFallbackClassCard(res.state.activeClassName, ctx.schema);
+                seedPromotions(getTarget(), res.state.activeClassId, root.codex[res.state.activeClassId]);
             }
             applied.push(`Transition -> ${res.state.activeClassName}`);
         }
@@ -213,8 +207,8 @@ export const classSystemModule = {
         }
 
         if (delta.completeCapstone) {
-            const res = completeCapstoneTrial(root.state);
-            root.state = res.state;
+            const res = completeCapstoneTrial(getTarget());
+            setTarget(res.state);
             toasts.push(...res.toasts);
             applied.push(`Capstone completed`);
         }

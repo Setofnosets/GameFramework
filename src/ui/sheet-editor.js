@@ -29,7 +29,7 @@ export function openSheetEditor({ runtime }) {
         const nameEl = backdrop.querySelector('#se-name');
         if (!nameEl) return;
         unit.name = nameEl.value.trim() || 'Hero';
-        unit.className = backdrop.querySelector('#se-class')?.value.trim() || 'Warrior';
+        unit.className = backdrop.querySelector('#se-class')?.value.trim() || '';
         const spEl = backdrop.querySelector('#se-species');
         if (spEl) unit.species = spEl.value.trim();
         const bioEl = backdrop.querySelector('#se-bio');
@@ -191,11 +191,28 @@ export function openSheetEditor({ runtime }) {
         }));
         backdrop.querySelector('.gf-se-save').addEventListener('click', () => {
             syncInputsToUnit(getActiveUnit());
+            const before = activeKey === 'pc' ? rpg?.pc : rpg?.party?.[activeKey];
+            const unit = getActiveUnit();
+            const classChanged = String(unit.className || '').trim() !== String(before?.className || '').trim();
             if (activeKey === 'pc') {
                 runtime.store.recordUserEdit('rpgSheet', { delta: { pc: draftPc }, summary: `Edited ${draftPc.name}'s sheet` });
             } else {
                 const member = draftParty[activeKey];
                 runtime.store.recordUserEdit('rpgSheet', { delta: { partyAdd: [member] }, summary: `Edited party member ${member.name}` });
+            }
+            // A class typed on the sheet becomes that character's class in the Class System.
+            const cfg = runtime.getConfig?.() || {};
+            if (classChanged && unit.className && cfg.modules?.classSystem) {
+                const cs = runtime.store.getState('classSystem')?.state;
+                const comp = activeKey === 'pc' ? null : Object.values(cs?.companions || {})
+                    .find(c => String(c?.name || '').toLowerCase().trim() === String(unit.name || '').toLowerCase().trim());
+                if (activeKey === 'pc' || comp) {
+                    runtime.store.recordUserEdit('classSystem', {
+                        delta: { ...(comp ? { targetCompanionId: comp.id } : {}), transition: { targetName: unit.className, kind: 'base' } },
+                        summary: `Class set on sheet: ${unit.className}`,
+                    });
+                }
+                runtime.syncClassToRpgSheet?.();
             }
             backdrop.remove();
         });

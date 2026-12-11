@@ -1,0 +1,141 @@
+/**
+ * Picks a class for a generated character from whatever context is available
+ * (bio, personality, an explicit "Class:" line, the campaign's own custom classes)
+ * instead of always falling back to the genre's showcase class.
+ * Pure JS, no DOM or SillyTavern dependencies.
+ */
+
+/** Per-genre starter kits. The first kit of each genre is its Quick Start showcase class. */
+export const CLASS_KITS = {
+    fantasy: [
+        { className: 'Spellblade', archetype: 'Wandering Ruin-Delver', keywords: ['spellblade', 'spellsword', 'runeblade', 'battlemage', 'battle mage', 'magic knight', 'rune'], traits: ['Arcane Riposte', 'Keen Eye for Traps', 'Battlefield Poise'], abilities: ['Runic Slash', 'Aegis Ward', 'Second Wind'] },
+        { className: 'Arcanist', archetype: 'Tower-Trained Scholar', keywords: ['wizard', 'mage', 'sorcer*', 'arcane', 'spell', 'magic', 'tome', 'scholar', 'academy', 'enchant*', 'warlock', 'witch', 'mana'], traits: ['Arcane Insight', 'Bookish Memory', 'Mana Sense'], abilities: ['Arcane Bolt', 'Mage Shield', 'Detect Magic'] },
+        { className: 'Shadowblade', archetype: 'Rooftop Opportunist', keywords: ['thief', 'rogue', 'assassin', 'stealth', 'sneak', 'shadow', 'pickpocket', 'burglar', 'spy', 'cunning', 'dagger', 'smuggl*'], traits: ['Light Fingers', 'Silent Step', 'Street Smarts'], abilities: ['Backstab', 'Vanish', 'Pick Lock'] },
+        { className: 'Warden', archetype: 'Frontier Tracker', keywords: ['ranger', 'hunter', 'archer', 'bow', 'forest', 'wilds', 'woods', 'beast', 'tracker', 'scout', 'druid', 'nature', 'animal'], traits: ['Trailwise', 'Eagle Eye', 'Beast Empathy'], abilities: ['Aimed Shot', 'Hunter\'s Mark', 'Camouflage'] },
+        { className: 'Oathsworn', archetype: 'Temple Guardian', keywords: ['paladin', 'knight', 'holy', 'oath', 'faith', 'temple', 'priest', 'cleric', 'divine', 'god', 'church', 'crusad*', 'templar'], traits: ['Unbroken Oath', 'Radiant Resolve', 'Shield Discipline'], abilities: ['Smite', 'Lay on Hands', 'Rallying Cry'] },
+        { className: 'Sellsword', archetype: 'Battle-Scarred Mercenary', keywords: ['warrior', 'mercenary', 'soldier', 'fighter', 'brawl', 'barbarian', 'gladiator', 'axe', 'greatsword', 'veteran', 'muscle*', 'strong'], traits: ['Iron Constitution', 'Battle-Hardened', 'Intimidating Presence'], abilities: ['Cleave', 'Shield Bash', 'Second Wind'] },
+        { className: 'Troubadour', archetype: 'Silver-Tongued Wanderer', keywords: ['bard', 'music*', 'singer', 'singing', 'song', 'lute', 'perform*', 'charm', 'noble', 'diplomat', 'courtier', 'merchant', 'trader', 'flirt*'], traits: ['Silver Tongue', 'Crowd Reader', 'Well-Travelled'], abilities: ['Inspiring Tune', 'Captivate', 'Cutting Words'] },
+        { className: 'Hearthmender', archetype: 'Village Healer', keywords: ['healer', 'herb*', 'medic', 'nurse', 'apothecar*', 'alchem*', 'potion', 'caretak*', 'kind', 'gentle', 'maid', 'cook'], traits: ['Steady Hands', 'Herb Lore', 'Calming Presence'], abilities: ['Mend Wounds', 'Brew Remedy', 'Soothing Word'] },
+    ],
+    modern: [
+        { className: 'Field Investigator', archetype: 'Urban Fixer', keywords: ['detective', 'investigat*', 'cop', 'police', 'journalist', 'reporter', 'private eye', 'fixer'], traits: ['Streetwise', 'Cold Read', 'Quick Reflexes'], abilities: ['Tactical Assessment', 'Breach & Clear', 'Call in a Favor'] },
+        { className: 'Operator', archetype: 'Ex-Military Contractor', keywords: ['soldier', 'military', 'marine', 'mercenary', 'bodyguard', 'veteran', 'gun', 'sniper', 'fighter', 'boxer'], traits: ['Combat Drills', 'Situational Awareness', 'Hard to Kill'], abilities: ['Suppressing Fire', 'Tactical Reload', 'Close-Quarters Takedown'] },
+        { className: 'Netrunner', archetype: 'Basement Hacker', keywords: ['hacker', 'hack*', 'programmer', 'coder', 'computer', 'tech', 'engineer*', 'nerd', 'gamer', 'student'], traits: ['Code Fluent', 'Pattern Spotter', 'Night Owl'], abilities: ['Backdoor Access', 'Signal Trace', 'Remote Override'] },
+        { className: 'Face', archetype: 'Smooth Operator', keywords: ['charm', 'con artist', 'grifter', 'socialite', 'celebrity', 'idol', 'model', 'business', 'ceo', 'lawyer', 'politic*', 'flirt*', 'seduc*'], traits: ['Magnetic Charm', 'Poker Face', 'Well Connected'], abilities: ['Fast Talk', 'Read the Room', 'Leverage'] },
+        { className: 'Medic', archetype: 'Off-Shift Paramedic', keywords: ['doctor', 'nurse', 'medic', 'paramedic', 'surgeon', 'healer', 'caretak*', 'kind', 'gentle'], traits: ['Steady Hands', 'Triage Instinct', 'Calm Under Pressure'], abilities: ['Field Dressing', 'Adrenaline Shot', 'Diagnose'] },
+    ],
+    scifi: [
+        { className: 'Void Vanguard', archetype: 'Orbital Salvager', keywords: ['salvag*', 'spacer', 'void', 'zero-g', 'derelict'], traits: ['Zero-G Acrobat', 'Systems Overclock', 'Iron Nerves'], abilities: ['EMP Burst', 'Kinetic Barrier', 'Precision Thruster Dash'] },
+        { className: 'Pilot', archetype: 'Hotshot Flyboy', keywords: ['pilot', 'fly', 'ship', 'captain', 'navigator', 'racer', 'smuggl*'], traits: ['Ace Reflexes', 'Stellar Navigation', 'Reckless Nerve'], abilities: ['Evasive Maneuvers', 'Strafing Run', 'Hard Burn'] },
+        { className: 'Tech Specialist', archetype: 'Ship\'s Engineer', keywords: ['engineer*', 'mechanic*', 'hacker', 'tech', 'android', 'robot', 'scientist', 'drone'], traits: ['Jury-Rigger', 'Machine Whisperer', 'Analytical Mind'], abilities: ['Overload Circuit', 'Deploy Drone', 'Field Repair'] },
+        { className: 'Psion', archetype: 'Awakened Telepath', keywords: ['psychic', 'psion', 'telepath*', 'mind', 'esper', 'mystic', 'force', 'precog'], traits: ['Mind Shield', 'Empathic Link', 'Uncanny Foresight'], abilities: ['Psychic Lance', 'Telekinetic Shove', 'Mind Read'] },
+        { className: 'Marine', archetype: 'Colonial Trooper', keywords: ['marine', 'soldier', 'trooper', 'mercenary', 'bounty', 'hunter', 'warrior', 'gun', 'armor'], traits: ['Drop-Trained', 'Armor Discipline', 'Squad Tactics'], abilities: ['Suppressing Fire', 'Frag Toss', 'Shield Wall'] },
+    ],
+    horror: [
+        { className: 'Occult Archivist', archetype: 'Reluctant Survivor', keywords: ['occult', 'folklor*', 'librar*', 'archiv*', 'scholar', 'historian', 'professor', 'ritual', 'witch'], traits: ['Steady Pulse', 'Occult Lore', 'Quiet Footsteps'], abilities: ['Banish Shadow', 'Desperate Dodge', 'Read the Signs'] },
+        { className: 'Hunter', archetype: 'Monster Stalker', keywords: ['hunter', 'slayer', 'shotgun', 'gun', 'soldier', 'cop', 'police', 'veteran', 'vengeance'], traits: ['Grim Resolve', 'Trap Craft', 'Monster Lore'], abilities: ['Silver Round', 'Set Snare', 'Fearless Charge'] },
+        { className: 'Medium', archetype: 'Haunted Sensitive', keywords: ['medium', 'psychic', 'ghost', 'spirit', 'seance', 'haunt', 'vision', 'dream', 'cursed'], traits: ['Spirit Sight', 'Uncanny Intuition', 'Restless Sleep'], abilities: ['Commune', 'Ward Circle', 'Exorcise'] },
+        { className: 'Survivor', archetype: 'Wrong Place, Wrong Time', keywords: ['student', 'teen', 'nurse', 'doctor', 'janitor', 'worker', 'mechanic*', 'ordinary', 'mother', 'father'], traits: ['Quick Thinking', 'Adrenaline Surge', 'Hide in Plain Sight'], abilities: ['Improvised Weapon', 'Barricade', 'Run!'] },
+    ],
+    isekai: [
+        { className: 'Aether Sovereign', archetype: 'Otherworlder Prodigy', keywords: ['summoned', 'reincarnat*', 'otherworld', 'chosen', 'prodigy', 'cheat'], traits: ['Appraisal Eye', 'Rapid Growth', 'Mana Affinity'], abilities: ['Aether Slash', 'Skill Copy', 'Overdrive Aura'] },
+        { className: 'Sage', archetype: 'Overpowered Spellcaster', keywords: ['mage', 'wizard', 'magic', 'spell', 'sage', 'witch', 'mana', 'scholar'], traits: ['Infinite Mana Pool', 'Chant Skip', 'Library Mind'], abilities: ['Meteor', 'Barrier Dome', 'Teleport'] },
+        { className: 'Tamer', archetype: 'Monster Befriender', keywords: ['tamer', 'beast', 'monster', 'slime', 'familiar', 'animal', 'summon*', 'pet'], traits: ['Monster Affinity', 'Bond Link', 'Gentle Voice'], abilities: ['Tame', 'Pack Tactics', 'Summon Familiar'] },
+        { className: 'Blacksmith', archetype: 'Crafting Cheat', keywords: ['smith', 'craft*', 'forge', 'merchant', 'shop', 'cook', 'farmer', 'alchem*', 'slow life'], traits: ['Master Craftsman', 'Appraisal Eye', 'Haggler'], abilities: ['Forge Masterwork', 'Reinforce', 'Mass Production'] },
+        { className: 'Hero', archetype: 'Summoned Champion', keywords: ['hero', 'sword', 'knight', 'warrior', 'champion', 'demon lord', 'fighter'], traits: ['Hero\'s Blessing', 'Indomitable', 'Natural Leader'], abilities: ['Holy Sword Art', 'Rally', 'Limit Break'] },
+    ],
+};
+
+/** Class words that are kept as-is when they appear in a character's own text. */
+const COMMON_CLASS_WORDS = [
+    'paladin', 'rogue', 'ranger', 'cleric', 'wizard', 'sorcerer', 'sorceress', 'warlock', 'druid', 'bard', 'monk',
+    'barbarian', 'fighter', 'knight', 'assassin', 'thief', 'necromancer', 'priest', 'priestess', 'alchemist',
+    'samurai', 'ninja', 'witch', 'shaman', 'berserker', 'gunslinger', 'artificer', 'summoner', 'spellblade',
+    'mage', 'archer', 'hunter', 'healer', 'templar', 'inquisitor', 'oracle', 'enchanter', 'enchantress',
+    'illusionist', 'duelist', 'mercenary', 'gladiator', 'succubus', 'tamer', 'netrunner', 'pilot', 'medic',
+];
+
+function titleCase(s) {
+    return String(s || '').trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+function escapeRe(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hashString(s) {
+    let h = 0;
+    for (const ch of String(s || '')) h = ((h * 31) + ch.charCodeAt(0)) >>> 0;
+    return h;
+}
+
+/** Whole-word match (plurals allowed); a trailing `*` makes it a stem match ("sorcer*" hits sorcerer/sorcery). */
+function wordRe(word) {
+    const w = String(word).toLowerCase();
+    if (w.endsWith('*')) return new RegExp(`(^|[^a-z])${escapeRe(w.slice(0, -1))}`, 'i');
+    return new RegExp(`(^|[^a-z])${escapeRe(w)}(e?s)?([^a-z]|$)`, 'i');
+}
+
+/** An explicit "Class: X" / "Occupation: X" style field in a card or persona. */
+export function findExplicitClass(text = '') {
+    const m = String(text || '').match(/(?:^|\n|\.|;)\s*(?:class|job|role|occupation|profession|vocation)\s*[:=\-–]\s*([A-Za-z][A-Za-z' \-/]{1,40})/i);
+    if (!m) return '';
+    const val = m[1].split(/[\n,.;(]/)[0].trim().replace(/\s+/g, ' ');
+    if (!val || val.split(' ').length > 4) return '';
+    return titleCase(val);
+}
+
+function scoreKit(kit, lower) {
+    let score = 0;
+    for (const kw of kit.keywords || []) if (wordRe(kw).test(lower)) score++;
+    return score;
+}
+
+/**
+ * Chooses a class for a character.
+ * @param {object} opts
+ * @param {string} opts.text        Bio, personality, appearance, species… anything descriptive.
+ * @param {string} opts.genre       fantasy | modern | scifi | horror | isekai.
+ * @param {string[]} opts.knownClasses Class names already used in this campaign (custom classes included).
+ * @param {string} opts.seed        Stable value (usually the name) used to vary the pick when the text gives no hint.
+ * @returns {{ className: string, archetype: string, traits: string[], abilities: string[], reason: string }}
+ */
+export function inferClassFromContext({ text = '', genre = 'fantasy', knownClasses = [], seed = '' } = {}) {
+    const kits = CLASS_KITS[genre] || CLASS_KITS.fantasy;
+    const raw = String(text || '');
+    const lower = raw.toLowerCase();
+
+    // Best-matching starter kit (for archetype, traits and abilities).
+    let best = null;
+    let bestScore = 0;
+    for (const kit of kits) {
+        const s = scoreKit(kit, lower);
+        if (s > bestScore) { best = kit; bestScore = s; }
+    }
+    const kitFields = (kit) => kit
+        ? { archetype: kit.archetype, traits: [...kit.traits], abilities: [...kit.abilities] }
+        : { archetype: '', traits: [], abilities: [] };
+
+    const explicit = findExplicitClass(raw);
+    if (explicit) return { className: explicit, ...kitFields(best), reason: 'explicit' };
+
+    // Custom / campaign classes mentioned in the text win next, longest name first.
+    const known = [...new Set((knownClasses || []).map(n => String(n || '').trim()).filter(n => n.length > 2))]
+        .sort((a, b) => b.length - a.length);
+    for (const name of known) {
+        if (wordRe(name).test(lower)) return { className: name, ...kitFields(best), reason: 'known' };
+    }
+
+    for (const word of COMMON_CLASS_WORDS) {
+        if (wordRe(word).test(lower)) {
+            const kitHit = kits.find(k => k.className.toLowerCase() === word);
+            return { className: kitHit ? kitHit.className : titleCase(word), ...kitFields(kitHit || best), reason: 'class-word' };
+        }
+    }
+
+    if (best) return { className: best.className, ...kitFields(best), reason: 'keywords' };
+
+    // No hint at all: vary the pick by name instead of always handing out the showcase class.
+    const pick = kits[hashString(seed || raw) % kits.length];
+    return { className: pick.className, ...kitFields(pick), reason: 'genre' };
+}

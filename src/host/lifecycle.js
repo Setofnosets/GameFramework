@@ -51,7 +51,7 @@ import { scriptsModule } from '../modules/scripts-module.js';
 import { mapsModule } from '../modules/maps-module.js';
 import { classSystemModule } from '../modules/class-system-module.js';
 import { parseClassSystemAnnotations } from '../core/class-system/annotations.js';
-import { computeActiveClassLoadout } from '../core/class-system/engine.js';
+import { computeActiveClassLoadout, isUnusedStarterClass, isPlaceholderClassName, slugifyClass } from '../core/class-system/engine.js';
 import { getRuleset } from '../core/rulesets/rulesets.js';
 import {
     compileClassCard,
@@ -186,6 +186,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             // Off-screen NPC life: mark revealed events, then tick every N turns / X in-world hours.
             try { offscreenLife.markMet(); } catch (err) { console.warn('[GameFramework] Off-screen life:', err); }
             offscreenLife.maybeRun().catch(err => console.warn('[GameFramework] Off-screen life failed:', err));
+            // A class the Clerk wrote on a classless PC's sheet becomes their class.
+            try { reconcileClassWithSheet(); } catch (err) { console.warn('[GameFramework] Class seeding failed:', err); }
             // Races: species the Clerk recorded become races; Draft races compile in the background.
             raceDrafts.run();
         },
@@ -375,27 +377,74 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return getRuleset(cfg.rpg?.rulesetId, cfg.rpg?.customSchemas);
     }
 
+    /**
+     * The class system only knows the classes characters actually have. When the PC has no class
+     * there yet (or only the old unused placeholder), take the one written on the sheet.
+     */
+    function sheetClassToSeed() {
+        const cs = store.getState('classSystem');
+        const sheetClass = String(store.getState('rpgSheet')?.pc?.className || '').trim();
+        if (!cs?.state || isPlaceholderClassName(sheetClass)) return '';
+        if (slugifyClass(sheetClass) === cs.state.activeClassId) return '';
+        if (cs.state.activeClassId && !isUnusedStarterClass(cs.state)) return '';
+        return sheetClass;
+    }
+
+    function seedPcClassFromSheet() {
+        const sheetClass = sheetClassToSeed();
+        if (!sheetClass) return false;
+        store.recordUserEdit('classSystem', {
+            delta: { transition: { targetName: sheetClass, kind: 'base' } },
+            summary: `Class from sheet: ${sheetClass}`,
+        });
+        return true;
+    }
+
+    /** Seeds the PC's class from the sheet (chat load, after the Clerk) without touching anything else. */
+    function reconcileClassWithSheet() {
+        const cfg = getConfig();
+        if (!cfg.modules?.classSystem || !cfg.modules?.rpgSheet) return;
+        if (sheetClassToSeed()) syncClassToRpgSheet();
+    }
+
     function syncClassToRpgSheet() {
         const cfg = getConfig();
         if (!cfg.modules?.classSystem || !cfg.modules?.rpgSheet) return;
+        if (!store.getState('classSystem')?.state) return;
+        seedPcClassFromSheet();
         const cs = store.getState('classSystem');
-        if (!cs?.state) return;
         const rpg = store.getState('rpgSheet');
         const skReg = store.getState('skills') || {};
         const racesEnabled = Boolean(cfg.classSystem?.racesEnabled);
-        const loadout = computeActiveClassLoadout(cs.state, cs.codex, {
-            level: rpg?.pc?.level || 1,
+        const loadoutOpts = (level) => ({
+            level: level || 1,
             racesEnabled,
             races: skReg.races || {},
             forms: skReg.forms || {},
         });
-        const pcDelta = { syncClassLoadout: { loadout, activeClassName: cs.state.activeClassName } };
+        const loadout = computeActiveClassLoadout(cs.state, cs.codex, loadoutOpts(rpg?.pc?.level));
+        const pcDelta = { syncClassLoadout: { loadout, activeClassName: cs.state.activeClassName || '' } };
         if (racesEnabled && cs.state.raceName) {
             pcDelta.pc = { species: cs.state.raceName };
         }
+        // Tracked party companions get their own class / race / form loadout on their sheets.
+        const partyLoadouts = [];
+        if (cfg.classSystem?.trackCompanions) {
+            const comps = Object.values(cs.state.companions || {});
+            for (const [key, member] of Object.entries(rpg?.party || {})) {
+                const comp = comps.find(c => String(c?.name || '').toLowerCase().trim() === String(member?.name || '').toLowerCase().trim());
+                if (!comp) continue;
+                partyLoadouts.push({
+                    key,
+                    loadout: computeActiveClassLoadout(comp, cs.codex, loadoutOpts(member.level)),
+                    activeClassName: comp.activeClassName || '',
+                });
+            }
+        }
+        if (partyLoadouts.length) pcDelta.syncPartyLoadouts = partyLoadouts;
         store.recordUserEdit('rpgSheet', {
             delta: pcDelta,
-            summary: `Synced ${cs.state.activeClassName} loadout`,
+            summary: `Synced ${cs.state.activeClassName || 'class'} loadout`,
         });
         const registerBatch = [];
         for (const s of [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])]) {
@@ -409,8 +458,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 maxUses: s.maxUses ?? null,
                 source: 'compiler',
                 status: s.effect ? 'confirmed' : 'inferred',
-                owners: [{ type: 'class', name: cs.state.activeClassName }],
-                tags: [cs.state.activeClassName],
+                owners: [{ type: 'class', name: cs.state.activeClassName || 'Class' }],
+                tags: [cs.state.activeClassName || 'Class'],
             });
         }
         for (const s of loadout.racialSkills || []) {
@@ -750,6 +799,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 uiCallbacks.onDecorateAll?.();
                 refreshAllUi();
                 ensureActiveScriptsInitialized().catch(() => {});
+                try { reconcileClassWithSheet(); } catch (err) { console.warn('[GameFramework] Class seeding failed:', err); }
                 raceDrafts.run();
             }, 120);
         });

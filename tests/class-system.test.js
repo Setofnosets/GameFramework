@@ -99,8 +99,13 @@ describe('Dynamic Class System: Annotations, Mastery, Gating, Capstones & Bounde
         }
     });
 
-    it('seeds initial promotion paths in classSystemModule.empty() and merges discovered promotions', () => {
-        const init = classSystemModule.empty();
+    it('starts classless, seeds promotion paths once a class is set, and merges discovered promotions', () => {
+        const empty = classSystemModule.empty();
+        expect(empty.state.activeClassId).toBe('');
+        expect(empty.state.history).toEqual({});
+        expect(empty.codex).toEqual({});
+        const init = classSystemModule.apply(empty, { transition: { targetName: 'Warrior', kind: 'base' } }, {}).state;
+        expect(init.state.activeClassName).toBe('Warrior');
         expect(init.state.roster.promotions.length).toBeGreaterThanOrEqual(2);
         const merged = mergeDiscoveredOptions(init.state, {
             promotions: [{ name: 'Dragon Knight', condition: 'Master Warrior and slay a wyrm.' }],

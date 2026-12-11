@@ -566,9 +566,13 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 }));
             };
         } else {
-            const activeCard = codex[st.activeClassId] || buildFallbackClassCard(st.activeClassName, runtime.getActiveSchema());
-            const effectivePromotions = (st.roster?.promotions?.length)
-                ? st.roster.promotions
+            // The Classes tab shows the selected character (PC or companion): only what they actually have.
+            const who = subject;
+            const tgt = selectedCharId ? { targetCompanionId: selectedCharId } : {};
+            const hasClass = Boolean(who.activeClassId);
+            const activeCard = hasClass ? (codex[who.activeClassId] || buildFallbackClassCard(who.activeClassName, runtime.getActiveSchema())) : null;
+            const effectivePromotions = (who.roster?.promotions?.length)
+                ? who.roster.promotions
                 : (activeCard?.promotionSeeds || []).map(seed => {
                     const sid = slugifyClass(seed.name);
                     return {
@@ -579,22 +583,22 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         condition: seed.condition || '',
                         brief: seed.brief || '',
                         status: 'available',
-                        fromClassId: st.activeClassId,
+                        fromClassId: who.activeClassId,
                     };
                 });
             const effectiveRoster = {
                 promotions: effectivePromotions,
-                hybrids: st.roster?.hybrids || [],
-                discoverables: st.roster?.discoverables || [],
+                hybrids: who.roster?.hybrids || [],
+                discoverables: who.roster?.discoverables || [],
             };
-            const loadout = computeActiveClassLoadout(st, codex);
+            const loadout = computeActiveClassLoadout(who, codex);
             const inCombat = Boolean(runtime.getActiveCombat());
             const inspectedCard = inspected ? (codex[inspected.classId] || buildFallbackClassCard(inspected.name, runtime.getActiveSchema())) : null;
             const inspectedGate = inspected
-                ? evaluateClassTransitionEligibility(st, { ...(inspected.item || { name: inspected.name }), kind: inspected.kind }, { inCombat, sandboxBypass })
+                ? evaluateClassTransitionEligibility(who, { ...(inspected.item || { name: inspected.name }), kind: inspected.kind }, { inCombat, sandboxBypass })
                 : null;
-            const pastClasses = Object.values(st.history || {}).filter(h => h.classId !== st.activeClassId);
-            const editingCard = editingClassId ? (codex[editingClassId] || (editingClassId === st.activeClassId ? activeCard : inspectedCard)) : null;
+            const pastClasses = Object.values(who.history || {}).filter(h => h.classId !== who.activeClassId);
+            const editingCard = editingClassId ? (codex[editingClassId] || (editingClassId === who.activeClassId ? activeCard : inspectedCard)) : null;
 
             const lorebooks = runtime.listLorebooks?.() || [];
             const loreEnabled = cfg.classSystem?.lorebooksEnabled !== false;
@@ -606,7 +610,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 return `
                     <div class="gf-section-label">${title} (${items.length})</div>
                     ${items.map((item, idx) => {
-                        const gate = evaluateClassTransitionEligibility(st, { ...item, kind }, { inCombat, sandboxBypass });
+                        const gate = evaluateClassTransitionEligibility(who, { ...item, kind }, { inCombat, sandboxBypass });
                         const previewCard = codex[item.classId || slugifyClass(item.name)];
                         const tip = tipAttr({
                             title: item.name,
@@ -700,20 +704,31 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     </div>
                 ` : ''}
 
+                ${!hasClass ? `
+                <div class="gf-card">
+                    <div class="gf-card-title"><span><strong>${esc(selectedCharId ? who.name : pcName)}</strong> has no class yet</span></div>
+                    <div class="gf-muted-sm" style="margin:4px 0;">Nothing is unlocked until a class is set. Type one, or pick a class below once it's discovered.</div>
+                    <div class="gf-form-inline">
+                        <input id="gf-set-class-name" class="gf-input" placeholder="Class name (e.g. Paladin)" style="flex:1;" />
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-set-class">Set Class</button>
+                    </div>
+                </div>
+                ` : `
                 <div class="gf-card">
                     <div class="gf-card-title">
-                        <span>${activeCard.locked ? '🔒 ' : ''}${esc(st.activeClassName)} <span class="gf-badge">${esc(st.tier.toUpperCase())}</span></span>
+                        <span>${activeCard.locked ? '🔒 ' : ''}${esc(who.activeClassName)} <span class="gf-badge">${esc(who.tier.toUpperCase())}</span></span>
                         <div class="gf-chips" style="margin:0;">
                             <button type="button" class="gf-btn-xs gf-compile-active">↻ AI Compile</button>
                             <button type="button" class="gf-btn-xs gf-edit-active">✎ Edit Card</button>
-                            <strong>${st.mastery}/100</strong>
+                            <strong>${who.mastery}/100</strong>
                         </div>
                     </div>
-                    <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${st.mastery}%"></div></div>
-                    ${st.capstonePending ? '<div style="margin-top:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-complete-cap">★ Complete Capstone Trial (100/100)</button></div>' : ''}
-                    ${st.forcedArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);">⚠ Forced Class Arc: ${esc(st.forcedArc.cause)}</div>` : ''}
-                    ${renderTierCards(activeCard, st.tier, false)}
+                    <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${who.mastery}%"></div></div>
+                    ${who.capstonePending ? '<div style="margin-top:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-complete-cap">★ Complete Capstone Trial (100/100)</button></div>' : ''}
+                    ${who.forcedArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);">⚠ Forced Class Arc: ${esc(who.forcedArc.cause)}</div>` : ''}
+                    ${renderTierCards(activeCard, who.tier, false)}
                 </div>
+                `}
 
                 ${pendingConfirm ? `
                     <div class="gf-card" style="border-color:var(--gf-warn);">
@@ -726,19 +741,19 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ` : ''}
 
                 <div class="gf-section-label">Pinned Ambition</div>
-                ${st.ambition ? `
+                ${who.ambition ? `
                     <div class="gf-card">
                         <div class="gf-card-title">
-                            <span>${esc(st.ambition.targetName)} <span class="gf-badge">${esc(st.ambition.status)}</span></span>
+                            <span>${esc(who.ambition.targetName)} <span class="gf-badge">${esc(who.ambition.status)}</span></span>
                             <div class="gf-chips" style="margin:0;">
                                 <button type="button" class="gf-btn-xs gf-amb-preview">👁 Preview</button>
                                 <button type="button" class="gf-btn-xs gf-clear-amb">Clear</button>
                             </div>
                         </div>
-                        ${(st.ambition.steps || []).map(step => `
+                        ${(who.ambition.steps || []).map(step => `
                             <label class="gf-toggle-row"><input type="checkbox" class="gf-amb-step" data-id="${step.id}" ${step.done ? 'checked' : ''} /><span><span class="gf-badge">${esc(step.type || 'story')}</span> ${esc(step.label)}</span></label>
                         `).join('')}
-                        ${renderHooksDrawer(st.ambition, { isLineage: false })}
+                        ${renderHooksDrawer(who.ambition, { isLineage: false })}
                     </div>
                 ` : `
                     <div class="gf-form-inline" style="margin-bottom:6px;">
@@ -754,7 +769,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ${pastClasses.length ? `
                     <div class="gf-section-label">Past Classes (${pastClasses.length})</div>
                     ${pastClasses.map(h => {
-                        const gate = evaluateClassTransitionEligibility(st, { name: h.name, kind: 'reequip' }, { inCombat, sandboxBypass });
+                        const gate = evaluateClassTransitionEligibility(who, { name: h.name, kind: 'reequip' }, { inCombat, sandboxBypass });
                         return `
                             <div class="gf-card">
                                 <div class="gf-card-title">
@@ -804,7 +819,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 const finishNewClass = (card, note) => {
                     runtime.store.recordUserEdit('classSystem', { delta: { upsertCard: card, force: true }, summary: `Created class ${card.name}` });
                     runtime.store.recordUserEdit('classSystem', {
-                        delta: { mergeDiscovery: { discoverables: [{ name: card.name, condition: `Custom class (${card.brief})`, brief: card.brief }] } },
+                        delta: { ...tgt, mergeDiscovery: { discoverables: [{ name: card.name, condition: `Custom class (${card.brief})`, brief: card.brief }] } },
                         summary: `Added ${card.name} to roster`,
                     });
                     showNewClassForm = false;
@@ -833,7 +848,15 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     if (res?.card) finishNewClass(res.card, `Compiled "${res.card.name}"${res.fallback ? ' (offline fallback)' : ' (AI)'}.`);
                 });
 
-                root.querySelector('.gf-edit-active')?.addEventListener('click', () => { editingClassId = st.activeClassId; hideRichTooltip(); render(); });
+                root.querySelector('.gf-set-class')?.addEventListener('click', () => {
+                    const name = root.querySelector('#gf-set-class-name')?.value.trim();
+                    if (!name) return;
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, transition: { targetName: name, kind: 'base' } }, summary: `Set class ${name}` });
+                    runtime.syncClassToRpgSheet();
+                    setStatus(`Set ${selectedCharId ? who.name : pcName}'s class to "${name}".`);
+                    render();
+                });
+                root.querySelector('.gf-edit-active')?.addEventListener('click', () => { editingClassId = who.activeClassId; hideRichTooltip(); render(); });
                 root.querySelector('.gf-inspect-edit')?.addEventListener('click', () => { if (inspected) { editingClassId = inspected.classId; hideRichTooltip(); render(); } });
                 root.querySelector('.gf-ced-cancel')?.addEventListener('click', () => { editingClassId = null; render(); });
                 root.querySelector('.gf-ced-save')?.addEventListener('click', () => {
@@ -895,6 +918,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     }
                     runtime.store.recordUserEdit('classSystem', {
                         delta: {
+                            ...tgt,
                             pinAmbition: {
                                 targetName,
                                 targetClassId: slugifyClass(targetName),
@@ -923,7 +947,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         render();
                         return;
                     }
-                    runtime.store.recordUserEdit('classSystem', { delta: { transition: { targetName: inspected.name, kind: inspected.kind } }, summary: `Class -> ${inspected.name}` });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, transition: { targetName: inspected.name, kind: inspected.kind } }, summary: `Class -> ${inspected.name}` });
                     inspected = null;
                     runtime.syncClassToRpgSheet();
                     render();
@@ -938,12 +962,12 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     inspectClass({ name: b.dataset.name, classId: b.dataset.cid, kind: 'reequip', item: { name: b.dataset.name } });
                 }));
                 root.querySelectorAll('.gf-past-reequip').forEach(b => b.addEventListener('click', () => {
-                    runtime.store.recordUserEdit('classSystem', { delta: { transition: { targetName: b.dataset.name, kind: 'reequip' } }, summary: `Re-equipped ${b.dataset.name}` });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, transition: { targetName: b.dataset.name, kind: 'reequip' } }, summary: `Re-equipped ${b.dataset.name}` });
                     runtime.syncClassToRpgSheet();
                     render();
                 }));
                 root.querySelector('.gf-complete-cap')?.addEventListener('click', () => {
-                    runtime.store.recordUserEdit('classSystem', { delta: { completeCapstone: true }, summary: 'Completed Capstone Trial' });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, completeCapstone: true }, summary: 'Completed Capstone Trial' });
                     runtime.syncClassToRpgSheet();
                     render();
                 });
@@ -951,7 +975,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     setStatus('Discovering lore-grounded classes...');
                     render();
                     const disc = await runtime.discoverClassesBroadly();
-                    runtime.store.recordUserEdit('classSystem', { delta: { mergeDiscovery: disc }, summary: 'Broad class discovery' });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, mergeDiscovery: disc }, summary: 'Broad class discovery' });
                     runtime.syncClassToRpgSheet();
                     setStatus(`Discovery complete (${disc.source || 'offline'}): found ${(disc.discoverables?.length || 0) + (disc.hybrids?.length || 0)} option(s).`);
                     render();
@@ -964,18 +988,18 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     render();
                 });
                 root.querySelector('.gf-compile-active')?.addEventListener('click', async () => {
-                    setStatus(`AI-compiling "${st.activeClassName}"...`);
+                    setStatus(`AI-compiling "${who.activeClassName}"...`);
                     render();
-                    const res = await runtime.compileClassCard(st.activeClassName, { force: true });
+                    const res = await runtime.compileClassCard(who.activeClassName, { force: true });
                     if (res?.card) {
-                        runtime.store.recordUserEdit('classSystem', { delta: { upsertCard: res.card, force: true }, summary: `Compiled ${st.activeClassName}` });
+                        runtime.store.recordUserEdit('classSystem', { delta: { upsertCard: res.card, force: true }, summary: `Compiled ${who.activeClassName}` });
                         runtime.syncClassToRpgSheet();
-                        setStatus(`Compiled "${st.activeClassName}"${res.fallback ? ' (offline fallback)' : ' (AI)'}.`);
+                        setStatus(`Compiled "${who.activeClassName}"${res.fallback ? ' (offline fallback)' : ' (AI)'}.`);
                         render();
                     }
                 });
                 root.querySelector('.gf-amb-preview')?.addEventListener('click', () => {
-                    const amb = st.ambition;
+                    const amb = who.ambition;
                     if (!amb?.targetName) return;
                     // A pinned ambition may be a roster entry or a free-typed custom class, so look it up
                     // in the roster first and fall back to a bare item built from the ambition itself.
@@ -991,19 +1015,19 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     inspectClass({ name: item.name, classId: item.classId || sid, kind, item });
                 });
                 root.querySelector('.gf-clear-amb')?.addEventListener('click', () => {
-                    runtime.store.recordUserEdit('classSystem', { delta: { clearAmbition: true }, summary: 'Cleared Ambition' });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, clearAmbition: true }, summary: 'Cleared Ambition' });
                     render();
                 });
                 root.querySelectorAll('.gf-amb-step').forEach(cb => cb.addEventListener('change', () => {
-                    runtime.store.recordUserEdit('classSystem', { delta: { toggleAmbitionStep: cb.dataset.id }, summary: 'Updated Ambition step' });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, toggleAmbitionStep: cb.dataset.id }, summary: 'Updated Ambition step' });
                     render();
                 }));
                 root.querySelectorAll('.gf-amb-hook-close').forEach(b => b.addEventListener('click', () => {
-                    runtime.store.recordUserEdit('classSystem', { delta: { closeHook: { hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Closed ambition hook' });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, closeHook: { hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Closed ambition hook' });
                     render();
                 }));
                 root.querySelectorAll('.gf-amb-hook-rm').forEach(b => b.addEventListener('click', () => {
-                    runtime.store.recordUserEdit('classSystem', { delta: { removeHook: { hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Removed ambition hook' });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, removeHook: { hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Removed ambition hook' });
                     render();
                 }));
                 root.querySelectorAll('.gf-pin-amb').forEach(b => b.addEventListener('click', () => {
@@ -1015,21 +1039,21 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     const bucket = b.dataset.kind === 'promotion' ? 'promotions' : b.dataset.kind === 'hybrid' ? 'hybrids' : 'discoverables';
                     const item = effectiveRoster[bucket][Number(b.dataset.idx)];
                     if (!item) return;
-                    const gate = evaluateClassTransitionEligibility(st, { ...item, kind: b.dataset.kind }, { inCombat, sandboxBypass });
+                    const gate = evaluateClassTransitionEligibility(who, { ...item, kind: b.dataset.kind }, { inCombat, sandboxBypass });
                     if (!gate.allowed) return;
                     if (gate.softWarning) {
                         pendingConfirm = { item, kind: b.dataset.kind, warning: gate.softWarning };
                         render();
                         return;
                     }
-                    runtime.store.recordUserEdit('classSystem', { delta: { transition: { targetName: item.name, kind: b.dataset.kind } }, summary: `Class -> ${item.name}` });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, transition: { targetName: item.name, kind: b.dataset.kind } }, summary: `Class -> ${item.name}` });
                     runtime.syncClassToRpgSheet();
                     render();
                 }));
                 root.querySelector('.gf-confirm-yes')?.addEventListener('click', () => {
                     const { item, kind } = pendingConfirm;
                     pendingConfirm = null;
-                    runtime.store.recordUserEdit('classSystem', { delta: { transition: { targetName: item.name, kind } }, summary: `Class -> ${item.name}` });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...tgt, transition: { targetName: item.name, kind } }, summary: `Class -> ${item.name}` });
                     runtime.syncClassToRpgSheet();
                     render();
                 });
@@ -1116,7 +1140,7 @@ export function createFloatingClassWidget(runtime) {
 
         el.innerHTML = `
             <div class="gf-cw-header">
-                <span>${ready ? '<span class="gf-pulse-dot"></span>' : ''}<strong>${esc(st.activeClassName)}</strong> <span class="gf-badge">${esc(st.tier)}</span></span>
+                <span>${ready ? '<span class="gf-pulse-dot"></span>' : ''}<strong>${esc(st.activeClassName || 'No class yet')}</strong> ${st.activeClassId ? `<span class="gf-badge">${esc(st.tier)}</span>` : ''}</span>
                 <div>
                     <button type="button" class="gf-icon-btn gf-cw-col">${collapsed ? '▸' : '▾'}</button>
                     <button type="button" class="gf-icon-btn gf-cw-codex" title="Open Class & Skill Codex">📜</button>

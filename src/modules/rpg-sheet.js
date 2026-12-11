@@ -47,7 +47,7 @@ export function normalizeRichEntry(entry, fallbackCategory = '') {
     };
 }
 
-export function createDefaultPc(name = 'Hero', classId = 'warrior', schema = null) {
+export function createDefaultPc(name = 'Hero', classId = '', schema = null) {
     const sc = schema || getRuleset('dnd_lite');
     const attrs = {};
     for (const a of sc.attributes || []) {
@@ -74,7 +74,7 @@ export function createDefaultPc(name = 'Hero', classId = 'warrior', schema = nul
         portrait: '',
         libraryId: '',
         classId,
-        className: STARTER_CLASSES[classId]?.name || 'Warrior',
+        className: STARTER_CLASSES[classId]?.name || '',
         level: 1,
         xp: 0,
         xpToNext: 100,
@@ -178,28 +178,61 @@ export function hasFightingPlayer(rpgState) {
  * Deterministically syncs active + permanent Capstone class skills (shelving inactive unmastered skills
  * without touching non-class abilities) and bounded save/skill bonuses onto PC's RPG Sheet.
  */
-export function syncClassLoadoutToSheet(prevState, loadout, activeClassName = '') {
-    const state = deepClone(prevState);
-    if (!state?.pc || !loadout) return state;
+const loadoutKey = (s) => String(s?.id || s?.name || '').toLowerCase();
 
-    if (activeClassName) state.pc.className = activeClassName;
-    state.pc.classBonuses = {
+/**
+ * Writes a class/race/form loadout onto one sheet unit (PC or party member):
+ * class skills go to abilities, race traits to traits, active form skills to abilities.
+ * Entries the loadout no longer grants (old race, ended form, shelved class) are removed;
+ * hand-written traits and abilities (no source id) are always kept.
+ */
+export function applyLoadoutToUnit(unit, loadout, activeClassName = '') {
+    if (!unit || !loadout) return unit;
+    if (activeClassName) unit.className = activeClassName;
+    unit.classBonuses = {
         saves: { ...(loadout.saveBonuses || {}) },
         skills: { ...(loadout.skillBonuses || {}) },
     };
 
     const shelvedIds = new Set((loadout.shelvedSkills || []).map(s => s.id));
-    // Preserve all non-class abilities (!sourceClassId) and remove shelved class skills
-    const kept = (state.pc.abilities || []).filter(a => !a.sourceClassId || !shelvedIds.has(a.id));
-    const keptIds = new Set(kept.map(a => a.id));
+    const racial = loadout.racialSkills || [];
+    const forms = loadout.formSkills || [];
+    const racialKeys = new Set(racial.map(loadoutKey));
+    const formKeys = new Set(forms.map(loadoutKey));
 
-    for (const s of [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])]) {
-        if (!keptIds.has(s.id)) {
-            kept.push({ ...s });
-            keptIds.add(s.id);
-        }
+    // Abilities: keep hand-written ones, drop shelved class skills and ended form skills.
+    const abilities = (unit.abilities || []).filter(a => {
+        if (a?.sourceFormId) return formKeys.has(loadoutKey(a));
+        return !a?.sourceClassId || !shelvedIds.has(a.id);
+    });
+    const abilityKeys = new Set(abilities.map(loadoutKey));
+    for (const s of [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || []), ...forms]) {
+        const k = loadoutKey(s);
+        if (!k || abilityKeys.has(k)) continue;
+        abilities.push({ ...s });
+        abilityKeys.add(k);
     }
-    state.pc.abilities = kept;
+    unit.abilities = abilities;
+
+    // Traits: keep hand-written ones, replace race traits with the current race's.
+    const traits = (unit.traits || []).filter(t => !(t && typeof t === 'object' && t.sourceRaceId && !racialKeys.has(loadoutKey(t))));
+    const traitKeys = new Set(traits.map(t => (typeof t === 'string' ? t.toLowerCase() : loadoutKey(t))));
+    const traitNames = new Set(traits.map(t => String(typeof t === 'string' ? t : t?.name || '').toLowerCase()));
+    for (const s of racial) {
+        const k = loadoutKey(s);
+        if (!k || traitKeys.has(k) || traitNames.has(String(s.name || '').toLowerCase())) continue;
+        traits.push({ ...s, category: s.category || 'Racial' });
+        traitKeys.add(k);
+        traitNames.add(String(s.name || '').toLowerCase());
+    }
+    unit.traits = traits;
+    return unit;
+}
+
+export function syncClassLoadoutToSheet(prevState, loadout, activeClassName = '') {
+    const state = deepClone(prevState);
+    if (!state?.pc || !loadout) return state;
+    applyLoadoutToUnit(state.pc, loadout, activeClassName);
     return state;
 }
 
@@ -399,6 +432,15 @@ export const rpgSheetModule = {
         if (delta.syncClassLoadout) {
             state = syncClassLoadoutToSheet(state, delta.syncClassLoadout.loadout, delta.syncClassLoadout.activeClassName);
             applied.push(`Synced class loadout (${delta.syncClassLoadout.activeClassName || 'Class'})`);
+        }
+
+        if (Array.isArray(delta.syncPartyLoadouts)) {
+            for (const entry of delta.syncPartyLoadouts) {
+                const member = state.party?.[entry?.key];
+                if (!member || !entry.loadout) continue;
+                applyLoadoutToUnit(member, entry.loadout, entry.activeClassName || '');
+                applied.push(`Synced ${member.name} loadout`);
+            }
         }
 
         if (delta.pc && typeof delta.pc === 'object') {

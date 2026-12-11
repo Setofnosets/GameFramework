@@ -108,7 +108,9 @@ export function buildClassSystemContext({
     staticLines.push('</Class_System_Rules>');
 
     const dynLines = [
-        `<Class_System_Context active="${classState.activeClassName}" mastery="${classState.mastery}/100" tier="${classState.tier}">`,
+        classState.activeClassName
+            ? `<Class_System_Context active="${classState.activeClassName}" mastery="${classState.mastery}/100" tier="${classState.tier}">`
+            : '<Class_System_Context active="none">',
     ];
     if (classState.capstonePending) {
         dynLines.push(`CAPSTONE PENDING (99/100): ${card?.unlocks?.mastered?.capstoneTrial || 'Present a defining trial to complete mastery.'}`);
@@ -155,7 +157,7 @@ export function buildClassSystemContext({
         const allComps = Object.values(classState.companions).filter(c => c && !c.paused);
         const partyComps = allComps.filter(c => c.role === 'party');
         if (partyComps.length) {
-            dynLines.push(`Party Companion Classes: ${partyComps.map(c => `${c.name} (${c.raceName ? `${c.raceName} / ` : ''}${c.activeClassName} ${c.mastery}/100)`).join(' | ')}`);
+            dynLines.push(`Party Companion Classes: ${partyComps.map(c => `${c.name} (${c.raceName ? `${c.raceName} / ` : ''}${c.activeClassName ? `${c.activeClassName} ${c.mastery}/100` : 'no class'})`).join(' | ')}`);
         }
         const presentSet = new Set((presentNames || []).map(n => String(n || '').toLowerCase().trim()));
         const recentLower = String(recentNarrative || '').toLowerCase();
@@ -168,7 +170,7 @@ export function buildClassSystemContext({
             ))
             .slice(0, CLASS_SYSTEM_MAX_NPC_CONTEXT);
         if (relevantNpcs.length) {
-            dynLines.push(`Tracked NPC Classes: ${relevantNpcs.map(c => `${c.name} (${c.activeClassName} ${c.mastery}/100)`).join(' | ')}`);
+            dynLines.push(`Tracked NPC Classes: ${relevantNpcs.map(c => `${c.name} (${c.activeClassName ? `${c.activeClassName} ${c.mastery}/100` : 'no class'})`).join(' | ')}`);
         }
         for (const c of [...partyComps, ...relevantNpcs]) {
             if (c.ambition) hookLines.push(...buildAmbitionHookLines(c.ambition, c.name, { mode: 'class' }));
@@ -220,7 +222,7 @@ export function buildClassCardCompilerMessages({ className, schema, lorebookText
 export function buildOfflineLorebookDiscoveries({ lorebookEntries = [], rpgState = {}, classState = {}, allowLewdClasses = false }) {
     const discoverables = [];
     const hybrids = [];
-    const activeName = classState?.activeClassName || 'Warrior';
+    const activeName = classState?.activeClassName || '';
 
     // Mine party companion classes as learnable discoverables
     for (const m of Object.values(rpgState?.party || {})) {
@@ -328,13 +330,13 @@ export function buildAiClassDiscoveryMessages({
     recentText = '',
     allowLewdClasses = false,
 }) {
-    const active = classState.activeClassName || 'Warrior';
+    const active = classState.activeClassName || '';
     const existing = [
         active,
         ...(classState.roster?.promotions || []).map(x => x.name),
         ...(classState.roster?.hybrids || []).map(x => x.name),
         ...(classState.roster?.discoverables || []).map(x => x.name),
-    ].join(', ');
+    ].filter(Boolean).join(', ') || 'None';
     const party = Object.values(rpgState?.party || {}).map(m => `${m.name} (${m.className})`).join(', ') || 'None';
 
     return [
@@ -352,7 +354,9 @@ export function buildAiClassDiscoveryMessages({
         {
             role: 'user',
             content: [
-                `Active Class: ${active} (Mastery ${classState.mastery ?? 0}/100, Tier ${classState.tier || 'novice'})`,
+                active
+                    ? `Active Class: ${active} (Mastery ${classState.mastery ?? 0}/100, Tier ${classState.tier || 'novice'})`
+                    : 'Active Class: none yet (suggest starting classes instead of promotions)',
                 `Party Companions: ${party}`,
                 `Existing Classes (do not repeat): ${existing}`,
                 recentText ? `\nRecent Story Context:\n${recentText.slice(0, 1800)}` : '',
@@ -376,7 +380,7 @@ export function buildAmbitionChecklistMessages({ targetName, kind = 'discoverabl
             role: 'user',
             content: [
                 `Target Class: ${targetName} (${kind})`,
-                `Current Class: ${classState.activeClassName || 'Warrior'} (${classState.mastery ?? 0}/100)`,
+                classState.activeClassName ? `Current Class: ${classState.activeClassName} (${classState.mastery ?? 0}/100)` : 'Current Class: none yet',
                 condition ? `Known Unlock Condition: ${condition}` : '',
                 lorebookText ? `\nRelevant Lore:\n${lorebookText.slice(0, 2500)}` : '',
             ].filter(Boolean).join('\n'),
