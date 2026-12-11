@@ -775,6 +775,22 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             refreshAllUi();
         });
 
+        // ST emits MESSAGE_RECEIVED (non-streaming) and MESSAGE_EDITED *before* it renders the
+        // message text, so decorate again once the rendered DOM exists.
+        if (event_types.CHARACTER_MESSAGE_RENDERED) {
+            eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, (msgIndex) => {
+                if (!getConfig().enabled) return;
+                const chat = getContext()?.chat || [];
+                uiCallbacks.onDecorateMessage?.(typeof msgIndex === 'number' ? msgIndex : chat.length - 1);
+            });
+        }
+        if (event_types.MESSAGE_UPDATED) {
+            eventSource.on(event_types.MESSAGE_UPDATED, (msgIndex) => {
+                if (!getConfig().enabled) return;
+                uiCallbacks.onDecorateMessage?.(msgIndex);
+            });
+        }
+
         eventSource.on(event_types.CHAT_CHANGED, () => {
             clerkArmedForChat = false;
             turnCounter = 0;
