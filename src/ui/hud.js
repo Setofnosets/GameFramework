@@ -532,7 +532,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 sub.innerHTML = `
                     <div class="gf-card">
                         <div class="gf-card-title">
-                            <span>${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'Warrior')}</span></span>
+                            <span>${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'No class')}</span></span>
                             <button type="button" class="gf-btn-xs gf-save-pc-lib" title="Save PC to Global Character Library">📚 Save PC</button>
                         </div>
                         ${pc.bio ? `<div class="gf-muted-sm" style="margin-bottom:4px;">${esc(String(pc.bio).slice(0, 140))}</div>` : ''}

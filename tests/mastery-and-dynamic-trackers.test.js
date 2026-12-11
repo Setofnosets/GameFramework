@@ -52,7 +52,7 @@ describe('Class System Mastery Parity (Combat-Multihog)', () => {
     });
 
     it('dedupes Clerk mastery_progress when inline narrator annotation already fired for the same message', () => {
-        let cs = classSystemModule.empty();
+        let cs = classSystemModule.apply(classSystemModule.empty(), { transition: { targetName: 'Warrior', kind: 'base' } }, {}).state;
         // Inline annotation (source: 'system') fires for msg_42
         cs = classSystemModule.apply(cs, {
             msgUid: 'msg_42',

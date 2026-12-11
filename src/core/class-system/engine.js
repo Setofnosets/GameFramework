@@ -82,19 +82,24 @@ export function clampMastery(value, { requireCapstone = false, capstoneCompleted
     return { mastery: raw, tier: tierForMastery(raw), capstonePending: false };
 }
 
-export function createEmptyClassState(initialClassName = 'Warrior', { initialRaceName = '' } = {}) {
-    const id = slugifyClass(initialClassName);
+/**
+ * A character's class state. With no class name the character starts classless: nothing is active
+ * and nothing is unlocked until a class is seeded from the sheet, the creator or the story.
+ */
+export function createEmptyClassState(initialClassName = '', { initialRaceName = '' } = {}) {
+    const name = String(initialClassName || '').trim();
+    const id = name ? slugifyClass(name) : '';
     return {
         version: CLASS_SYSTEM_VERSION,
         activeClassId: id,
-        activeClassName: String(initialClassName || 'Warrior'),
+        activeClassName: name,
         mastery: 0,
         tier: 'novice',
         capstonePending: false,
-        history: {
+        history: id ? {
             [id]: {
                 classId: id,
-                name: String(initialClassName || 'Warrior'),
+                name,
                 mastery: 0,
                 mastered: false,
                 capstoneUnlocked: false,
@@ -104,7 +109,7 @@ export function createEmptyClassState(initialClassName = 'Warrior', { initialRac
                 reclaimUnlocked: false,
                 kind: 'base',
             },
-        },
+        } : {},
         roster: {
             promotions: [],
             hybrids: [],
@@ -118,11 +123,58 @@ export function createEmptyClassState(initialClassName = 'Warrior', { initialRac
     };
 }
 
-export function createEmptyCompanionClassState(name = 'Companion', { className = 'Adventurer', raceName = '', role = 'npc', now = Date.now() } = {}) {
+/** True when the character has an active class. */
+export function hasActiveClass(state) {
+    return Boolean(state?.activeClassId);
+}
+
+/**
+ * True when the active class is a starting class nobody has used yet: base kind, no mastery,
+ * nothing mastered, no ambition or forced arc, and no other class in the history.
+ */
+export function isUnusedStarterClass(state) {
+    if (!state?.activeClassId) return false;
+    const hist = state.history?.[state.activeClassId];
+    if (hist && (hist.kind || 'base') !== 'base') return false;
+    if (Number(state.mastery || 0) > 0 || hist?.mastered || hist?.capstoneUnlocked) return false;
+    if (state.forcedArc || state.ambition) return false;
+    return Object.keys(state.history || {}).every(k => k === state.activeClassId);
+}
+
+/**
+ * Old chats were created with a placeholder Warrior that stayed behind as an unlocked past class
+ * once the real class was set. Drops past base classes with zero mastery that were never used.
+ */
+export function pruneUnusedPastStarterClasses(state) {
+    if (!state?.history) return { state, removed: [] };
+    const removed = [];
+    for (const [cid, h] of Object.entries(state.history)) {
+        if (cid === state.activeClassId) continue;
+        if ((h?.kind || 'base') !== 'base') continue;
+        if (Number(h?.mastery || 0) > 0 || h?.mastered || h?.capstoneUnlocked || h?.reclaimLocked || h?.reclaimUnlocked) continue;
+        if (cid !== 'warrior') continue; // only the old placeholder; other zero-mastery history is the player's own
+        delete state.history[cid];
+        removed.push(cid);
+    }
+    if (removed.length && state.roster?.promotions) {
+        state.roster.promotions = state.roster.promotions.filter(p => !removed.includes(p.fromClassId));
+    }
+    return { state, removed };
+}
+
+/** Placeholder class labels that mean "no class yet" rather than a real class. */
+const PLACEHOLDER_CLASS_NAMES = new Set(['', 'companion', 'adventurer', 'ally', 'npc']);
+
+export function isPlaceholderClassName(name) {
+    return PLACEHOLDER_CLASS_NAMES.has(String(name || '').trim().toLowerCase());
+}
+
+export function createEmptyCompanionClassState(name = 'Companion', { className = '', raceName = '', role = 'npc', now = Date.now() } = {}) {
     const cleanName = String(name || 'Companion').trim().slice(0, 80);
     const id = slugifyClass(cleanName);
-    const cName = String(className || 'Adventurer').trim();
-    const cid = slugifyClass(cName);
+    const base = createEmptyClassState(isPlaceholderClassName(className) ? '' : className);
+    const cName = base.activeClassName;
+    const cid = base.activeClassId;
     return {
         id,
         name: cleanName,
@@ -133,20 +185,7 @@ export function createEmptyCompanionClassState(name = 'Companion', { className =
         mastery: 0,
         tier: 'novice',
         capstonePending: false,
-        history: {
-            [cid]: {
-                classId: cid,
-                name: cName,
-                mastery: 0,
-                mastered: false,
-                capstoneUnlocked: false,
-                suppressed: false,
-                suppressedBy: null,
-                reclaimLocked: false,
-                reclaimUnlocked: false,
-                kind: 'base',
-            },
-        },
+        history: base.history,
         roster: { promotions: [], hybrids: [], discoverables: [] },
         ambition: null,
         forcedArc: null,
@@ -632,6 +671,8 @@ export function applyMasteryTick(prevState, amount = 5, {
     codex = null,
 } = {}) {
     const state = deepClone(prevState);
+    // No class yet: there is nothing to master.
+    if (!state.activeClassId) return { state, toasts: [], delta: 0 };
     const hist = state.history[state.activeClassId];
     const alreadyMastered = Boolean(hist?.mastered || hist?.capstoneUnlocked);
     const oldTier = state.tier;
@@ -720,7 +761,7 @@ export function applyCombatMasteryTick(prevState, {
     level = 1,
     codex = null,
 } = {}) {
-    if (observing || defected || outcome === 'defected' || outcome === 'cancelled' || outcome === 'aborted') {
+    if (!prevState?.activeClassId || observing || defected || outcome === 'defected' || outcome === 'cancelled' || outcome === 'aborted') {
         return { state: deepClone(prevState), awarded: 0, toasts: [] };
     }
     const baseMap = {
@@ -813,17 +854,26 @@ export function transitionClass(prevState, {
     codex = {},
 } = {}) {
     const state = deepClone(prevState);
+    state.history = state.history || {};
+    state.roster = state.roster || { promotions: [], hybrids: [], discoverables: [] };
     const oldId = state.activeClassId;
     const oldName = state.activeClassName;
     const newId = targetClassId || slugifyClass(targetName);
     const newName = String(targetName || newId);
 
-    // Save outgoing class into history
-    state.history[oldId] = {
-        ...(state.history[oldId] || { classId: oldId, name: oldName }),
-        mastery: state.mastery,
-        mastered: Boolean(state.history[oldId]?.mastered || state.mastery >= 100),
-    };
+    // Save outgoing class into history. Replacing a starting class that was never used
+    // (seeding the real class over a placeholder) drops it instead of leaving it unlocked.
+    if (oldId && oldId !== newId) {
+        if (kind === 'base' && isUnusedStarterClass(state)) {
+            delete state.history[oldId];
+        } else {
+            state.history[oldId] = {
+                ...(state.history[oldId] || { classId: oldId, name: oldName }),
+                mastery: state.mastery,
+                mastered: Boolean(state.history[oldId]?.mastered || state.mastery >= 100),
+            };
+        }
+    }
 
     // Handle Forced Arc suppression / unsuppression
     if (forced) {
@@ -900,7 +950,9 @@ export function transitionClass(prevState, {
         state,
         toasts: [{
             level: forced ? 'warning' : 'success',
-            text: forced ? `Forced class change: ${oldName} → ${newName}!` : `Class changed: ${oldName} → ${newName}`,
+            text: !oldId
+                ? `Class set: ${newName}`
+                : (forced ? `Forced class change: ${oldName} → ${newName}!` : `Class changed: ${oldName} → ${newName}`),
         }],
     };
 }
@@ -959,7 +1011,7 @@ export function findCompanionEntry(state, nameOrId) {
     return firstMatches.length === 1 ? firstMatches[0] : null;
 }
 
-export function ensureCompanionEntry(prevState, name, { className = 'Adventurer', raceName = '', role = 'npc', now = Date.now() } = {}) {
+export function ensureCompanionEntry(prevState, name, { className = '', raceName = '', role = 'npc', now = Date.now() } = {}) {
     const state = deepClone(prevState);
     state.companions = state.companions || {};
     const existing = findCompanionEntry(state, name);
@@ -1001,9 +1053,12 @@ export function syncPartyCompanionsIntoState(prevState, partyUnits = [], { now =
             existing.role = 'party';
             existing.lastSeenAt = now;
             existing.updatedAt = now;
-            if (!existing.activeClassName && u.className) {
-                existing.activeClassName = u.className;
-                existing.activeClassId = slugifyClass(u.className);
+            // Seed the sheet's class when the companion has none yet (or only an unused placeholder).
+            const sheetClass = String(u.className || '').trim();
+            if (!isPlaceholderClassName(sheetClass) && slugifyClass(sheetClass) !== existing.activeClassId
+                && (!existing.activeClassId || isUnusedStarterClass(existing))) {
+                const seeded = transitionClass(existing, { targetName: sheetClass, kind: 'base' }).state;
+                Object.assign(existing, seeded);
             }
             if (!existing.raceName && (u.species || u.raceName)) {
                 const rn = String(u.species || u.raceName).trim();
@@ -1013,7 +1068,7 @@ export function syncPartyCompanionsIntoState(prevState, partyUnits = [], { now =
             activeIds.add(existing.id);
         } else {
             const res = ensureCompanionEntry(state, name, {
-                className: u.className || 'Companion',
+                className: u.className || '',
                 raceName: u.species || u.raceName || '',
                 role: 'party',
                 now,
@@ -1273,6 +1328,12 @@ function applySingleCharacterClassEvent(prevState, ev, {
     if (!ev || !ev.type) return { state: prevState, toasts: [] };
     let state = ensureLineageFields(deepClone(prevState));
     const toasts = [];
+
+    // A classless character whose event names its class gets that class first.
+    if ((ev.type === 'mastery_progress' || ev.type === 'mastery_achieved') && !state.activeClassId
+        && ev.className && !isPlaceholderClassName(ev.className)) {
+        state = transitionClass(state, { targetName: ev.className, kind: 'base', codex }).state;
+    }
 
     if (ev.type === 'mastery_progress') {
         return applyMasteryTick(state, ev.amount || CLASS_MASTERY_TICK_AMOUNTS.minor, {
