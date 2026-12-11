@@ -87,6 +87,75 @@ function fuzzyMatchLine(lines, needle) {
     });
 }
 
+const MERGE_UNION_FIELDS = ['innerCircle', 'secrets', 'canonLock', 'exampleLines'];
+
+function uniqueStrings(list) {
+    const seen = new Set();
+    const out = [];
+    for (const v of list) {
+        const s = String(v || '').trim();
+        if (!s || seen.has(s.toLowerCase())) continue;
+        seen.add(s.toLowerCase());
+        out.push(s);
+    }
+    return out;
+}
+
+/**
+ * Folds the NPC named `fromName` into the one named `intoName` (mutates `records`).
+ * - Both exist: empty text fields of the target are filled from the source, list fields are unioned,
+ *   the source's names become aliases, and the source record is removed.
+ * - Only the source exists: it is renamed to `intoName` and keeps its old name as an alias.
+ * - Only the target exists: `fromName` is added as an alias so scans don't recreate it.
+ * Returns a summary string, or '' when nothing changed.
+ */
+export function mergeNpcRecords(records, fromName, intoName) {
+    const from = String(fromName || '').trim();
+    const into = String(intoName || '').trim();
+    if (!records || !from || !into || from.toLowerCase() === into.toLowerCase()) return '';
+    const fromKey = whoIs(records, from, { exactOnly: true });
+    const intoKey = whoIs(records, into, { exactOnly: true });
+    if (fromKey && intoKey && fromKey === intoKey) return '';
+
+    if (fromKey && intoKey) {
+        const src = records[fromKey];
+        const dst = records[intoKey];
+        for (const [k, v] of Object.entries(src)) {
+            if (typeof v === 'string' && v.trim() && !String(dst[k] || '').trim()) dst[k] = v;
+        }
+        for (const f of MERGE_UNION_FIELDS) {
+            if (Array.isArray(src[f]) && src[f].length) dst[f] = uniqueStrings([...(dst[f] || []), ...src[f]]);
+        }
+        dst.aliases = uniqueStrings([...(dst.aliases || []), src.name, ...(src.aliases || [])])
+            .filter(a => a.toLowerCase() !== String(dst.name || '').toLowerCase());
+        dst.lastSeenSeq = Math.max(dst.lastSeenSeq || 0, src.lastSeenSeq || 0);
+        if (!dst.portrait && src.portrait) dst.portrait = src.portrait;
+        delete records[fromKey];
+        return `Merged NPC ${src.name} into ${dst.name}`;
+    }
+    if (fromKey) {
+        const rec = records[fromKey];
+        const oldName = rec.name;
+        rec.name = into;
+        rec.aliases = uniqueStrings([...(rec.aliases || []), oldName])
+            .filter(a => a.toLowerCase() !== into.toLowerCase());
+        const newKey = slugKey(into);
+        if (newKey && newKey !== fromKey && !records[newKey]) {
+            records[newKey] = rec;
+            delete records[fromKey];
+        }
+        return `Renamed NPC ${oldName} to ${into}`;
+    }
+    if (intoKey) {
+        const rec = records[intoKey];
+        const before = (rec.aliases || []).length;
+        rec.aliases = uniqueStrings([...(rec.aliases || []), from])
+            .filter(a => a.toLowerCase() !== String(rec.name || '').toLowerCase());
+        return rec.aliases.length > before ? `Added alias ${from} to ${rec.name}` : '';
+    }
+    return '';
+}
+
 export function createNpcRecord(data = {}, seq = 0) {
     const rec = {
         name: String(data.name || '').trim(),
@@ -609,6 +678,12 @@ export const npcsModule = {
         }
 
         applyFormAndCurrentDeltas(state, delta, { seq, isUser, applied, notes, source: ctx.source || 'clerk' });
+
+        // Merge two NPCs that turned out to be the same person (user only).
+        if (isUser && delta.mergeNpc && typeof delta.mergeNpc === 'object') {
+            const res = mergeNpcRecords(state.records, delta.mergeNpc.from, delta.mergeNpc.into);
+            if (res) applied.push(res);
+        }
 
         // Delete NPC (user only)
         if (isUser && delta.deleteKey && state.records[delta.deleteKey]) {

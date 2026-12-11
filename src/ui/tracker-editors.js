@@ -428,13 +428,24 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         if (rec) openSaveToLibraryDialog(runtime, extractIdentityFromNpc(rec), { hasBuildSnapshot: false });
     });
     backdrop.querySelector('#gf-npc-scan')?.addEventListener('click', async (e) => {
-        e.target.disabled = true;
-        e.target.textContent = 'Scanning...';
+        const btn = e.currentTarget;
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Scanning...';
+        let res = null;
         try {
-            await runtime.clerk?.scanStoryForNpcs?.({ depth: 12 });
-            openNpcBankEditor(runtime, { focusKey: selectedKey });
+            res = await runtime.clerk?.scanStoryForNpcs?.({ depth: 12 });
+        } catch (err) {
+            res = { ok: false, message: String(err?.message || err) };
         } finally {
-            e.target.disabled = false;
+            btn.disabled = false;
+            btn.textContent = label;
+        }
+        if (res?.ok) {
+            window.toastr?.[res.created ? 'success' : 'info']?.(res.message, 'GameFramework');
+            openNpcBankEditor(runtime, { focusKey: selectedKey });
+        } else {
+            window.toastr?.error?.(`NPC scan failed: ${res?.message || 'no response'}`, 'GameFramework');
         }
     });
 
