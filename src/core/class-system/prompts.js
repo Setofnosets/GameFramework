@@ -4,6 +4,7 @@
  */
 
 import { CLASS_SYSTEM_MAX_NPC_CONTEXT, LEWD_DISCOVERY_RE } from './constants.js';
+import { containsWholeTerm, distinctiveTokens } from './grounding.js';
 
 export const DEFAULT_CLASS_SYSTEM_COMPANIONS_ADDENDUM = [
     'Companion & NPC Class Tracking (Opt-In): You may target party companions or recurring NPCs using bracketed [Name] syntax before the colon, e.g.:',
@@ -271,7 +272,21 @@ export function buildOfflineLorebookDiscoveries({ lorebookEntries = [], rpgState
 /**
  * Relevance-ranked, budget-aware Lorebook entry selector (Multihog class-system-lorebooks parity).
  */
-export function scoreLorebookEntries(entries = [], queryTerms = [], maxChars = 6000) {
+/**
+ * Ranks lorebook entries for a compiler prompt.
+ * strict: only entries that mention a query name (or one of its distinctive words) as a whole word,
+ * so a race compile does not pick up lore about unrelated species. Used by race/form/lineage compiles.
+ */
+export function scoreLorebookEntries(entries = [], queryTerms = [], maxChars = 6000, { strict = false } = {}) {
+    if (strict) {
+        const names = queryTerms.map(t => String(t || '').trim()).filter(Boolean);
+        const needles = [...new Set([...names, ...names.flatMap(distinctiveTokens)])];
+        if (!needles.length) return '';
+        entries = (entries || []).filter(e => {
+            const hay = `${e.title || ''}\n${(e.keys || []).join(', ')}\n${e.content || ''}`;
+            return needles.some(n => containsWholeTerm(hay, n));
+        });
+    }
     const terms = queryTerms
         .flatMap(t => String(t || '').toLowerCase().split(/[^a-z0-9]+/))
         .filter(t => t.length >= 3);

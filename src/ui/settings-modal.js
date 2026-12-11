@@ -20,6 +20,7 @@ import { openClassCodexModal } from './class-codex.js';
 import { openPromptLogModal, openWorldStateEditor, openBondsEditor, openNotebookEditor, openNpcBankEditor, openCustomTrackerEditor } from './tracker-editors.js';
 import { openCharacterCreatorModal, openCartridgeModal } from './character-creator-modal.js';
 import { openCharacterLibraryModal } from './character-library-modal.js';
+import { listSelectableCharacterCards } from '../host/class-grounding.js';
 import { listConnectionProfiles, getContext } from '../host/st.js';
 import {
     updateScopedConfig,
@@ -508,6 +509,23 @@ export function createSettingsModalController(runtime) {
                     <label class="gf-toggle-row"><input id="gf-cs-race-evo" type="checkbox" ${cfg.classSystem?.raceEvolutionsEnabled ? 'checked' : ''} /><span>Enable Racial Evolutions &amp; Lineage Ambitions</span></label>
                     <label class="gf-toggle-row"><input id="gf-cs-race-forms" type="checkbox" ${cfg.classSystem?.transformationsEnabled ? 'checked' : ''} /><span>Enable Transformations &amp; Alternate Forms</span></label>
                 </div>
+                <div class="gf-section-label">Compiler Grounding</div>
+                <div class="gf-mod-grid">
+                    <label class="gf-toggle-row" title="Class, race, form and discovery compilers see this chat's PC sheet, party and NPC Bank entries that mention the target or own it."><input id="gf-cs-records" type="checkbox" ${cfg.classSystem?.campaignRecords !== false ? 'checked' : ''} /><span>Use Campaign Records (PC, party &amp; NPC Bank)</span></label>
+                    <label class="gf-toggle-row" title="Also send selected SillyTavern character cards to every class-system compiler. With none ticked, only this chat's card is used."><input id="gf-cs-cards" type="checkbox" ${cfg.classSystem?.injectCharacterCards ? 'checked' : ''} /><span>Inject Character Cards</span></label>
+                </div>
+                <div id="gf-cs-cards-sub" style="${cfg.classSystem?.injectCharacterCards ? '' : 'display:none;'}margin:4px 0 8px 14px;border-left:2px solid rgba(255,255,255,0.12);padding-left:10px;">
+                    <div class="gf-muted-sm" style="margin-bottom:4px;">Cards to inject (none ticked = this chat's card only):</div>
+                    <div class="gf-chips" style="max-height:120px;overflow:auto;">
+                        ${(() => {
+                            const picked = new Set(cfg.classSystem?.characterCardFilter || []);
+                            const cards = listSelectableCharacterCards();
+                            return cards.length
+                                ? cards.map(c => `<label class="gf-chip" style="cursor:pointer;"><input type="checkbox" class="gf-cs-card-pick" value="${esc(c.key)}" ${picked.has(c.key) ? 'checked' : ''} /> ${esc(c.name)}${c.active ? ' (this chat)' : ''}</label>`).join('')
+                                : '<span class="gf-muted-sm">No character cards found.</span>';
+                        })()}
+                    </div>
+                </div>
                 <div class="gf-form-row">
                     <label>Class Mastery Speed Multiplier</label>
                     <select id="gf-cs-speed" class="gf-input">
@@ -555,6 +573,16 @@ export function createSettingsModalController(runtime) {
             });
             body.querySelector('#gf-cs-race-evo')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), raceEvolutionsEnabled: e.target.checked }; }));
             body.querySelector('#gf-cs-race-forms')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), transformationsEnabled: e.target.checked }; }));
+            body.querySelector('#gf-cs-records')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), campaignRecords: e.target.checked }; }));
+            body.querySelector('#gf-cs-cards')?.addEventListener('change', e => {
+                mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), injectCharacterCards: e.target.checked }; });
+                const sub = body.querySelector('#gf-cs-cards-sub');
+                if (sub) sub.style.display = e.target.checked ? '' : 'none';
+            });
+            body.querySelectorAll('.gf-cs-card-pick').forEach(cb => cb.addEventListener('change', () => {
+                const keys = [...body.querySelectorAll('.gf-cs-card-pick:checked')].map(x => x.value);
+                mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), characterCardFilter: keys }; });
+            }));
             body.querySelector('#gf-cs-speed')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), masterySpeed: Number(e.target.value) || 1 }; }));
             return;
         }

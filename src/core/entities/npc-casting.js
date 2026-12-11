@@ -9,6 +9,8 @@
  * can still reference them.
  */
 
+import { extractJsonObject } from '../prompt/json-extract.js';
+
 export const INJECTION_STATES = ['auto', 'pinned', 'off'];
 
 export function normalizeInjection(v) {
@@ -160,15 +162,7 @@ export function buildCastingMessages({ candidates = [], slots = 3, scene = {}, r
 }
 
 function extractJson(raw) {
-    const s = String(raw || '').replace(/```(?:json)?/gi, '').trim();
-    const start = s.indexOf('{');
-    const end = s.lastIndexOf('}');
-    if (start === -1 || end <= start) return null;
-    try {
-        return JSON.parse(s.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1'));
-    } catch {
-        return null;
-    }
+    return extractJsonObject(raw, { accept: (o) => Array.isArray(o.cast) }).value;
 }
 
 /** Maps the director's names back to record keys; unknown names are dropped. */

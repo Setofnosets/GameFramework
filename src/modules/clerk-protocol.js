@@ -8,6 +8,7 @@
 import { resolveBondFields } from './bonds.js';
 import { resolveAllTrackers } from './custom-trackers.js';
 import { clerkNpcStateView } from '../core/entities/npc-forms.js';
+import { extractJsonObject } from '../core/prompt/json-extract.js';
 
 export function buildClerkMessages({
     config,
@@ -221,49 +222,20 @@ export function buildClerkMessages({
 }
 
 /**
- * Robustly extracts and parses the Clerk's JSON response (handles ```json fences and trailing commas).
+ * Robustly extracts and parses the Clerk's JSON response (reasoning blocks, fences, prose, trailing commas).
  */
 export function parseClerkResponse(rawText) {
     const raw = String(rawText || '').trim();
     if (!raw) return { ok: false, updates: null, parseError: 'Empty Clerk response', raw };
-
-    let candidate = raw;
-    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fence) {
-        candidate = fence[1].trim();
-    } else {
-        const first = raw.indexOf('{');
-        const last = raw.lastIndexOf('}');
-        if (first !== -1 && last > first) {
-            candidate = raw.slice(first, last + 1);
-        }
+    // Tolerates <think> blocks, several fences, prose around the JSON and trailing commas.
+    const { value, error } = extractJsonObject(raw);
+    if (!value) {
+        return { ok: false, updates: null, parseError: error || 'Clerk response was not a JSON object', raw };
     }
-
-    const tryParse = (str) => {
-        try { return { val: JSON.parse(str), err: null }; }
-        catch (err) { return { val: null, err }; }
-    };
-
-    let res = tryParse(candidate);
-    if (!res.val) {
-        // Recover trailing commas before } or ]
-        const cleaned = candidate.replace(/,\s*([}\]])/g, '$1');
-        res = tryParse(cleaned);
-    }
-
-    if (!res.val || typeof res.val !== 'object' || Array.isArray(res.val)) {
-        return {
-            ok: false,
-            updates: null,
-            parseError: res.err ? res.err.message : 'Clerk response was not a JSON object',
-            raw,
-        };
-    }
-
     return {
         ok: true,
-        updates: res.val,
-        summary: String(res.val.summary || '').trim(),
+        updates: value,
+        summary: String(value.summary || '').trim(),
         parseError: null,
         raw,
     };

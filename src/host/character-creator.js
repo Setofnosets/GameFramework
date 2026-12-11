@@ -13,7 +13,7 @@ import {
     libraryRecordToNpcRecord,
 } from '../core/entities/character-library.js';
 import { saveCharacterToLibrary } from './character-library.js';
-import { buildFallbackRaceCard, slugifyRace } from '../core/class-system/races.js';
+import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
 
 export const CREATOR_GENRES = ['fantasy', 'modern', 'scifi', 'horror', 'isekai'];
 
@@ -554,10 +554,11 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
                 const sk = store.getState('skills');
                 if (!sk?.races?.[slugifyRace(draft.species)]) {
                     store.recordUserEdit('skills', {
-                        delta: { upsertRace: buildFallbackRaceCard(draft.species, runtime.getActiveSchema?.()) },
-                        summary: `Seeded race ${draft.species}`,
+                        delta: { upsertRace: buildRaceDraft(draft.species, { owners: [{ type: 'character', name: draft.name }] }), force: false },
+                        summary: `Draft race ${draft.species}`,
                     });
                 }
+                runtime.raceDrafts?.compileDrafts().catch(() => {});
             }
         }
         runtime.refreshAllUi?.();
@@ -615,14 +616,16 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
             const sk = store.getState('skills');
             if (!sk?.races?.[slugifyRace(draft.species)]) {
                 store.recordUserEdit('skills', {
-                    delta: { upsertRace: buildFallbackRaceCard(draft.species, runtime.getActiveSchema?.()) },
-                    summary: `Seeded race ${draft.species}`,
+                    delta: { upsertRace: buildRaceDraft(draft.species, { owners: [{ type: 'character', name: draft.name || 'Player' }] }), force: false },
+                    summary: `Draft race ${draft.species}`,
                 });
             }
             store.recordUserEdit('classSystem', {
                 delta: { raceAction: { type: 'setRace', raceName: draft.species } },
                 summary: `Seeded race ${draft.species}`,
             });
+            // Compile the Draft in the background; the creator doesn't wait on the LLM.
+            runtime.raceDrafts?.compileDrafts().catch(() => {});
         }
         runtime.syncClassToRpgSheet?.();
     }
