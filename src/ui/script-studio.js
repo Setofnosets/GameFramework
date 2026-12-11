@@ -110,6 +110,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                     <div class="gf-form-row"><label>Command Prefix (e.g. !comp)</label><input id="st-prefix" class="gf-input" value="${esc(draft.commandPrefix)}" /></div>
                     <div class="gf-form-row" style="grid-column:1 / -1;"><label>Bound Characters (comma-separated, for Character-Bound scope)</label><input id="st-bound" class="gf-input" value="${esc((draft.boundCharacters || []).join(', '))}" placeholder="e.g. My Succubus Companion" /></div>
                 </div>
+                <label class="gf-toggle-row"><input id="st-enabled" type="checkbox" ${draft.enabled !== false ? 'checked' : ''} /><span>Enabled (uncheck to keep the script saved but inactive)</span></label>
                 <label class="gf-toggle-row"><input id="st-strip" type="checkbox" ${draft.stripCommand ? 'checked' : ''} /><span>Strip raw !command line from prompt</span></label>
                 <label class="gf-toggle-row"><input id="st-tool" type="checkbox" ${draft.toolEnabled ? 'checked' : ''} /><span>Register Narrator Tool (${esc(draft.toolName)})</span></label>
                 <div class="gf-form-row"><label>Narrator GM Prompt</label><textarea id="st-gm" class="gf-input" rows="3">${esc(draft.gmPrompt)}</textarea></div>
@@ -121,6 +122,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
             body.querySelector('#st-bound')?.addEventListener('change', e => {
                 draft.boundCharacters = e.target.value.split(',').map(x => x.trim()).filter(Boolean);
             });
+            body.querySelector('#st-enabled').addEventListener('change', e => { draft.enabled = e.target.checked; });
             body.querySelector('#st-strip').addEventListener('change', e => { draft.stripCommand = e.target.checked; });
             body.querySelector('#st-tool').addEventListener('change', e => { draft.toolEnabled = e.target.checked; });
             body.querySelector('#st-gm').addEventListener('change', e => { draft.gmPrompt = e.target.value; });
