@@ -728,7 +728,13 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 <div class="gf-section-label">Pinned Ambition</div>
                 ${st.ambition ? `
                     <div class="gf-card">
-                        <div class="gf-card-title">${esc(st.ambition.targetName)} <span class="gf-badge">${esc(st.ambition.status)}</span> <button type="button" class="gf-btn-xs gf-clear-amb">Clear</button></div>
+                        <div class="gf-card-title">
+                            <span>${esc(st.ambition.targetName)} <span class="gf-badge">${esc(st.ambition.status)}</span></span>
+                            <div class="gf-chips" style="margin:0;">
+                                <button type="button" class="gf-btn-xs gf-amb-preview">👁 Preview</button>
+                                <button type="button" class="gf-btn-xs gf-clear-amb">Clear</button>
+                            </div>
+                        </div>
                         ${(st.ambition.steps || []).map(step => `
                             <label class="gf-toggle-row"><input type="checkbox" class="gf-amb-step" data-id="${step.id}" ${step.done ? 'checked' : ''} /><span><span class="gf-badge">${esc(step.type || 'story')}</span> ${esc(step.label)}</span></label>
                         `).join('')}
@@ -967,6 +973,22 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         setStatus(`Compiled "${st.activeClassName}"${res.fallback ? ' (offline fallback)' : ' (AI)'}.`);
                         render();
                     }
+                });
+                root.querySelector('.gf-amb-preview')?.addEventListener('click', () => {
+                    const amb = st.ambition;
+                    if (!amb?.targetName) return;
+                    // A pinned ambition may be a roster entry or a free-typed custom class, so look it up
+                    // in the roster first and fall back to a bare item built from the ambition itself.
+                    const sid = amb.targetClassId || slugifyClass(amb.targetName);
+                    const buckets = [['promotion', effectiveRoster.promotions], ['hybrid', effectiveRoster.hybrids], ['discoverable', effectiveRoster.discoverables]];
+                    let found = null;
+                    for (const [kind, items] of buckets) {
+                        const item = (items || []).find(it => (it.classId || slugifyClass(it.name)) === sid);
+                        if (item) { found = { kind, item }; break; }
+                    }
+                    const kind = found?.kind || amb.kind || 'discoverable';
+                    const item = found?.item || { name: amb.targetName, classId: sid, condition: amb.condition || '' };
+                    inspectClass({ name: item.name, classId: item.classId || sid, kind, item });
                 });
                 root.querySelector('.gf-clear-amb')?.addEventListener('click', () => {
                     runtime.store.recordUserEdit('classSystem', { delta: { clearAmbition: true }, summary: 'Cleared Ambition' });
