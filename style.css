@@ -427,6 +427,12 @@
 .gf-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .gf-grid-side { display: grid; grid-template-columns: 200px minmax(0, 1fr); }
 .gf-grid-2 > *, .gf-grid-3 > *, .gf-grid-side > *, .gf-form-grid > * { min-width: 0; }
+/* Field labels that wrap their input (<label>Name<input></label>) stack the
+   caption over a full-width input instead of sitting inline beside it.
+   Labels with their own inline display (checkbox rows) are left alone. */
+.gf-grid-2 > label:not(.gf-toggle-row):not([style*="display"]),
+.gf-grid-3 > label:not(.gf-toggle-row):not([style*="display"]),
+.gf-life-grid > label:not(.gf-toggle-row):not([style*="display"]) { display: flex; flex-direction: column; gap: 2px; }
 
 /* ── Mobile layout ────────────────────────────────────────────────────────
    body.gf-mobile mirrors SillyTavern's own mobile breakpoint (<=1000px);
@@ -534,6 +540,10 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 
 @media (max-width: 600px) {
     .gf-grid-2, .gf-grid-3, .gf-form-grid, .gf-life-grid, .gf-trad-arena { grid-template-columns: minmax(0, 1fr); }
+    /* An inline `grid-column: span 2` in a one-column grid adds an implicit
+       auto-width column that squeezes the first column to a sliver (the
+       draft editor's Name/Class fields). Single column means every cell spans it. */
+    .gf-grid-2 > *, .gf-grid-3 > *, .gf-form-grid > *, .gf-life-grid > *, .gf-ci-grid > * { grid-column: 1 / -1 !important; }
     .gf-grid-side { grid-template-columns: minmax(0, 1fr); }
     .gf-grid-side > :first-child { max-height: 30vh !important; }
 }
