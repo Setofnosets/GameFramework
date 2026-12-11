@@ -36,6 +36,9 @@ export {
     createWorldInfoEntry,
     getSortedEntries,
 } from '../../../../../world-info.js';
+// Namespace import: optional World Info state (selected_world_info, world_info.charLore, METADATA_KEY)
+// differs between SillyTavern versions; a missing name is just undefined here instead of a load error.
+export * as worldInfoModule from '../../../../../world-info.js';
 
 import { extension_settings, getContext } from '../../../../../extensions.js';
 import { getRequestHeaders } from '../../../../../../script.js';

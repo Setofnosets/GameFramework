@@ -7,6 +7,7 @@ import {
     generateCharacterWithAi,
     buildQuickStartCampaign,
     buildCharacterDraftFromSource,
+    collectKnownClassNames,
     commitCharacterDraftToRuntime,
 } from '../host/character-creator.js';
 import {
@@ -131,7 +132,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label>Genre<br/><select class="gf-input gf-cc-genre" style="width:100%;">${genreOptions}</select></label>
                     <label>Name<br/><input type="text" class="gf-input gf-cc-name" placeholder="Optional name..." style="width:100%;" /></label>
                     <label>Species / Race<br/><input type="text" class="gf-input gf-cc-species" placeholder="e.g. High Elf, Human..." style="width:100%;" /></label>
-                    <label>Class / Archetype<br/><input type="text" class="gf-input gf-cc-archetype" placeholder="e.g. Spellblade, Fixer..." style="width:100%;" /></label>
+                    <label>Class / Archetype<br/><input type="text" class="gf-input gf-cc-archetype" placeholder="Leave blank to fit the character (or type e.g. Paladin, Fixer)" style="width:100%;" /></label>
                     <label>Level<br/><input type="number" class="gf-input gf-cc-level" min="1" max="20" value="1" style="width:100%;" /></label>
                     <label>Gear Tier<br/>
                         <select class="gf-input gf-cc-gear" style="width:100%;">
@@ -252,6 +253,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
 
         const getAiOpts = () => ({
             schema: runtime.getActiveSchema?.(),
+            knownClasses: collectKnownClassNames(runtime),
             worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
             profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
             maxTokens: cfg.workers?.maxTokens || 1800,
@@ -293,6 +295,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 level: Number(body.querySelector('.gf-cc-level')?.value || 1),
                 gearTier: body.querySelector('.gf-cc-gear')?.value || 'starter',
                 schema: runtime.getActiveSchema?.(),
+                knownClasses: collectKnownClassNames(runtime),
             });
             statusMsg = `Built deterministic draft for ${draft.name}.`;
             render();

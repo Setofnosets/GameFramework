@@ -5,6 +5,7 @@
  */
 
 import { sendLlmRequest, world_names, loadWorldInfo } from './st.js';
+import * as st from './st.js';
 import { parseClerkResponse } from '../modules/clerk-protocol.js';
 import {
     buildFallbackClassCard,
@@ -38,11 +39,77 @@ export function listAvailableLorebooks() {
     return Array.isArray(world_names) ? [...world_names] : [];
 }
 
-export async function loadSelectedLorebookEntries(filterNames = [], enabled = true) {
+/** Reads an optional SillyTavern export without throwing when this version (or a test mock) lacks it. */
+function stOptional(getter) {
+    try { return getter(); } catch { return undefined; }
+}
+
+/**
+ * Lorebooks active for the current chat, in SillyTavern's own order of relevance:
+ * the character's primary book, its extra books, the chat book, then globally selected books.
+ */
+export function resolveActiveLorebookNames({
+    character = null,
+    charLore = [],
+    chatBook = '',
+    globalBooks = [],
+    available = [],
+} = {}) {
+    const names = [];
+    const add = (n) => { const v = String(n || '').trim(); if (v && !names.includes(v)) names.push(v); };
+    add(character?.data?.extensions?.world);
+    const avatar = String(character?.avatar || '');
+    const stem = avatar.replace(/\.[^.]+$/, '');
+    const lore = (Array.isArray(charLore) ? charLore : []).find(x => x && (x.name === avatar || x.name === stem));
+    for (const b of lore?.extraBooks || []) add(b);
+    add(chatBook);
+    for (const b of Array.isArray(globalBooks) ? globalBooks : []) add(b);
+    const known = new Set(Array.isArray(available) ? available : []);
+    return known.size ? names.filter(n => known.has(n)) : names;
+}
+
+/** V2 character cards can embed a lorebook (`character_book`) that never becomes a World Info file. */
+export function indexEmbeddedCharacterBook(character) {
+    const book = character?.data?.character_book;
+    if (!book?.entries) return [];
+    const entries = (Array.isArray(book.entries) ? book.entries : Object.values(book.entries)).map((e, idx) => ({
+        uid: e.id ?? idx,
+        key: Array.isArray(e.keys) ? e.keys : (Array.isArray(e.key) ? e.key : []),
+        comment: e.comment || e.name || '',
+        content: e.content || '',
+        disable: e.enabled === false || Boolean(e.disable),
+    }));
+    return indexLoreEntries(entries, book.name || `${character.name || 'Character'} (embedded)`, true);
+}
+
+function currentLorebookContext() {
+    const ctx = stOptional(() => st.getContext?.()) || {};
+    const character = ctx.characters?.[ctx.characterId] || null;
+    const wi = stOptional(() => st.worldInfoModule) || {};
+    const metaKey = stOptional(() => wi.METADATA_KEY) || 'world_info';
+    const chatMeta = ctx.chatMetadata || stOptional(() => st.chat_metadata) || {};
+    return {
+        character,
+        charLore: stOptional(() => wi.world_info?.charLore) || [],
+        chatBook: chatMeta?.[metaKey] || '',
+        globalBooks: stOptional(() => wi.selected_world_info) || [],
+        available: Array.isArray(world_names) ? world_names : [],
+    };
+}
+
+/**
+ * Entries used to ground class/skill/race compiles. With a lorebook filter, exactly those books.
+ * Without one ("All"), the chat's active books come first (character, chat, global), then other
+ * books, plus a character card's embedded lorebook. Previously "All" meant the first 10 books
+ * alphabetically, which usually skipped the books the chat actually uses.
+ */
+export async function loadSelectedLorebookEntries(filterNames = [], enabled = true, { maxOtherBooks = 10 } = {}) {
     if (!enabled) return [];
-    const names = Array.isArray(filterNames) && filterNames.length
-        ? filterNames
-        : (Array.isArray(world_names) ? world_names.slice(0, 10) : []);
+    const explicit = Array.isArray(filterNames) && filterNames.length;
+    const ctx = explicit ? null : currentLorebookContext();
+    const active = explicit ? [] : resolveActiveLorebookNames(ctx);
+    const others = explicit ? [] : (ctx.available || []).filter(n => !active.includes(n)).slice(0, maxOtherBooks);
+    const names = explicit ? filterNames : [...active, ...others];
     const all = [];
     for (const bookName of names) {
         try {
@@ -50,6 +117,7 @@ export async function loadSelectedLorebookEntries(filterNames = [], enabled = tr
             if (data?.entries) all.push(...indexLoreEntries(data.entries, bookName, true));
         } catch { /* ignore */ }
     }
+    if (!explicit) all.push(...indexEmbeddedCharacterBook(ctx.character));
     return all;
 }
 

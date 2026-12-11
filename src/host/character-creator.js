@@ -14,8 +14,29 @@ import {
 } from '../core/entities/character-library.js';
 import { saveCharacterToLibrary } from './character-library.js';
 import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
+import { inferClassFromContext } from '../core/entities/class-inference.js';
 
 export const CREATOR_GENRES = ['fantasy', 'modern', 'scifi', 'horror', 'isekai'];
+
+const CLASS_CHOICE_RULE = 'Choose the className from the character\'s own concept, skills and background. If one of the campaign\'s existing classes fits, reuse its exact name; otherwise invent a fitting one.';
+
+function knownClassesLine(knownClasses = []) {
+    const list = [...new Set((knownClasses || []).map(n => String(n || '').trim()).filter(Boolean))].slice(0, 30);
+    return list.length ? `Campaign classes (reuse one if it fits): ${list.join(', ')}` : '';
+}
+
+/** Class names this campaign already uses: Class Codex cards (custom classes included), the PC and party. */
+export function collectKnownClassNames(runtime) {
+    const names = [];
+    const cs = runtime?.store?.getState?.('classSystem');
+    for (const card of Object.values(cs?.codex || {})) if (card?.name) names.push(card.name);
+    if (cs?.state?.activeClassName) names.push(cs.state.activeClassName);
+    for (const c of Object.values(cs?.state?.companions || {})) if (c?.activeClassName) names.push(c.activeClassName);
+    const rpg = runtime?.store?.getState?.('rpgSheet');
+    if (rpg?.pc?.className) names.push(rpg.pc.className);
+    for (const m of Object.values(rpg?.party || {})) if (m?.className && m.className !== 'Companion') names.push(m.className);
+    return [...new Set(names.map(n => String(n).trim()).filter(Boolean))];
+}
 
 const GENRE_TEMPLATES = {
     fantasy: {
@@ -157,9 +178,18 @@ export function buildDeterministicCharacter({
     portrait = '',
     libraryId = '',
     schema = null,
+    knownClasses = [],
 } = {}) {
     const safeGenre = CREATOR_GENRES.includes(genre) ? genre : 'fantasy';
     const tpl = GENRE_TEMPLATES[safeGenre];
+    // Without an explicit class or archetype, pick one that fits the character instead of the genre showcase class.
+    const explicitClass = String(className || archetype || '').trim();
+    const inferred = explicitClass ? null : inferClassFromContext({
+        text: [bio, personality, appearance, species].filter(Boolean).join('\n'),
+        genre: safeGenre,
+        knownClasses,
+        seed: name,
+    });
     const lvl = Math.max(1, Math.min(20, Number(level) || 1));
     const tier = ['starter', 'standard', 'veteran'].includes(gearTier) ? gearTier : 'starter';
     const hpMax = 20 + lvl * 8;
@@ -170,8 +200,9 @@ export function buildDeterministicCharacter({
         name: String(name || tpl.defaultName).trim(),
         species: String(species || '').trim(),
         genre: safeGenre,
-        archetype: String(archetype || tpl.archetype).trim(),
-        className: String(className || archetype || tpl.className).trim(),
+        archetype: String(archetype || inferred?.archetype || tpl.archetype).trim(),
+        className: String(explicitClass || inferred?.className || tpl.className).trim(),
+        classSource: explicitClass ? 'given' : 'inferred',
         level: lvl,
         gearTier: tier,
         hp: { current: hpMax, max: hpMax },
@@ -190,8 +221,8 @@ export function buildDeterministicCharacter({
         portrait: String(portrait || '').trim(),
         libraryId: String(libraryId || '').trim(),
         gear: [...(tpl.gearByTier[tier] || tpl.gearByTier.starter)],
-        traits: [...tpl.traits],
-        abilities: [...tpl.abilities],
+        traits: [...(inferred ? inferred.traits : tpl.traits)],
+        abilities: [...(inferred ? inferred.abilities : tpl.abilities)],
         source: 'deterministic',
     };
 }
@@ -208,8 +239,10 @@ export async function generateCharacterWithAi({
     schema = null,
     profileId = '',
     maxTokens = 1600,
+    knownClasses = [],
+    worldContext = '',
 } = {}) {
-    const fallback = buildDeterministicCharacter({ name, genre, archetype, level, gearTier, schema });
+    const fallback = buildDeterministicCharacter({ name, genre, archetype, level, gearTier, schema, knownClasses });
 
     if (typeof sendLlmRequest !== 'function') {
         return fallback;
@@ -222,11 +255,18 @@ export async function generateCharacterWithAi({
             messages: [
                 {
                     role: 'system',
-                    content: 'You are an RPG Character Creator. Return ONLY valid JSON: { "name": "...", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }',
+                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }`,
                 },
                 {
                     role: 'user',
-                    content: `Create a Level ${fallback.level} ${fallback.genre} character.\nName: ${name || '(invent fitting name)'}\nArchetype: ${archetype || fallback.archetype}\nGear Tier: ${fallback.gearTier}`,
+                    content: [
+                        `Create a Level ${fallback.level} ${fallback.genre} character.`,
+                        `Name: ${name || '(invent fitting name)'}`,
+                        archetype ? `Class / Archetype: ${archetype}` : 'Class / Archetype: (invent one that fits the genre and setting)',
+                        `Gear Tier: ${fallback.gearTier}`,
+                        knownClassesLine(knownClasses),
+                        worldContext ? `Current World:\n${String(worldContext).slice(0, 800)}` : '',
+                    ].filter(Boolean).join('\n'),
                 },
             ],
         });
@@ -240,6 +280,7 @@ export async function generateCharacterWithAi({
             ...fallback,
             name: String(u.name || fallback.name),
             className: String(u.className || fallback.className),
+            classSource: u.className ? 'ai' : fallback.classSource,
             bio: String(u.bio || fallback.bio),
             stats: (u.stats && typeof u.stats === 'object') ? { ...fallback.stats, ...u.stats } : fallback.stats,
             gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : fallback.gear,
@@ -261,6 +302,7 @@ export function buildQuickStartCampaign({ genre = 'fantasy', schema = null } = {
     const pc = buildDeterministicCharacter({
         name: tpl.defaultName,
         genre: safeGenre,
+        className: tpl.className,
         archetype: tpl.archetype,
         level: 1,
         gearTier: 'standard',
@@ -298,6 +340,7 @@ export async function buildCharacterDraftFromSource({
     recentText = '',
     profileId = '',
     maxTokens = 1800,
+    knownClasses = [],
 } = {}) {
     let baseDraft;
     let fromStPersona = false;
@@ -325,6 +368,7 @@ export async function buildCharacterDraftFromSource({
                 level,
                 gearTier,
                 schema,
+                knownClasses,
             }),
             source: 'st_card_as_is',
             sourceType,
@@ -340,6 +384,7 @@ export async function buildCharacterDraftFromSource({
                 level,
                 gearTier,
                 schema,
+                knownClasses,
             }),
             source: 'st_persona_as_is',
             sourceType,
@@ -347,7 +392,7 @@ export async function buildCharacterDraftFromSource({
         };
     } else {
         baseDraft = {
-            ...buildDeterministicCharacter({ ...sourceData, genre, level, gearTier, schema }),
+            ...buildDeterministicCharacter({ ...sourceData, genre, level, gearTier, schema, knownClasses }),
             source: 'scratch_as_is',
             sourceType: 'scratch',
         };
@@ -365,14 +410,19 @@ export async function buildCharacterDraftFromSource({
             messages: [
                 {
                     role: 'system',
-                    content: `You are the GameFramework Character Adapter. Adapt this character naturally into the active campaign setting and ruleset. Return ONLY valid JSON: { "name": "...", "species": "...", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }`,
+                    content: `You are the GameFramework Character Adapter. Adapt this character naturally into the active campaign setting and ruleset. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "species": "...", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }`,
                 },
                 {
                     role: 'user',
                     content: [
                         `Source (${sourceType}): ${baseDraft.name}`,
                         baseDraft.species ? `Species: ${baseDraft.species}` : '',
-                        baseDraft.className ? `Class/Role: ${baseDraft.className}` : '',
+                        baseDraft.className
+                            ? (baseDraft.classSource === 'inferred'
+                                ? `Suggested Class (a guess; replace it if it doesn't fit the character or setting): ${baseDraft.className}`
+                                : `Class/Role: ${baseDraft.className}`)
+                            : '',
+                        knownClassesLine(knownClasses),
                         `Target Level: ${baseDraft.level} | Gear Tier: ${gearTier}`,
                         baseDraft.bio ? `Bio/Description:\n${baseDraft.bio.slice(0, 1800)}` : '',
                         baseDraft.personality ? `Personality:\n${baseDraft.personality.slice(0, 600)}` : '',
@@ -393,6 +443,7 @@ export async function buildCharacterDraftFromSource({
                 name: String(u.name || baseDraft.name).trim(),
                 species: String(u.species ?? baseDraft.species ?? '').trim(),
                 className: String(u.className || baseDraft.className).trim(),
+                classSource: u.className ? 'ai' : baseDraft.classSource,
                 bio: String(u.bio || baseDraft.bio || '').trim(),
                 appearance: String(u.appearance ?? baseDraft.appearance ?? '').trim(),
                 personality: String(u.personality ?? baseDraft.personality ?? '').trim(),

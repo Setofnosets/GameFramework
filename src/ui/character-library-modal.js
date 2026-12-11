@@ -21,6 +21,7 @@ import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import {
     buildCharacterDraftFromSource,
+    collectKnownClassNames,
     adaptLibraryNpcWithAi,
     commitCharacterDraftToRuntime,
 } from '../host/character-creator.js';
@@ -306,6 +307,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 sourceData: rec,
                 mode: 'fit_story',
                 schema: runtime.getActiveSchema?.(),
+                knownClasses: collectKnownClassNames(runtime),
                 worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
             });
