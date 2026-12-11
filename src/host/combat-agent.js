@@ -6,19 +6,11 @@
 import { sendLlmRequest } from './st.js';
 import { chooseLocalAiAction } from '../core/combat/combat-engine.js';
 import { TERRAIN_THEMES } from '../core/combat/procedural-terrain.js';
+import { extractJsonObject } from '../core/prompt/json-extract.js';
 
 function parseJsonSafe(raw) {
     if (!raw || typeof raw !== 'string') return null;
-    const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-    try {
-        return JSON.parse(cleaned);
-    } catch {
-        const match = cleaned.match(/\{[\s\S]*\}/);
-        if (match) {
-            try { return JSON.parse(match[0]); } catch { return null; }
-        }
-        return null;
-    }
+    return extractJsonObject(raw).value;
 }
 
 function inferThemeFromLocation(location = '', recentText = '') {

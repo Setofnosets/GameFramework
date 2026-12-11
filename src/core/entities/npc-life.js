@@ -8,6 +8,7 @@
  */
 
 import { diffTimeHours } from '../time/clock.js';
+import { extractJsonObject } from '../prompt/json-extract.js';
 import { addCurrentEntry, swapForm, ensureForms, reachableLinks } from './npc-forms.js';
 
 export const LIFE_LOG_MAX = 8;
@@ -113,15 +114,7 @@ export function buildLifeMessages({ candidates = [], world = {}, turns = 0, hour
 }
 
 function extractJson(raw) {
-    const s = String(raw || '').replace(/```(?:json)?/gi, '').trim();
-    const start = s.indexOf('{');
-    const end = s.lastIndexOf('}');
-    if (start === -1 || end <= start) return null;
-    try {
-        return JSON.parse(s.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1'));
-    } catch {
-        return null;
-    }
+    return extractJsonObject(raw, { accept: (o) => Array.isArray(o.updates) }).value;
 }
 
 /** Maps updates back to candidate keys; unknown names are dropped. */

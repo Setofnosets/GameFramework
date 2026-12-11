@@ -24,6 +24,7 @@ import {
     validateCompiledRaceCard,
     buildFallbackTransformationForm,
     validateCompiledFormCard,
+    validateRaceDiscoveryOutput,
     buildFallbackRaceDiscoveries,
     buildRaceCardCompilerMessages,
     buildFormCompilerMessages,
@@ -61,6 +62,7 @@ export async function compileClassCard({
     allowLewdClasses = false,
     lorebookFilter = [],
     lorebooksEnabled = true,
+    grounding = '',
     profileId = '',
     maxTokens = 4000,
 }) {
@@ -75,7 +77,7 @@ export async function compileClassCard({
 
     try {
         const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
-        const lorebookText = scoreLorebookEntries(entries, [className, briefHint], 5500);
+        const lorebookText = joinGrounding(scoreLorebookEntries(entries, [className, briefHint], 5500), grounding);
         const messages = buildClassCardCompilerMessages({
             className: briefHint ? `${className} (${briefHint})` : className,
             schema,
@@ -122,15 +124,16 @@ export async function discoverClassesBroadly({
     profileId = '',
     maxTokens = 3000,
     useAi = true,
+    grounding = '',
 }) {
     const lorebookEntries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
     if (useAi) {
         try {
-            const lorebookText = scoreLorebookEntries(
+            const lorebookText = joinGrounding(scoreLorebookEntries(
                 lorebookEntries,
                 [classState?.activeClassName || '', ...Object.values(rpgState?.party || {}).map(m => m.className || '')],
                 5000,
-            );
+            ), grounding);
             const messages = buildAiClassDiscoveryMessages({
                 classState,
                 rpgState,
@@ -167,12 +170,13 @@ export async function compileAmbitionChecklist({
     classState = {},
     lorebookFilter = [],
     lorebooksEnabled = true,
+    grounding = '',
     profileId = '',
     maxTokens = 2500,
 }) {
     try {
         const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
-        const lorebookText = scoreLorebookEntries(entries, [targetName, classState.activeClassName || ''], 3500);
+        const lorebookText = joinGrounding(scoreLorebookEntries(entries, [targetName, classState.activeClassName || ''], 3500), grounding);
         const messages = buildAmbitionChecklistMessages({ targetName, kind, condition, classState, lorebookText });
         const raw = await sendLlmRequest({ profileId, messages, maxTokens });
         const parsed = parseClerkResponse(raw);
@@ -201,6 +205,7 @@ export async function compilePartyCompanionClasses({
     allowLewdClasses = false,
     lorebookFilter = [],
     lorebooksEnabled = true,
+    groundingFor = null,
     profileId = '',
     maxTokens = 3500,
 }) {
@@ -214,8 +219,13 @@ export async function compilePartyCompanionClasses({
     const compiled = [];
     for (const [cid, info] of byClass.entries()) {
         if (codex?.[cid]?.compiled && codex[cid].source === 'compiler') continue;
+        let grounding = '';
+        try {
+            grounding = groundingFor ? ((await groundingFor(info.name, info.owners.map(o => o.name)))?.text || '') : '';
+        } catch { /* optional */ }
         const res = await compileClassCard({
             className: info.name,
+            grounding,
             schema,
             existingCodex: codex,
             allowLewdClasses,
@@ -231,6 +241,47 @@ export async function compilePartyCompanionClasses({
     return { ok: true, cards: compiled };
 }
 
+/**
+ * Runs one compiler request with a single repair retry. Never throws.
+ * @returns {Promise<{ ok: true, result: object, warnings: string[] } | { ok: false, reason: string }>}
+ */
+async function runValidatedCompiler({ label, profileId, messages, maxTokens, validate }) {
+    const reasons = [];
+    const convo = [...messages];
+    for (let attempt = 0; attempt < 2; attempt++) {
+        let raw;
+        try {
+            raw = await sendLlmRequest({ profileId, messages: convo, maxTokens });
+        } catch (err) {
+            reasons.push(`request failed: ${err?.message || err}`);
+            break; // connection problems won't fix themselves on an immediate retry
+        }
+        const parsed = parseClerkResponse(raw);
+        if (!parsed.ok || !parsed.updates) {
+            reasons.push(`unreadable reply (${parsed.parseError || 'no JSON object'})`);
+            convo.push({ role: 'user', content: 'Your previous reply was not a valid JSON object. Reply again with ONLY the JSON object, no commentary or markdown.' });
+            continue;
+        }
+        let val;
+        try {
+            val = validate(parsed.updates);
+        } catch (err) {
+            reasons.push(`validation error: ${err?.message || err}`);
+            break;
+        }
+        if (val.ok) return { ok: true, result: val, warnings: val.warnings || [] };
+        reasons.push((val.errors || []).join('; ') || 'reply failed validation');
+        convo.push({ role: 'user', content: `Fix these problems and reply with ONLY the corrected JSON object: ${(val.errors || []).join('; ')}` });
+    }
+    const reason = reasons.join(' → ') || 'unknown error';
+    console.warn(`[GameFramework] ${label} fell back to a placeholder: ${reason}`);
+    return { ok: false, reason };
+}
+
+function joinGrounding(lorebookText = '', grounding = '') {
+    return [grounding, lorebookText].map(t => String(t || '').trim()).filter(Boolean).join('\n\n');
+}
+
 export async function compileRaceCard({
     raceName,
     schema,
@@ -239,6 +290,7 @@ export async function compileRaceCard({
     allowLewdClasses = false,
     lorebookFilter = [],
     lorebooksEnabled = true,
+    grounding = '',
     profileId = '',
     maxTokens = 3000,
 }) {
@@ -250,18 +302,21 @@ export async function compileRaceCard({
     if (!force && cached?.locked) {
         return { ok: true, raceCard: cached, fromCache: true, locked: true };
     }
+    let lorebookText = '';
     try {
         const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
-        const lorebookText = scoreLorebookEntries(entries, [raceName], 4500);
-        const messages = buildRaceCardCompilerMessages({ raceName, schema, lorebookText, allowLewdClasses });
-        const raw = await sendLlmRequest({ profileId, messages, maxTokens });
-        const parsed = parseClerkResponse(raw);
-        if (parsed.ok && parsed.updates) {
-            const val = validateCompiledRaceCard({ ...parsed.updates, source: 'compiler' }, { raceName, schema, allowLewdClasses });
-            return { ok: true, raceCard: val.raceCard, fallback: false };
-        }
-    } catch { /* fallback below */ }
-    return { ok: true, raceCard: buildFallbackRaceCard(raceName, schema, { allowLewdClasses }), fallback: true };
+        lorebookText = scoreLorebookEntries(entries, [raceName], 4500, { strict: true });
+    } catch { /* lorebooks are optional context */ }
+    const messages = buildRaceCardCompilerMessages({ raceName, schema, lorebookText: joinGrounding(lorebookText, grounding), allowLewdClasses });
+    const run = await runValidatedCompiler({
+        label: `Race Card "${raceName}"`,
+        profileId,
+        messages,
+        maxTokens,
+        validate: (doc) => validateCompiledRaceCard(doc, { raceName, schema, allowLewdClasses }),
+    });
+    if (run.ok) return { ok: true, raceCard: run.result.raceCard, fallback: false, warnings: run.warnings };
+    return { ok: true, raceCard: buildFallbackRaceCard(raceName, schema, { allowLewdClasses }), fallback: true, reason: run.reason };
 }
 
 export async function compileTransformationForm({
@@ -272,6 +327,7 @@ export async function compileTransformationForm({
     allowLewdClasses = false,
     lorebookFilter = [],
     lorebooksEnabled = true,
+    grounding = '',
     profileId = '',
     maxTokens = 2500,
 }) {
@@ -283,18 +339,21 @@ export async function compileTransformationForm({
     if (!force && cached?.locked) {
         return { ok: true, form: cached, fromCache: true, locked: true };
     }
+    let lorebookText = '';
     try {
         const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
-        const lorebookText = scoreLorebookEntries(entries, [formName], 3500);
-        const messages = buildFormCompilerMessages({ formName, replaceSkills, lorebookText, allowLewdClasses });
-        const raw = await sendLlmRequest({ profileId, messages, maxTokens });
-        const parsed = parseClerkResponse(raw);
-        if (parsed.ok && parsed.updates) {
-            const val = validateCompiledFormCard({ ...parsed.updates, source: 'compiler' }, { formName, allowLewdClasses });
-            return { ok: true, form: val.form, fallback: false };
-        }
-    } catch { /* fallback below */ }
-    return { ok: true, form: buildFallbackTransformationForm(formName, { replaceSkills, allowLewdClasses }), fallback: true };
+        lorebookText = scoreLorebookEntries(entries, [formName], 3500, { strict: true });
+    } catch { /* optional */ }
+    const messages = buildFormCompilerMessages({ formName, replaceSkills, lorebookText: joinGrounding(lorebookText, grounding), allowLewdClasses });
+    const run = await runValidatedCompiler({
+        label: `Form "${formName}"`,
+        profileId,
+        messages,
+        maxTokens,
+        validate: (doc) => validateCompiledFormCard(doc, { formName, replaceSkills, allowLewdClasses }),
+    });
+    if (run.ok) return { ok: true, form: run.result.form, fallback: false, warnings: run.warnings };
+    return { ok: true, form: buildFallbackTransformationForm(formName, { replaceSkills, allowLewdClasses }), fallback: true, reason: run.reason };
 }
 
 export async function discoverRaceOptions({
@@ -302,28 +361,33 @@ export async function discoverRaceOptions({
     recentText = '',
     lorebookFilter = [],
     lorebooksEnabled = true,
+    grounding = '',
     allowLewdClasses = false,
     profileId = '',
     maxTokens = 2500,
     useAi = true,
 }) {
-    const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
+    let entries = [];
+    try {
+        entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
+    } catch { /* optional */ }
+    let reason = useAi ? '' : 'AI discovery disabled';
     if (useAi) {
-        try {
-            const lorebookText = scoreLorebookEntries(entries, [raceName], 4000);
-            const messages = buildRaceDiscoveryMessages({ raceName, lorebookText, recentText, allowLewdClasses });
-            const raw = await sendLlmRequest({ profileId, messages, maxTokens });
-            const parsed = parseClerkResponse(raw);
-            if (parsed.ok && (Array.isArray(parsed.updates?.evolutions) || Array.isArray(parsed.updates?.transformations))) {
-                return {
-                    evolutions: (parsed.updates.evolutions || []).filter(e => e?.name),
-                    transformations: (parsed.updates.transformations || []).filter(t => t?.name),
-                    source: 'ai',
-                };
-            }
-        } catch { /* fallback below */ }
+        const lorebookText = scoreLorebookEntries(entries, [raceName], 4000, { strict: true });
+        const messages = buildRaceDiscoveryMessages({ raceName, lorebookText: joinGrounding(lorebookText, grounding), recentText, allowLewdClasses });
+        const run = await runValidatedCompiler({
+            label: `Lineage discovery for "${raceName}"`,
+            profileId,
+            messages,
+            maxTokens,
+            validate: (doc) => validateRaceDiscoveryOutput(doc, { allowLewdClasses }),
+        });
+        if (run.ok) {
+            return { evolutions: run.result.evolutions, transformations: run.result.transformations, source: 'ai' };
+        }
+        reason = run.reason;
     }
-    return { ...buildFallbackRaceDiscoveries({ raceName, lorebookEntries: entries, allowLewdClasses }), source: 'offline' };
+    return { ...buildFallbackRaceDiscoveries({ raceName, lorebookEntries: entries, allowLewdClasses }), source: 'offline', reason };
 }
 
 export async function generateCustomRulesetWithAi({ description, profileId = '', maxTokens = 3000 }) {

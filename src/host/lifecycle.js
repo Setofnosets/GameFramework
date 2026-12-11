@@ -28,6 +28,8 @@ import { createClerkController } from './clerk.js';
 import { runPendingFormFits } from './npc-forms.js';
 import { createCastingDirector } from './casting-director.js';
 import { createOffscreenLife } from './offscreen-life.js';
+import { createRaceDraftRunner } from './race-drafts.js';
+import { buildCompilerGrounding } from './class-grounding.js';
 import { shouldAutoTriggerClerk } from '../modules/clerk-protocol.js';
 import { createStateStore } from '../core/store/store.js';
 import { composePromptZones } from '../core/prompt/composer.js';
@@ -184,7 +186,15 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             // Off-screen NPC life: mark revealed events, then tick every N turns / X in-world hours.
             try { offscreenLife.markMet(); } catch (err) { console.warn('[GameFramework] Off-screen life:', err); }
             offscreenLife.maybeRun().catch(err => console.warn('[GameFramework] Off-screen life failed:', err));
+            // Races: species the Clerk recorded become races; Draft races compile in the background.
+            raceDrafts.run();
         },
+    });
+    const raceDrafts = createRaceDraftRunner({
+        store,
+        getConfig,
+        getRuntime: () => runtimeApi,
+        onUpdated: () => refreshAllUi(),
     });
     const casting = createCastingDirector({ store, getConfig, onUpdated: () => refreshAllUi() });
     const offscreenLife = createOffscreenLife({
@@ -740,8 +750,25 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 uiCallbacks.onDecorateAll?.();
                 refreshAllUi();
                 ensureActiveScriptsInitialized().catch(() => {});
+                raceDrafts.run();
             }, 120);
         });
+    }
+
+    /** Campaign Records (+ selected character cards) for a class-system compile. Never throws. */
+    async function groundCompiler(targetName, { ownerNames = [], includePlayer = false } = {}) {
+        try {
+            return await buildCompilerGrounding({ store, cfg: getConfig(), targetName, ownerNames: ownerNames || [], includePlayer });
+        } catch (err) {
+            console.warn('[GameFramework] Compiler grounding failed:', err);
+            return { text: '', sources: [] };
+        }
+    }
+
+    function raceOwnerNames(raceName) {
+        const reg = store.getState('skills')?.races || {};
+        const hit = Object.values(reg).find(r => String(r?.name || '').toLowerCase() === String(raceName || '').toLowerCase());
+        return (hit?.owners || []).map(o => o.name).filter(Boolean);
     }
 
     const runtimeApi = {
@@ -752,6 +779,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         worldProg,
         casting,
         offscreenLife,
+        raceDrafts,
         mapArchitect,
         visuals,
         companion,
@@ -841,10 +869,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         getActiveSchema,
         syncClassToRpgSheet,
         listLorebooks: () => listAvailableLorebooks(),
-        compileClassCard: (className, opts = {}) => {
+        compileClassCard: async (className, opts = {}) => {
             const cfg = getConfig();
+            const g = await groundCompiler(className, { ownerNames: opts.ownerNames, includePlayer: opts.includePlayer });
             return compileClassCard({
                 className,
+                grounding: g.text,
                 briefHint: opts.briefHint || '',
                 force: Boolean(opts.force),
                 schema: getActiveSchema(),
@@ -856,9 +886,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 maxTokens: cfg.workers?.maxTokens || 4000,
             });
         },
-        discoverClassesBroadly: (opts = {}) => {
+        discoverClassesBroadly: async (opts = {}) => {
             const cfg = getConfig();
+            const cs = store.getState('classSystem')?.state;
+            const g = await groundCompiler(cs?.activeClassName || '', { includePlayer: true });
             return discoverClassesBroadly({
+                grounding: g.text,
                 classState: store.getState('classSystem')?.state,
                 rpgState: store.getState('rpgSheet'),
                 recentText: getRecentText(4),
@@ -870,10 +903,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 useAi: opts.useAi !== false,
             });
         },
-        compileAmbitionChecklist: (opts = {}) => {
+        compileAmbitionChecklist: async (opts = {}) => {
             const cfg = getConfig();
+            const g = await groundCompiler(opts.targetName || '', { includePlayer: true });
             return compileAmbitionChecklist({
                 ...opts,
+                grounding: g.text,
                 classState: store.getState('classSystem')?.state || {},
                 lorebookFilter: cfg.classSystem?.lorebookFilter || [],
                 lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
@@ -884,6 +919,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         compilePartyCompanionClasses: async () => {
             const cfg = getConfig();
             const res = await compilePartyCompanionClasses({
+                groundingFor: (name, ownerNames) => groundCompiler(name, { ownerNames }),
                 rpgState: store.getState('rpgSheet') || {},
                 codex: store.getState('classSystem')?.codex || {},
                 schema: getActiveSchema(),
@@ -948,10 +984,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 enableKeywords: Boolean(opts.enableKeywords ?? cfg.classSystem?.lorebookKeywords),
             });
         },
-        compileRaceCard: (raceName, opts = {}) => {
+        compileRaceCard: async (raceName, opts = {}) => {
             const cfg = getConfig();
-            return compileRaceCard({
+            const g = await groundCompiler(raceName, { ownerNames: opts.ownerNames || raceOwnerNames(raceName) });
+            const res = await compileRaceCard({
                 raceName,
+                grounding: g.text,
                 force: Boolean(opts.force),
                 schema: getActiveSchema(),
                 existingRaces: store.getState('skills')?.races || {},
@@ -959,13 +997,16 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 lorebookFilter: cfg.classSystem?.lorebookFilter || [],
                 lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
-                maxTokens: cfg.workers?.maxTokens || 3000,
+                maxTokens: Math.max(3000, cfg.workers?.maxTokens || 3000),
             });
+            return { ...res, groundingSources: g.sources };
         },
-        compileTransformationForm: (formName, opts = {}) => {
+        compileTransformationForm: async (formName, opts = {}) => {
             const cfg = getConfig();
-            return compileTransformationForm({
+            const g = await groundCompiler(formName, { ownerNames: opts.ownerNames });
+            const res = await compileTransformationForm({
                 formName,
+                grounding: g.text,
                 replaceSkills: Boolean(opts.replaceSkills),
                 force: Boolean(opts.force),
                 existingForms: store.getState('skills')?.forms || {},
@@ -973,13 +1014,17 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 lorebookFilter: cfg.classSystem?.lorebookFilter || [],
                 lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
-                maxTokens: cfg.workers?.maxTokens || 2500,
+                maxTokens: Math.max(2500, cfg.workers?.maxTokens || 2500),
             });
+            return { ...res, groundingSources: g.sources };
         },
-        discoverRaceOptions: (opts = {}) => {
+        discoverRaceOptions: async (opts = {}) => {
             const cfg = getConfig();
+            const raceName = opts.raceName ?? store.getState('classSystem')?.state?.raceName ?? '';
+            const g = await groundCompiler(raceName, { ownerNames: opts.ownerNames || raceOwnerNames(raceName) });
             return discoverRaceOptions({
-                raceName: opts.raceName ?? store.getState('classSystem')?.state?.raceName ?? '',
+                raceName,
+                grounding: g.text,
                 recentText: getRecentText(4),
                 lorebookFilter: cfg.classSystem?.lorebookFilter || [],
                 lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,

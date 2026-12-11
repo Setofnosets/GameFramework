@@ -233,6 +233,9 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             racesEnabled: false,
             raceEvolutionsEnabled: false,
             transformationsEnabled: false,
+            campaignRecords: true,
+            injectCharacterCards: false,
+            characterCardFilter: [],
         },
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'

@@ -18,7 +18,30 @@ import {
 import { loadUiGeometry, saveUiGeometry, updateScopedConfig } from '../host/storage.js';
 import { tipAttr, hideRichTooltip } from './tooltip.js';
 import { renderSkillCodexTab, renderCodexSyncTab } from './skill-codex-tab.js';
-import { buildFallbackRaceCard, buildFallbackTransformationForm, evaluateRaceTransitionEligibility, slugifyRace } from '../core/class-system/races.js';
+import { buildFallbackTransformationForm, evaluateRaceTransitionEligibility, slugifyRace, buildRaceDraft, raceCardStatus } from '../core/class-system/races.js';
+
+const RACE_STATUS_BADGE = {
+    draft: { label: 'Draft', title: 'Not compiled yet; compiling in the background.', color: 'var(--gf-warn, #d9a441)' },
+    placeholder: { label: 'Placeholder', title: 'The AI compile failed; these are generic offline traits. Use ↻ Compile to retry.', color: 'var(--gf-danger)' },
+    manual: { label: 'Manual', title: 'Edited by hand.', color: 'var(--gf-accent)' },
+    compiled: { label: 'Compiled', title: 'Compiled by the AI.', color: 'var(--gf-good)' },
+};
+
+function raceStatusBadge(card, reason = '') {
+    const st = RACE_STATUS_BADGE[raceCardStatus(card)];
+    if (!st) return '';
+    const title = reason ? `${st.title} Last failure: ${reason}` : st.title;
+    return `<span class="gf-badge" style="color:${st.color};border-color:${st.color};" title="${esc(title)}">${st.label}</span>`;
+}
+
+/** Status line after a compile, with the fallback reason when there is one. */
+function compileStatusText(kind, name, res) {
+    if (!res) return `${kind} "${name}": no result.`;
+    const src = (res.groundingSources || []).length ? ` Grounded in: ${res.groundingSources.slice(0, 5).join(', ')}${res.groundingSources.length > 5 ? '…' : ''}.` : '';
+    if (res.fallback) return `${kind} "${name}" fell back to placeholder traits: ${res.reason || 'unknown error'}.${src}`;
+    const warn = (res.warnings || []).length ? ` (${res.warnings.join(' ')})` : '';
+    return `Compiled ${kind} "${name}" with the AI${warn}.${src}`;
+}
 
 function renderHooksDrawer(ambition, { isLineage = false } = {}) {
     if (!ambition) return '';
@@ -178,6 +201,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
     const skillTabState = { skillQuery: '', skillFilter: 'all', editingSkill: null };
 
     const setStatus = (msg) => { statusMsg = String(msg || ''); };
+    // Seed races from sheet species and compile Drafts in the background; re-render when one lands.
+    runtime.raceDrafts?.run()?.then?.((res) => { if (res?.compiled && document.getElementById('gf-class-codex')) render(); });
 
     function inspectClass({ name, classId, kind = 'discoverable', item = null }) {
         const cid = classId || slugifyClass(name);
@@ -245,7 +270,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
         } else if (activeTab === 'lineage' && racesEnabled) {
             const racesMap = skillReg.races || {};
             const formsMap = skillReg.forms || {};
-            const activeRaceCard = subject.raceId ? (racesMap[subject.raceId] || buildFallbackRaceCard(subject.raceName, runtime.getActiveSchema())) : null;
+            const activeRaceCard = subject.raceId ? (racesMap[subject.raceId] || null) : null;
+            const activeRaceStatus = raceCardStatus(activeRaceCard);
             const evolutions = subject.raceRoster?.evolutions || [];
             const transforms = subject.raceRoster?.transformations || [];
             const pastRaces = Object.values(subject.raceHistory || {}).filter(h => h && h.raceId !== subject.raceId);
@@ -255,7 +281,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ${switcherHtml}
                 <div class="gf-card">
                     <div class="gf-card-title">
-                        <span>🧬 Active Race: <strong>${esc(subject.raceName || 'Unset')}</strong> ${subject.bloodlineAwakened ? '<span class="gf-badge" style="color:var(--gf-good);">Bloodline Awakened</span>' : ''}</span>
+                        <span>🧬 Active Race: <strong>${esc(subject.raceName || 'Unset')}</strong> ${subject.raceName ? raceStatusBadge(activeRaceCard, runtime.raceDrafts?.reasonFor(subject.raceId)) : ''} ${subject.bloodlineAwakened ? '<span class="gf-badge" style="color:var(--gf-good);">Bloodline Awakened</span>' : ''}</span>
                         <div class="gf-chips" style="margin:0;">
                             <input id="gf-lin-race-inp" class="gf-input" placeholder="Set race name..." value="${esc(subject.raceName || '')}" style="width:140px;" />
                             <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-set-race">Set</button>
@@ -264,7 +290,9 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         </div>
                     </div>
                     ${subject.forcedRaceArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);margin-top:4px;">⚠ Forced Race Arc: ${esc(subject.forcedRaceArc.raceName)} (${esc(subject.forcedRaceArc.cause)})</div>` : ''}
-                    ${activeRaceCard ? `
+                    ${subject.raceName && (activeRaceStatus === 'draft' || activeRaceStatus === 'missing') ? `
+                        <div class="gf-muted-sm" style="margin-top:4px;">Racial traits and skills appear once the Race Card is compiled${runtime.raceDrafts?.isRunning() ? ' (compiling now…)' : '. Use ↻ AI Compile to do it now'}.</div>
+                    ` : activeRaceCard ? `
                         <div class="gf-muted-sm" style="margin-top:4px;">${esc(activeRaceCard.brief || '')}</div>
                         ${activeRaceCard.traits?.summary ? `<div class="gf-muted-sm"><strong>Traits:</strong> ${esc(activeRaceCard.traits.summary)}</div>` : ''}
                         <div class="gf-chips" style="margin-top:4px;">
@@ -349,7 +377,13 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     if (!rn) return;
                     runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'setRace', raceName: rn } }, summary: `Set race ${rn}` });
                     if (!skillReg.races?.[slugifyRace(rn)]) {
-                        runtime.store.recordUserEdit('skills', { delta: { upsertRace: buildFallbackRaceCard(rn, runtime.getActiveSchema()) }, summary: `Seeded race ${rn}` });
+                        const ownerName = subject.name || runtime.store.getState('rpgSheet')?.pc?.name || 'Player';
+                        const draft = buildRaceDraft(rn, { owners: [{ type: 'character', name: ownerName }] });
+                        if (draft) runtime.store.recordUserEdit('skills', { delta: { upsertRace: draft, force: false }, summary: `Draft race ${rn}` });
+                        setStatus(`Set race "${rn}". Its Race Card is compiling in the background.`);
+                        runtime.raceDrafts?.compileDrafts().then(() => render()).catch(() => {});
+                    } else {
+                        setStatus(`Set race "${rn}".`);
                     }
                     runtime.syncClassToRpgSheet();
                     render();
@@ -358,12 +392,13 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     if (!subject.raceName) return;
                     setStatus(`AI-compiling Race Card "${subject.raceName}"...`);
                     render();
-                    const res = await runtime.compileRaceCard(subject.raceName, { force: true });
+                    const res = await runtime.compileRaceCard(subject.raceName, { force: true, ownerNames: [subject.name].filter(Boolean) });
                     if (res?.raceCard) {
                         runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Compiled race ${res.raceCard.name}` });
+                        runtime.raceDrafts?.noteReason(res.raceCard.id, res.fallback ? res.reason : '');
                         runtime.syncClassToRpgSheet();
-                        setStatus(`Compiled Race Card "${res.raceCard.name}"${res.fallback ? ' (fallback)' : ' (AI)'}.`);
                     }
+                    setStatus(compileStatusText('Race Card', subject.raceName, res));
                     render();
                 });
                 root.querySelector('.gf-lin-awaken')?.addEventListener('click', () => {
@@ -390,7 +425,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     render();
                     const res = await runtime.discoverRaceOptions({ raceName: subject.raceName });
                     runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'mergeRaceDiscovery', evolutions: res.evolutions, transformations: res.transformations } }, summary: 'Discovered lineage options' });
-                    setStatus(`Discovered ${(res.evolutions || []).length} evolution(s) and ${(res.transformations || []).length} form(s).`);
+                    setStatus(`Discovered ${(res.evolutions || []).length} evolution(s) and ${(res.transformations || []).length} form(s)${res.source === 'offline' ? ` from offline rules (AI discovery failed: ${res.reason || 'unknown error'})` : ''}.`);
                     render();
                 });
                 root.querySelector('.gf-lin-pin-amb')?.addEventListener('click', () => {
@@ -442,16 +477,16 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ${raceList.length ? raceList.map(r => `
                     <div class="gf-card">
                         <div class="gf-card-title">
-                            <span>${r.locked ? '🔒 ' : ''}<strong>${esc(r.name)}</strong> <span class="gf-badge">${esc(r.kind || 'base')}</span></span>
+                            <span>${r.locked ? '🔒 ' : ''}<strong>${esc(r.name)}</strong> <span class="gf-badge">${esc(r.kind || 'base')}</span> ${raceStatusBadge(r, runtime.raceDrafts?.reasonFor(r.id))}</span>
                             <div class="gf-chips" style="margin:0;">
                                 <button type="button" class="gf-btn-xs gf-enc-assign-race" data-name="${esc(r.name)}">Assign</button>
                                 <button type="button" class="gf-btn-xs gf-enc-compile-race" data-name="${esc(r.name)}">↻ Compile</button>
                                 <button type="button" class="gf-btn-xs gf-enc-del-race" data-id="${esc(r.id)}">🗑</button>
                             </div>
                         </div>
-                        <div class="gf-muted-sm">${esc(r.brief || r.traits?.summary || '')}</div>
+                        <div class="gf-muted-sm">${esc(r.brief || r.traits?.summary || (raceCardStatus(r) === 'draft' ? 'Awaiting compile.' : ''))}${(r.owners || []).length ? ` <span class="gf-muted-sm">· ${esc(r.owners.map(o => o.name).join(', '))}</span>` : ''}</div>
                     </div>
-                `).join('') : '<div class="gf-empty">No canonical races compiled yet.</div>'}
+                `).join('') : '<div class="gf-empty">No canonical races yet.</div>'}
 
                 <div class="gf-form-inline" style="margin:10px 0 8px;">
                     <input id="gf-enc-form-name" class="gf-input" placeholder="Add & compile form (e.g. Dragon Aspect)..." style="flex:1;" />
@@ -479,8 +514,11 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     setStatus(`Compiling race "${rn}"...`);
                     render();
                     const res = await runtime.compileRaceCard(rn, { force: true });
-                    if (res?.raceCard) runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Added race ${rn}` });
-                    setStatus(`Compiled race "${rn}".`);
+                    if (res?.raceCard) {
+                        runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Added race ${rn}` });
+                        runtime.raceDrafts?.noteReason(res.raceCard.id, res.fallback ? res.reason : '');
+                    }
+                    setStatus(compileStatusText('Race Card', rn, res));
                     render();
                 });
                 root.querySelectorAll('.gf-enc-assign-race').forEach(b => b.addEventListener('click', () => {
@@ -490,8 +528,16 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     render();
                 }));
                 root.querySelectorAll('.gf-enc-compile-race').forEach(b => b.addEventListener('click', async () => {
-                    const res = await runtime.compileRaceCard(b.dataset.name, { force: true });
-                    if (res?.raceCard) runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Recompiled race ${b.dataset.name}` });
+                    setStatus(`Compiling race "${b.dataset.name}"...`);
+                    render();
+                    const owners = skillReg.races?.[slugifyRace(b.dataset.name)]?.owners || [];
+                    const res = await runtime.compileRaceCard(b.dataset.name, { force: true, ownerNames: owners.map(o => o.name) });
+                    if (res?.raceCard) {
+                        runtime.store.recordUserEdit('skills', { delta: { upsertRace: { ...res.raceCard, owners }, force: true }, summary: `Recompiled race ${b.dataset.name}` });
+                        runtime.raceDrafts?.noteReason(res.raceCard.id, res.fallback ? res.reason : '');
+                        runtime.syncClassToRpgSheet();
+                    }
+                    setStatus(compileStatusText('Race Card', b.dataset.name, res));
                     render();
                 }));
                 root.querySelectorAll('.gf-enc-del-race').forEach(b => b.addEventListener('click', () => {
@@ -506,7 +552,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     render();
                     const res = await runtime.compileTransformationForm(fn, { replaceSkills, force: true });
                     if (res?.form) runtime.store.recordUserEdit('skills', { delta: { upsertForm: res.form, force: true }, summary: `Added form ${fn}` });
-                    setStatus(`Compiled form "${fn}".`);
+                    setStatus(compileStatusText('Form', fn, res));
                     render();
                 });
                 root.querySelectorAll('.gf-enc-activate-form').forEach(b => b.addEventListener('click', () => {
