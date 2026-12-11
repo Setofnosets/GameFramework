@@ -78,9 +78,15 @@ export async function architectEncounterWithAi({
     partySummary = '',
     location = '',
     mode = 'tactical',
+    knownClasses = [],
+    knownRaces = [],
+    knownForms = [],
     profileId = '',
     maxTokens = 800,
 } = {}) {
+    const clsHint = Array.isArray(knownClasses) && knownClasses.length ? `Known Classes: ${knownClasses.slice(0, 12).join(', ')}` : '';
+    const raceHint = Array.isArray(knownRaces) && knownRaces.length ? `Known World Races: ${knownRaces.slice(0, 12).join(', ')}` : '';
+    const formHint = Array.isArray(knownForms) && knownForms.length ? `Known Forms: ${knownForms.slice(0, 10).join(', ')}` : '';
     const messages = [
         {
             role: 'system',
@@ -95,6 +101,9 @@ export async function architectEncounterWithAi({
             content: [
                 location ? `Location: ${location}` : '',
                 partySummary ? `Party: ${partySummary}` : '',
+                clsHint,
+                raceHint,
+                formHint,
                 recentText ? `Recent Scene:\n${String(recentText).slice(-1200)}` : '',
                 `Mode: ${mode}`,
             ].filter(Boolean).join('\n\n'),

@@ -11,6 +11,9 @@
 import { getContext } from '../host/st.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { NPC_DEFAULT_FIELDS, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-library-modal.js';
+import { openCharacterCreatorModal } from './character-creator-modal.js';
+import { extractIdentityFromNpc } from '../core/entities/character-library.js';
 import { openCardImportModal } from './card-import-modal.js';
 import { npcFormsPanelHtml, bindNpcFormsPanel } from './npc-forms-panel.js';
 import { injectionSwitchHtml, contextPreviewHtml, bindNpcCastingControls, INJECTION_BADGE } from './npc-casting-panel.js';
@@ -350,6 +353,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px;flex-wrap:wrap;">
             <strong>${esc(rec.name)}</strong>
             <div style="display:flex;gap:4px;">
+                <button type="button" id="gf-npc-save-lib" class="gf-btn">📚 Save to Library</button>
                 <button type="button" id="gf-npc-refresh" class="gf-btn">↻ Force Refresh</button>
                 <button type="button" id="gf-npc-delete" class="gf-btn">🗑 Delete</button>
             </div>
@@ -395,6 +399,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     const html = `
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
             <button type="button" id="gf-npc-scan" class="gf-btn">🔍 Scan Story</button>
+            <button type="button" id="gf-npc-global-lib" class="gf-btn">📚 Global Library</button>
             <button type="button" id="gf-npc-import-st" class="gf-btn gf-btn-primary" title="Pick one of your saved SillyTavern character cards">📥 Import from SillyTavern</button>
             <button type="button" id="gf-npc-import" class="gf-btn" title="Card (.png/.json), NPC backup, or .gfchar/.mnpc file">📄 Import File</button>
             <button type="button" id="gf-npc-export" class="gf-btn" title="Download this chat's NPC Bank as a backup file">⬇ Export File</button>
@@ -416,6 +421,12 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         btn.addEventListener('click', () => openNpcBankEditor(runtime, { focusKey: btn.dataset.key }));
     });
 
+    backdrop.querySelector('#gf-npc-global-lib')?.addEventListener('click', () => {
+        openCharacterLibraryModal(runtime, { onOpenInCreator: (r) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: r }) });
+    });
+    backdrop.querySelector('#gf-npc-save-lib')?.addEventListener('click', () => {
+        if (rec) openSaveToLibraryDialog(runtime, extractIdentityFromNpc(rec), { hasBuildSnapshot: false });
+    });
     backdrop.querySelector('#gf-npc-scan')?.addEventListener('click', async (e) => {
         e.target.disabled = true;
         e.target.textContent = 'Scanning...';

@@ -18,6 +18,43 @@ import {
 import { loadUiGeometry, saveUiGeometry, updateScopedConfig } from '../host/storage.js';
 import { tipAttr, hideRichTooltip } from './tooltip.js';
 import { renderSkillCodexTab, renderCodexSyncTab } from './skill-codex-tab.js';
+import { buildFallbackRaceCard, buildFallbackTransformationForm, evaluateRaceTransitionEligibility, slugifyRace } from '../core/class-system/races.js';
+
+function renderHooksDrawer(ambition, { isLineage = false } = {}) {
+    if (!ambition) return '';
+    const allHooks = [];
+    for (const st of ambition.steps || []) {
+        for (const h of st.hooks || []) {
+            allHooks.push({ ...h, stepId: st.id, stepLabel: st.label });
+        }
+    }
+    for (const h of ambition.hooks || []) {
+        allHooks.push({ ...h, stepId: '', stepLabel: 'General' });
+    }
+    const activeCount = allHooks.filter(h => h.status === 'active').length;
+    const resolvedCount = allHooks.filter(h => h.status === 'resolved').length;
+    const closedCount = allHooks.filter(h => h.status === 'closed').length;
+    const clsPrefix = isLineage ? 'gf-lin-hook' : 'gf-amb-hook';
+    return `
+        <details class="gf-cs-hooks-drawer" style="margin-top:6px;">
+            <summary class="gf-muted-sm" style="cursor:pointer;">🕵 Planted Hooks (Spoiler) — ${activeCount} active · ${resolvedCount} resolved · ${closedCount} closed</summary>
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+                ${allHooks.length ? allHooks.map(h => `
+                    <div class="gf-card" style="padding:5px 8px;margin:0;">
+                        <div class="gf-card-title" style="font-size:11px;">
+                            <span><span class="gf-badge">${esc(h.status)}</span> ${h.stepId ? `<span class="gf-badge">[${esc(h.stepId)}]</span>` : ''} ${esc(h.summary)}</span>
+                            <div class="gf-chips" style="margin:0;">
+                                ${h.status === 'active' ? `<button type="button" class="gf-btn-xs ${clsPrefix}-close" data-hid="${esc(h.id)}" data-sid="${esc(h.stepId)}">Close</button>` : ''}
+                                <button type="button" class="gf-btn-xs ${clsPrefix}-rm" data-hid="${esc(h.id)}" data-sid="${esc(h.stepId)}">Remove</button>
+                            </div>
+                        </div>
+                        ${h.closedReason ? `<div class="gf-muted-sm">Reason: ${esc(h.closedReason)}</div>` : ''}
+                    </div>
+                `).join('') : '<div class="gf-muted-sm">No hidden leads planted yet.</div>'}
+            </div>
+        </details>
+    `;
+}
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -130,7 +167,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
     backdrop.id = 'gf-class-codex';
     backdrop.className = 'gf-modal-backdrop';
 
-    let activeTab = initialTab; // 'classes' | 'skills' | 'sync'
+    let activeTab = initialTab; // 'classes' | 'lineage' | 'races' | 'skills' | 'sync'
+    let selectedCharId = ''; // '' = PC, else companion id
     let pendingConfirm = null;
     let inspected = null; // { classId, name, kind, item }
     let editingClassId = null;
@@ -163,8 +201,35 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
         if (!st) return;
 
         const skillCount = Object.keys(skillReg.skills || {}).length;
+        const raceCount = Object.keys(skillReg.races || {}).length;
+        const formCount = Object.keys(skillReg.forms || {}).length;
         const classCount = Object.keys(codex).length;
         const sandboxBypass = Boolean(cfg.classSystem?.sandboxBypass);
+        const racesEnabled = Boolean(cfg.classSystem?.racesEnabled);
+        const evolutionsEnabled = racesEnabled && Boolean(cfg.classSystem?.raceEvolutionsEnabled);
+        const transformationsEnabled = racesEnabled && Boolean(cfg.classSystem?.transformationsEnabled);
+        const trackCompanions = Boolean(cfg.classSystem?.trackCompanions);
+        const companions = Object.values(st.companions || {});
+        const showSwitcher = trackCompanions || companions.length > 0;
+        if (selectedCharId && !st.companions?.[selectedCharId]) selectedCharId = '';
+        const subject = selectedCharId ? st.companions[selectedCharId] : st;
+        const pcName = runtime.store.getState('rpgSheet')?.pc?.name || 'PC';
+
+        const switcherHtml = showSwitcher ? `
+            <div class="gf-cs-char-switcher gf-chips" style="margin-bottom:8px;">
+                <button type="button" class="gf-btn-xs ${!selectedCharId ? 'gf-btn-primary' : ''} gf-cs-pick-char" data-cid="">👤 ${esc(pcName)}</button>
+                ${companions.map(c => `<button type="button" class="gf-btn-xs ${selectedCharId === c.id ? 'gf-btn-primary' : ''} gf-cs-pick-char" data-cid="${esc(c.id)}">${c.role === 'party' ? '🛡' : '👥'} ${esc(c.name)}${c.paused ? ' (Paused)' : ''}</button>`).join('')}
+            </div>
+            ${selectedCharId ? `
+                <div class="gf-cs-companion-bar gf-card" style="padding:6px 10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+                    <span><strong>${esc(subject.name)}</strong> <span class="gf-badge">${esc(subject.role || 'npc')}</span> ${subject.paused ? '<span class="gf-badge" style="color:var(--gf-warn);">Paused</span>' : ''}</span>
+                    <div class="gf-chips" style="margin:0;">
+                        <button type="button" class="gf-btn-xs gf-cs-comp-pause">${subject.paused ? '▶ Resume Tracking' : '⏸ Pause Tracking'}</button>
+                        <button type="button" class="gf-btn-xs gf-cs-comp-rm">🗑 Remove</button>
+                    </div>
+                </div>
+            ` : ''}
+        ` : '';
 
         let bodyHtml = '';
         let postBind = null;
@@ -177,6 +242,283 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
             const tab = renderCodexSyncTab({ runtime, rerender: render, setStatus });
             bodyHtml = tab.html;
             postBind = tab.bind;
+        } else if (activeTab === 'lineage' && racesEnabled) {
+            const racesMap = skillReg.races || {};
+            const formsMap = skillReg.forms || {};
+            const activeRaceCard = subject.raceId ? (racesMap[subject.raceId] || buildFallbackRaceCard(subject.raceName, runtime.getActiveSchema())) : null;
+            const evolutions = subject.raceRoster?.evolutions || [];
+            const transforms = subject.raceRoster?.transformations || [];
+            const pastRaces = Object.values(subject.raceHistory || {}).filter(h => h && h.raceId !== subject.raceId);
+            const inCombat = Boolean(runtime.getActiveCombat());
+
+            bodyHtml = `
+                ${switcherHtml}
+                <div class="gf-card">
+                    <div class="gf-card-title">
+                        <span>🧬 Active Race: <strong>${esc(subject.raceName || 'Unset')}</strong> ${subject.bloodlineAwakened ? '<span class="gf-badge" style="color:var(--gf-good);">Bloodline Awakened</span>' : ''}</span>
+                        <div class="gf-chips" style="margin:0;">
+                            <input id="gf-lin-race-inp" class="gf-input" placeholder="Set race name..." value="${esc(subject.raceName || '')}" style="width:140px;" />
+                            <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-set-race">Set</button>
+                            ${subject.raceName ? '<button type="button" class="gf-btn-xs gf-lin-compile-race">↻ AI Compile</button>' : ''}
+                            ${subject.raceName && !subject.bloodlineAwakened ? '<button type="button" class="gf-btn-xs gf-lin-awaken">★ Awaken Bloodline</button>' : ''}
+                        </div>
+                    </div>
+                    ${subject.forcedRaceArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);margin-top:4px;">⚠ Forced Race Arc: ${esc(subject.forcedRaceArc.raceName)} (${esc(subject.forcedRaceArc.cause)})</div>` : ''}
+                    ${activeRaceCard ? `
+                        <div class="gf-muted-sm" style="margin-top:4px;">${esc(activeRaceCard.brief || '')}</div>
+                        ${activeRaceCard.traits?.summary ? `<div class="gf-muted-sm"><strong>Traits:</strong> ${esc(activeRaceCard.traits.summary)}</div>` : ''}
+                        <div class="gf-chips" style="margin-top:4px;">
+                            ${(activeRaceCard.innateSkills || []).map(sk => `<span class="gf-chip">${esc(sk.name)}</span>`).join('')}
+                            ${activeRaceCard.awakened?.skill ? `<span class="gf-chip" style="border-color:var(--gf-good);">★ ${esc(activeRaceCard.awakened.skill.name)} (Lv.${activeRaceCard.awakened.minLevel || 5})</span>` : ''}
+                        </div>
+                    ` : '<div class="gf-muted-sm" style="margin-top:4px;">Set a race above to attach canonical racial traits and skills.</div>'}
+                </div>
+
+                ${transformationsEnabled ? `
+                    <div class="gf-section-label">Transformations &amp; Alternate Forms</div>
+                    ${subject.activeFormName ? `
+                        <div class="gf-card" style="border-color:var(--gf-accent);">
+                            <div class="gf-card-title"><span>✨ Active Form: <strong>${esc(subject.activeFormName)}</strong></span><button type="button" class="gf-btn-xs gf-lin-revert-form">Revert Form</button></div>
+                        </div>
+                    ` : ''}
+                    <div class="gf-chips" style="margin-bottom:6px;">
+                        <button type="button" class="gf-btn-xs gf-lin-discover">🔍 Discover Evolutions &amp; Forms</button>
+                    </div>
+                    ${transforms.length ? transforms.map(t => `
+                        <div class="gf-card">
+                            <div class="gf-card-title">
+                                <span>${esc(t.name)} <span class="gf-badge">${t.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}</span> <span class="gf-badge">${esc(t.status || 'available')}</span></span>
+                                <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-shift" data-name="${esc(t.name)}">${subject.activeFormName === t.name ? 'Active' : 'Shift'}</button>
+                            </div>
+                            ${t.condition ? `<div class="gf-muted-sm">Condition: ${esc(t.condition)}</div>` : ''}
+                        </div>
+                    `).join('') : '<div class="gf-muted-sm">No transformations discovered yet.</div>'}
+                ` : ''}
+
+                ${evolutionsEnabled ? `
+                    <div class="gf-section-label">Lineage Ambition</div>
+                    ${subject.raceAmbition ? `
+                        <div class="gf-card">
+                            <div class="gf-card-title">${esc(subject.raceAmbition.targetName)} <span class="gf-badge">${esc(subject.raceAmbition.status)}</span> <button type="button" class="gf-btn-xs gf-lin-clear-amb">Clear</button></div>
+                            ${(subject.raceAmbition.steps || []).map(step => `
+                                <label class="gf-toggle-row"><input type="checkbox" class="gf-lin-step" data-id="${esc(step.id)}" ${step.done ? 'checked' : ''} /><span><span class="gf-badge">${esc(step.type || 'story')}</span> ${esc(step.label)}</span></label>
+                            `).join('')}
+                            ${renderHooksDrawer(subject.raceAmbition, { isLineage: true })}
+                        </div>
+                    ` : `
+                        <div class="gf-form-inline" style="margin-bottom:6px;">
+                            <input id="gf-lin-amb-inp" class="gf-input" placeholder="Pin lineage ambition (evolution or form)..." style="flex:1;" />
+                            <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-pin-amb">📌 Pin Lineage Goal</button>
+                        </div>
+                    `}
+                    <div class="gf-section-label">Racial Evolutions (${evolutions.length})</div>
+                    ${evolutions.length ? evolutions.map(e => {
+                        const gate = evaluateRaceTransitionEligibility(subject, { ...e, kind: 'evolution' }, { inCombat, sandboxBypass });
+                        return `
+                            <div class="gf-card">
+                                <div class="gf-card-title">
+                                    <span>${esc(e.name)} <span class="gf-badge">${esc(e.status || 'available')}</span></span>
+                                    <div class="gf-chips" style="margin:0;">
+                                        <button type="button" class="gf-btn-xs gf-lin-pin-evo" data-name="${esc(e.name)}" data-cond="${esc(e.condition || '')}">📌 Pin</button>
+                                        <button type="button" class="gf-btn-xs ${gate.allowed ? 'gf-btn-primary' : ''} gf-lin-evolve" data-name="${esc(e.name)}" ${gate.allowed ? '' : `disabled title="${esc(gate.reason)}"`}>${gate.allowed ? 'Evolve' : '🔒 Locked'}</button>
+                                    </div>
+                                </div>
+                                ${e.condition ? `<div class="gf-muted-sm">Condition: ${esc(e.condition)}</div>` : ''}
+                            </div>
+                        `;
+                    }).join('') : '<div class="gf-muted-sm">No evolution paths discovered yet.</div>'}
+                ` : ''}
+
+                ${pastRaces.length ? `
+                    <div class="gf-section-label">Lineage History (${pastRaces.length})</div>
+                    ${pastRaces.map(h => `
+                        <div class="gf-card">
+                            <div class="gf-card-title">
+                                <span>${esc(h.name)} ${h.reclaimLocked ? '<span class="gf-badge" style="color:var(--gf-danger);">Sealed</span>' : ''}</span>
+                                <button type="button" class="gf-btn-xs gf-lin-reclaim" data-name="${esc(h.name)}" ${h.reclaimLocked && !sandboxBypass ? 'disabled' : ''}>Reclaim</button>
+                            </div>
+                        </div>
+                    `).join('')}
+                ` : ''}
+            `;
+
+            postBind = (root) => {
+                const targetOpt = selectedCharId ? { targetCompanionId: selectedCharId } : {};
+                root.querySelector('.gf-lin-set-race')?.addEventListener('click', () => {
+                    const rn = root.querySelector('#gf-lin-race-inp')?.value.trim();
+                    if (!rn) return;
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'setRace', raceName: rn } }, summary: `Set race ${rn}` });
+                    if (!skillReg.races?.[slugifyRace(rn)]) {
+                        runtime.store.recordUserEdit('skills', { delta: { upsertRace: buildFallbackRaceCard(rn, runtime.getActiveSchema()) }, summary: `Seeded race ${rn}` });
+                    }
+                    runtime.syncClassToRpgSheet();
+                    render();
+                });
+                root.querySelector('.gf-lin-compile-race')?.addEventListener('click', async () => {
+                    if (!subject.raceName) return;
+                    setStatus(`AI-compiling Race Card "${subject.raceName}"...`);
+                    render();
+                    const res = await runtime.compileRaceCard(subject.raceName, { force: true });
+                    if (res?.raceCard) {
+                        runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Compiled race ${res.raceCard.name}` });
+                        runtime.syncClassToRpgSheet();
+                        setStatus(`Compiled Race Card "${res.raceCard.name}"${res.fallback ? ' (fallback)' : ' (AI)'}.`);
+                    }
+                    render();
+                });
+                root.querySelector('.gf-lin-awaken')?.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'awakenBloodline', raceName: subject.raceName } }, summary: 'Awakened Bloodline' });
+                    runtime.syncClassToRpgSheet();
+                    render();
+                });
+                root.querySelector('.gf-lin-revert-form')?.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'clearForm' } }, summary: 'Reverted form' });
+                    runtime.syncClassToRpgSheet();
+                    render();
+                });
+                root.querySelectorAll('.gf-lin-shift').forEach(b => b.addEventListener('click', () => {
+                    const fn = b.dataset.name;
+                    if (!skillReg.forms?.[slugifyRace(fn)]) {
+                        runtime.store.recordUserEdit('skills', { delta: { upsertForm: buildFallbackTransformationForm(fn) }, summary: `Seeded form ${fn}` });
+                    }
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'activateForm', formName: fn } }, summary: `Shifted into ${fn}` });
+                    runtime.syncClassToRpgSheet();
+                    render();
+                }));
+                root.querySelector('.gf-lin-discover')?.addEventListener('click', async () => {
+                    setStatus('Discovering evolutions & transformation forms...');
+                    render();
+                    const res = await runtime.discoverRaceOptions({ raceName: subject.raceName });
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'mergeRaceDiscovery', evolutions: res.evolutions, transformations: res.transformations } }, summary: 'Discovered lineage options' });
+                    setStatus(`Discovered ${(res.evolutions || []).length} evolution(s) and ${(res.transformations || []).length} form(s).`);
+                    render();
+                });
+                root.querySelector('.gf-lin-pin-amb')?.addEventListener('click', () => {
+                    const tn = root.querySelector('#gf-lin-amb-inp')?.value.trim();
+                    if (!tn) return;
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'pinLineageAmbition', targetName: tn } }, summary: `Pinned lineage ${tn}` });
+                    render();
+                });
+                root.querySelectorAll('.gf-lin-pin-evo').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'pinLineageAmbition', targetName: b.dataset.name, kind: 'evolution', condition: b.dataset.cond } }, summary: `Pinned ${b.dataset.name}` });
+                    render();
+                }));
+                root.querySelector('.gf-lin-clear-amb')?.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'clearLineageAmbition' } }, summary: 'Cleared lineage ambition' });
+                    render();
+                });
+                root.querySelectorAll('.gf-lin-step').forEach(cb => cb.addEventListener('change', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'toggleLineageStep', stepId: cb.dataset.id } }, summary: 'Toggled lineage step' });
+                    render();
+                }));
+                root.querySelectorAll('.gf-lin-hook-close').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'closeLineageHook', hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Closed lineage hook' });
+                    render();
+                }));
+                root.querySelectorAll('.gf-lin-hook-rm').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'removeLineageHook', hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Removed lineage hook' });
+                    render();
+                }));
+                root.querySelectorAll('.gf-lin-evolve').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'evolveRace', newRace: b.dataset.name } }, summary: `Evolved -> ${b.dataset.name}` });
+                    runtime.syncClassToRpgSheet();
+                    render();
+                }));
+                root.querySelectorAll('.gf-lin-reclaim').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...targetOpt, raceAction: { type: 'reclaimRace', raceName: b.dataset.name } }, summary: `Reclaimed ${b.dataset.name}` });
+                    runtime.syncClassToRpgSheet();
+                    render();
+                }));
+            };
+        } else if (activeTab === 'races' && racesEnabled) {
+            const raceList = Object.values(skillReg.races || {});
+            const formList = Object.values(skillReg.forms || {});
+            bodyHtml = `
+                <div class="gf-form-inline" style="margin-bottom:8px;">
+                    <input id="gf-enc-race-name" class="gf-input" placeholder="Add & compile canonical race (e.g. High Elf)..." style="flex:1;" />
+                    <button type="button" class="gf-btn-xs gf-btn-primary gf-enc-add-race">⚡ Add &amp; Compile Race</button>
+                </div>
+                <div class="gf-section-label">Canonical World Races (${raceList.length})</div>
+                ${raceList.length ? raceList.map(r => `
+                    <div class="gf-card">
+                        <div class="gf-card-title">
+                            <span>${r.locked ? '🔒 ' : ''}<strong>${esc(r.name)}</strong> <span class="gf-badge">${esc(r.kind || 'base')}</span></span>
+                            <div class="gf-chips" style="margin:0;">
+                                <button type="button" class="gf-btn-xs gf-enc-assign-race" data-name="${esc(r.name)}">Assign</button>
+                                <button type="button" class="gf-btn-xs gf-enc-compile-race" data-name="${esc(r.name)}">↻ Compile</button>
+                                <button type="button" class="gf-btn-xs gf-enc-del-race" data-id="${esc(r.id)}">🗑</button>
+                            </div>
+                        </div>
+                        <div class="gf-muted-sm">${esc(r.brief || r.traits?.summary || '')}</div>
+                    </div>
+                `).join('') : '<div class="gf-empty">No canonical races compiled yet.</div>'}
+
+                <div class="gf-form-inline" style="margin:10px 0 8px;">
+                    <input id="gf-enc-form-name" class="gf-input" placeholder="Add & compile form (e.g. Dragon Aspect)..." style="flex:1;" />
+                    <label class="gf-chip" style="cursor:pointer;"><input type="checkbox" id="gf-enc-form-full" /> Full-Shift</label>
+                    <button type="button" class="gf-btn-xs gf-btn-primary gf-enc-add-form">⚡ Add &amp; Compile Form</button>
+                </div>
+                <div class="gf-section-label">Transformation Forms (${formList.length})</div>
+                ${formList.length ? formList.map(f => `
+                    <div class="gf-card">
+                        <div class="gf-card-title">
+                            <span><strong>${esc(f.name)}</strong> <span class="gf-badge">${f.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}</span></span>
+                            <div class="gf-chips" style="margin:0;">
+                                <button type="button" class="gf-btn-xs gf-enc-activate-form" data-name="${esc(f.name)}">Activate</button>
+                                <button type="button" class="gf-btn-xs gf-enc-del-form" data-id="${esc(f.id)}">🗑</button>
+                            </div>
+                        </div>
+                        <div class="gf-muted-sm">${esc(f.brief || '')}</div>
+                    </div>
+                `).join('') : '<div class="gf-empty">No transformation forms compiled yet.</div>'}
+            `;
+            postBind = (root) => {
+                root.querySelector('.gf-enc-add-race')?.addEventListener('click', async () => {
+                    const rn = root.querySelector('#gf-enc-race-name')?.value.trim();
+                    if (!rn) return;
+                    setStatus(`Compiling race "${rn}"...`);
+                    render();
+                    const res = await runtime.compileRaceCard(rn, { force: true });
+                    if (res?.raceCard) runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Added race ${rn}` });
+                    setStatus(`Compiled race "${rn}".`);
+                    render();
+                });
+                root.querySelectorAll('.gf-enc-assign-race').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...(selectedCharId ? { targetCompanionId: selectedCharId } : {}), raceAction: { type: 'setRace', raceName: b.dataset.name } }, summary: `Assigned race ${b.dataset.name}` });
+                    runtime.syncClassToRpgSheet();
+                    setStatus(`Assigned race "${b.dataset.name}".`);
+                    render();
+                }));
+                root.querySelectorAll('.gf-enc-compile-race').forEach(b => b.addEventListener('click', async () => {
+                    const res = await runtime.compileRaceCard(b.dataset.name, { force: true });
+                    if (res?.raceCard) runtime.store.recordUserEdit('skills', { delta: { upsertRace: res.raceCard, force: true }, summary: `Recompiled race ${b.dataset.name}` });
+                    render();
+                }));
+                root.querySelectorAll('.gf-enc-del-race').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('skills', { delta: { deleteRaceId: b.dataset.id }, summary: 'Deleted race' });
+                    render();
+                }));
+                root.querySelector('.gf-enc-add-form')?.addEventListener('click', async () => {
+                    const fn = root.querySelector('#gf-enc-form-name')?.value.trim();
+                    if (!fn) return;
+                    const replaceSkills = Boolean(root.querySelector('#gf-enc-form-full')?.checked);
+                    setStatus(`Compiling form "${fn}"...`);
+                    render();
+                    const res = await runtime.compileTransformationForm(fn, { replaceSkills, force: true });
+                    if (res?.form) runtime.store.recordUserEdit('skills', { delta: { upsertForm: res.form, force: true }, summary: `Added form ${fn}` });
+                    setStatus(`Compiled form "${fn}".`);
+                    render();
+                });
+                root.querySelectorAll('.gf-enc-activate-form').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { ...(selectedCharId ? { targetCompanionId: selectedCharId } : {}), raceAction: { type: 'activateForm', formName: b.dataset.name } }, summary: `Activated ${b.dataset.name}` });
+                    runtime.syncClassToRpgSheet();
+                    render();
+                }));
+                root.querySelectorAll('.gf-enc-del-form').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('skills', { delta: { deleteFormId: b.dataset.id }, summary: 'Deleted form' });
+                    render();
+                }));
+            };
         } else {
             const activeCard = codex[st.activeClassId] || buildFallbackClassCard(st.activeClassName, runtime.getActiveSchema());
             const effectivePromotions = (st.roster?.promotions?.length)
@@ -245,6 +587,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
             };
 
             bodyHtml = `
+                ${switcherHtml}
                 <div class="gf-chips" style="margin-bottom:6px;">
                     <button type="button" class="gf-btn-xs gf-btn-primary gf-new-class-toggle">+ Custom Class</button>
                     <button type="button" class="gf-btn-xs gf-discover-btn">🔍 AI Discover Classes</button>
@@ -343,6 +686,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         ${(st.ambition.steps || []).map(step => `
                             <label class="gf-toggle-row"><input type="checkbox" class="gf-amb-step" data-id="${step.id}" ${step.done ? 'checked' : ''} /><span><span class="gf-badge">${esc(step.type || 'story')}</span> ${esc(step.label)}</span></label>
                         `).join('')}
+                        ${renderHooksDrawer(st.ambition, { isLineage: false })}
                     </div>
                 ` : `
                     <div class="gf-form-inline" style="margin-bottom:6px;">
@@ -586,6 +930,14 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     runtime.store.recordUserEdit('classSystem', { delta: { toggleAmbitionStep: cb.dataset.id }, summary: 'Updated Ambition step' });
                     render();
                 }));
+                root.querySelectorAll('.gf-amb-hook-close').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { closeHook: { hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Closed ambition hook' });
+                    render();
+                }));
+                root.querySelectorAll('.gf-amb-hook-rm').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('classSystem', { delta: { removeHook: { hookId: b.dataset.hid, stepId: b.dataset.sid } }, summary: 'Removed ambition hook' });
+                    render();
+                }));
                 root.querySelectorAll('.gf-pin-amb').forEach(b => b.addEventListener('click', () => {
                     const bucket = b.dataset.kind === 'promotion' ? 'promotions' : b.dataset.kind === 'hybrid' ? 'hybrids' : 'discoverables';
                     const item = effectiveRoster[bucket][Number(b.dataset.idx)];
@@ -624,6 +976,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     <div class="gf-header-right">
                         <div class="gf-subtabs" style="margin:0;">
                             <button type="button" class="gf-btn-xs ${activeTab === 'classes' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="classes">📜 Classes (${classCount})</button>
+                            ${racesEnabled ? `<button type="button" class="gf-btn-xs ${activeTab === 'lineage' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="lineage">🧬 Lineage &amp; Forms</button>` : ''}
+                            ${racesEnabled ? `<button type="button" class="gf-btn-xs ${activeTab === 'races' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="races">🌍 Race Encyclopedia (${raceCount}/${formCount})</button>` : ''}
                             <button type="button" class="gf-btn-xs ${activeTab === 'skills' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="skills">⚡ Skill Codex (${skillCount})</button>
                             <button type="button" class="gf-btn-xs ${activeTab === 'sync' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="sync">📦 JSON / Lorebook</button>
                         </div>
@@ -643,6 +997,23 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
             hideRichTooltip();
             render();
         }));
+        backdrop.querySelectorAll('.gf-cs-pick-char').forEach(b => b.addEventListener('click', () => {
+            selectedCharId = b.dataset.cid || '';
+            render();
+        }));
+        backdrop.querySelector('.gf-cs-comp-pause')?.addEventListener('click', () => {
+            if (!selectedCharId) return;
+            const cur = runtime.store.getState('classSystem')?.state?.companions?.[selectedCharId];
+            if (!cur) return;
+            runtime.store.recordUserEdit('classSystem', { delta: { companionAction: { companionId: selectedCharId, action: cur.paused ? 'resume' : 'pause' } }, summary: 'Toggled companion pause' });
+            render();
+        });
+        backdrop.querySelector('.gf-cs-comp-rm')?.addEventListener('click', () => {
+            if (!selectedCharId) return;
+            runtime.store.recordUserEdit('classSystem', { delta: { companionAction: { companionId: selectedCharId, action: 'remove' } }, summary: 'Removed companion' });
+            selectedCharId = '';
+            render();
+        });
         postBind?.(backdrop);
     }
 

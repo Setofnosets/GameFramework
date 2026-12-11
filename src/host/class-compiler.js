@@ -19,6 +19,17 @@ import {
     buildAmbitionChecklistMessages,
     scoreLorebookEntries,
 } from '../core/class-system/prompts.js';
+import {
+    buildFallbackRaceCard,
+    validateCompiledRaceCard,
+    buildFallbackTransformationForm,
+    validateCompiledFormCard,
+    buildFallbackRaceDiscoveries,
+    buildRaceCardCompilerMessages,
+    buildFormCompilerMessages,
+    buildRaceDiscoveryMessages,
+    slugifyRace,
+} from '../core/class-system/races.js';
 import { indexLoreEntries } from '../modules/lorebook-protocol.js';
 import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
 
@@ -218,6 +229,101 @@ export async function compilePartyCompanionClasses({
         }
     }
     return { ok: true, cards: compiled };
+}
+
+export async function compileRaceCard({
+    raceName,
+    schema,
+    existingRaces = {},
+    force = false,
+    allowLewdClasses = false,
+    lorebookFilter = [],
+    lorebooksEnabled = true,
+    profileId = '',
+    maxTokens = 3000,
+}) {
+    const rid = slugifyRace(raceName);
+    const cached = existingRaces?.[rid];
+    if (!force && cached?.compiled && cached.source === 'compiler') {
+        return { ok: true, raceCard: cached, fromCache: true };
+    }
+    if (!force && cached?.locked) {
+        return { ok: true, raceCard: cached, fromCache: true, locked: true };
+    }
+    try {
+        const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
+        const lorebookText = scoreLorebookEntries(entries, [raceName], 4500);
+        const messages = buildRaceCardCompilerMessages({ raceName, schema, lorebookText, allowLewdClasses });
+        const raw = await sendLlmRequest({ profileId, messages, maxTokens });
+        const parsed = parseClerkResponse(raw);
+        if (parsed.ok && parsed.updates) {
+            const val = validateCompiledRaceCard({ ...parsed.updates, source: 'compiler' }, { raceName, schema, allowLewdClasses });
+            return { ok: true, raceCard: val.raceCard, fallback: false };
+        }
+    } catch { /* fallback below */ }
+    return { ok: true, raceCard: buildFallbackRaceCard(raceName, schema, { allowLewdClasses }), fallback: true };
+}
+
+export async function compileTransformationForm({
+    formName,
+    replaceSkills = false,
+    existingForms = {},
+    force = false,
+    allowLewdClasses = false,
+    lorebookFilter = [],
+    lorebooksEnabled = true,
+    profileId = '',
+    maxTokens = 2500,
+}) {
+    const fid = slugifyRace(formName);
+    const cached = existingForms?.[fid];
+    if (!force && cached?.compiled && cached.source === 'compiler') {
+        return { ok: true, form: cached, fromCache: true };
+    }
+    if (!force && cached?.locked) {
+        return { ok: true, form: cached, fromCache: true, locked: true };
+    }
+    try {
+        const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
+        const lorebookText = scoreLorebookEntries(entries, [formName], 3500);
+        const messages = buildFormCompilerMessages({ formName, replaceSkills, lorebookText, allowLewdClasses });
+        const raw = await sendLlmRequest({ profileId, messages, maxTokens });
+        const parsed = parseClerkResponse(raw);
+        if (parsed.ok && parsed.updates) {
+            const val = validateCompiledFormCard({ ...parsed.updates, source: 'compiler' }, { formName, allowLewdClasses });
+            return { ok: true, form: val.form, fallback: false };
+        }
+    } catch { /* fallback below */ }
+    return { ok: true, form: buildFallbackTransformationForm(formName, { replaceSkills, allowLewdClasses }), fallback: true };
+}
+
+export async function discoverRaceOptions({
+    raceName = '',
+    recentText = '',
+    lorebookFilter = [],
+    lorebooksEnabled = true,
+    allowLewdClasses = false,
+    profileId = '',
+    maxTokens = 2500,
+    useAi = true,
+}) {
+    const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
+    if (useAi) {
+        try {
+            const lorebookText = scoreLorebookEntries(entries, [raceName], 4000);
+            const messages = buildRaceDiscoveryMessages({ raceName, lorebookText, recentText, allowLewdClasses });
+            const raw = await sendLlmRequest({ profileId, messages, maxTokens });
+            const parsed = parseClerkResponse(raw);
+            if (parsed.ok && (Array.isArray(parsed.updates?.evolutions) || Array.isArray(parsed.updates?.transformations))) {
+                return {
+                    evolutions: (parsed.updates.evolutions || []).filter(e => e?.name),
+                    transformations: (parsed.updates.transformations || []).filter(t => t?.name),
+                    source: 'ai',
+                };
+            }
+        } catch { /* fallback below */ }
+    }
+    return { ...buildFallbackRaceDiscoveries({ raceName, lorebookEntries: entries, allowLewdClasses }), source: 'offline' };
 }
 
 export async function generateCustomRulesetWithAi({ description, profileId = '', maxTokens = 3000 }) {

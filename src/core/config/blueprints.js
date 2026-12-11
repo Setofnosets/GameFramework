@@ -229,6 +229,10 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             injectLorebooks: false,
             lorebookFilter: [],
             masterySpeed: 1,
+            trackCompanions: false,
+            racesEnabled: false,
+            raceEvolutionsEnabled: false,
+            transformationsEnabled: false,
         },
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'

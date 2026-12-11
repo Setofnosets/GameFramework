@@ -119,8 +119,15 @@ export function buildClerkMessages({
     }
 
     if (enabled.classSystem) {
+        const cs = config.classSystem || {};
+        const extraTypes = [
+            'ambition_hook', 'ambition_hook_closed', 'class_reclaimed',
+            ...(cs.racesEnabled ? ['race_set', 'bloodline_awakened'] : []),
+            ...(cs.racesEnabled && cs.raceEvolutionsEnabled ? ['race_evolution', 'evolution_revealed', 'evolution_ready', 'lineage_ambition_progress', 'lineage_hook'] : []),
+            ...(cs.racesEnabled && cs.transformationsEnabled ? ['forced_race_change', 'race_reclaimed', 'transformation_discovered', 'transformation_unlocked', 'transformation_active', 'transformation_ended'] : []),
+        ].join('|');
         schemaParts.push(`"classSystem": {
-  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress", "className": "string", "name": "string", "amount": "minor|moderate|major|number", "reason": "string", "condition": "string" }]
+  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress|${extraTypes}", ${cs.trackCompanions ? '"targetCharacter": "optional companion/NPC name", ' : ''}"className": "string", "name": "string", "stepId": "optional step-id", "summary": "optional hook summary", "amount": "minor|moderate|major|number", "reason": "string", "condition": "string" }]
 }`);
     }
 

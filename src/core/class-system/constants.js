@@ -30,5 +30,14 @@ export const CLASS_MASTERY_TICK_AMOUNTS = {
 export const CLASS_MAX_CUMULATIVE_SAVE_BONUS = 2;
 export const CLASS_MAX_CUMULATIVE_SKILL_BONUS = 3;
 
+export const CLASS_AMBITION_MAX_HOOKS_PER_STEP = 3;
+export const CLASS_AMBITION_MAX_GENERAL_HOOKS = 4;
+export const CLASS_SYSTEM_MAX_COMPANIONS = 24;
+export const CLASS_SYSTEM_MAX_NPC_CONTEXT = 6;
+
+export const RACE_KINDS = ['base', 'evolution', 'forced', 'hybrid'];
+export const CLASS_RACE_DEFAULT_AWAKEN_LEVEL = 5;
+export const MAX_REGISTRY_RACES = 80;
+
 export const LEWD_DISCOVERY_RE = /\b(succubus|incubus|courtesan|seductress|seducer|concubine|prostitute|harlot|whore|bimbo|slut|lewd|erotic|lust|pleasure\s+mage|sex\s+mage|tentacle|bondage)\b/i;
 export const FORCED_SUPPRESS_RE = /\b(suppress|sealed|stripped|overwrit|bound|cursed\s+seal|enslav|collar|curse)\b/i;

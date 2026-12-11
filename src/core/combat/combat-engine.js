@@ -970,3 +970,69 @@ export function finalizeEncounter(board, outcomeOverride = null) {
         narratorSummary: summary,
     };
 }
+
+/**
+ * Applies an Additive Aspect Form (`replaceSkills: false`) or Full-Shift Form (`replaceSkills: true`)
+ * to a combatant, preserving original stats & skills for clean reversion.
+ */
+export function applyTransform(prevBoard, unitId, form) {
+    const board = deepClone(prevBoard);
+    const u = board.units?.find(x => x.id === unitId);
+    if (!u || !form) return { board, ok: false };
+
+    if (!u._priorForm) {
+        u._priorForm = {
+            ac: u.ac,
+            atkBonus: u.atkBonus,
+            damage: u.damage,
+            speed: u.speed,
+            skillIds: Array.isArray(u.skillIds) ? [...u.skillIds] : [],
+        };
+    }
+
+    const formSkills = Array.isArray(form.skills) ? form.skills : [];
+    const formSkillIds = [];
+    board.skills = board.skills || {};
+    for (const sk of formSkills) {
+        const sid = typeof sk === 'string'
+            ? sk.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+            : (sk.id || String(sk.name || 'form_skill').toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+        formSkillIds.push(sid);
+        if (typeof sk === 'object' && sk.name && !board.skills[sid]) {
+            board.skills[sid] = deepClone({ ...sk, id: sid });
+        }
+    }
+
+    if (form.replaceSkills) {
+        if (form.ac != null) u.ac = Number(form.ac);
+        if (form.attackBonus != null) u.atkBonus = Number(form.attackBonus);
+        if (form.damage) u.damage = String(form.damage);
+        if (form.speed != null) u.speed = Number(form.speed);
+        u.skillIds = [...new Set(formSkillIds)];
+    } else {
+        u.skillIds = [...new Set([...(u.skillIds || []), ...formSkillIds])];
+    }
+
+    u._activeForm = {
+        id: form.id || form.name,
+        name: form.name || 'Form',
+        replaceSkills: Boolean(form.replaceSkills),
+        roundsLeft: form.duration?.permanent ? null : (form.duration?.rounds ?? 3),
+    };
+    board.log = board.log || [];
+    board.log.push(`${u.name} shifted into ${u._activeForm.name} (${form.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}).`);
+    return { board, ok: true };
+}
+
+export function revertTransform(prevBoard, unitId) {
+    const board = deepClone(prevBoard);
+    const u = board.units?.find(x => x.id === unitId);
+    if (!u || !u._priorForm) return { board, ok: false };
+    const prevName = u._activeForm?.name || 'form';
+    Object.assign(u, u._priorForm);
+    delete u._priorForm;
+    delete u._activeForm;
+    board.log = board.log || [];
+    board.log.push(`${u.name} reverted from ${prevName}.`);
+    return { board, ok: true };
+}

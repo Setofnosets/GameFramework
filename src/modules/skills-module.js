@@ -10,6 +10,10 @@ import {
     registerSkill,
     normalizeSkillEntry,
     normalizeSkillForm,
+    normalizeSkillRace,
+    upsertSkillRace,
+    deleteSkillRace,
+    upsertSkillForm,
     clearResolvedRecipes,
     collectSkillsFromSheetAndCodex,
     slugifySkill,
@@ -34,6 +38,7 @@ export const skillsModule = {
         let state = deepClone(prevState || this.empty());
         state.skills = state.skills || {};
         state.forms = state.forms || {};
+        state.races = state.races || {};
         state.classes = state.classes || {};
         state.customRulesets = state.customRulesets || {};
 
@@ -92,14 +97,30 @@ export const skillsModule = {
         }
 
         if (delta.upsertForm && delta.upsertForm.name) {
-            const form = normalizeSkillForm(delta.upsertForm);
-            state.forms[form.id] = form;
-            applied.push(`Form: ${form.name}`);
+            state = upsertSkillForm(state, delta.upsertForm, { force: Boolean(delta.force ?? true) });
+            applied.push(`Form: ${delta.upsertForm.name}`);
         }
 
         if (delta.deleteFormId && state.forms[delta.deleteFormId]) {
             delete state.forms[delta.deleteFormId];
             applied.push(`Deleted form: ${delta.deleteFormId}`);
+        }
+
+        if (delta.upsertRace && delta.upsertRace.name) {
+            state = upsertSkillRace(state, delta.upsertRace, { force: Boolean(delta.force ?? true) });
+            applied.push(`Race: ${delta.upsertRace.name}`);
+        }
+
+        if (delta.deleteRaceId && state.races[delta.deleteRaceId]) {
+            const rName = state.races[delta.deleteRaceId].name;
+            state = deleteSkillRace(state, delta.deleteRaceId);
+            applied.push(`Deleted race: ${rName}`);
+        }
+
+        if (delta.toggleRaceLockId && state.races[delta.toggleRaceLockId]) {
+            const rc = state.races[delta.toggleRaceLockId];
+            rc.locked = !rc.locked;
+            applied.push(`${rc.locked ? 'Locked' : 'Unlocked'} race: ${rc.name}`);
         }
 
         if (delta.importJson && typeof delta.importJson === 'object') {
@@ -111,8 +132,14 @@ export const skillsModule = {
             if (delta.importJson.forms && typeof delta.importJson.forms === 'object') {
                 for (const fm of Object.values(delta.importJson.forms)) {
                     if (fm?.name) {
-                        const norm = normalizeSkillForm(fm);
-                        state.forms[norm.id] = norm;
+                        state = upsertSkillForm(state, fm, { force: Boolean(delta.force) });
+                    }
+                }
+            }
+            if (delta.importJson.races && typeof delta.importJson.races === 'object') {
+                for (const rc of Object.values(delta.importJson.races)) {
+                    if (rc?.name) {
+                        state = upsertSkillRace(state, rc, { force: Boolean(delta.force) });
                     }
                 }
             }
@@ -133,7 +160,14 @@ export const skillsModule = {
                     if (!state.forms[norm.id]) state.forms[norm.id] = norm;
                 }
             }
-            if (count > 0) applied.push(`Hydrated ${count} skill(s) from Lorebook`);
+            for (const rc of Object.values(delta.hydrateFromLorebook.races || {})) {
+                if (rc?.name) {
+                    const norm = normalizeSkillRace(rc);
+                    if (!state.races[norm.id]) state.races[norm.id] = norm;
+                    count++;
+                }
+            }
+            if (count > 0) applied.push(`Hydrated ${count} skill/race(s) from Lorebook`);
         }
 
         if (delta.registerClass && delta.registerClass.name) {

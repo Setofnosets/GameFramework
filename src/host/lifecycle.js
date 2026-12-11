@@ -21,7 +21,8 @@ import {
 import { computeEquipmentBonuses } from '../core/economy/economy.js';
 import { architectEncounterWithAi, chooseAiTurnWithAgent } from './combat-agent.js';
 import { narrateLewdBeat, compileLewdTechniqueWithAi } from './lewd-prose.js';
-import { generateCharacterWithAi, buildQuickStartCampaign } from './character-creator.js';
+import { generateCharacterWithAi, buildQuickStartCampaign, commitCharacterDraftToRuntime } from './character-creator.js';
+import * as characterLibrary from './character-library.js';
 import { exportCartridge, validateCartridge, applyCartridgeSelective } from '../core/config/cartridges.js';
 import { createClerkController } from './clerk.js';
 import { runPendingFormFits } from './npc-forms.js';
@@ -55,6 +56,9 @@ import {
     discoverClassesBroadly,
     compileAmbitionChecklist,
     compilePartyCompanionClasses,
+    compileRaceCard,
+    compileTransformationForm,
+    discoverRaceOptions,
     listAvailableLorebooks,
     generateCustomRulesetWithAi,
 } from './class-compiler.js';
@@ -119,7 +123,27 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     const getConfig = () => getEffectiveConfig(getCharKey());
 
     const store = createStateStore({
-        adapter: createStoreAdapter(getConfig, () => lastSentBondKeys),
+        adapter: {
+            ...createStoreAdapter(getConfig, () => lastSentBondKeys),
+            applyContext: (moduleId) => {
+                const base = {
+                    config: getConfig(),
+                    sentBondKeys: moduleId === 'bonds' ? lastSentBondKeys : undefined,
+                };
+                if (moduleId === 'classSystem') {
+                    const rpg = store?.getState?.('rpgSheet');
+                    const sk = store?.getState?.('skills');
+                    return {
+                        ...base,
+                        level: rpg?.pc?.level || 1,
+                        pcName: rpg?.pc?.name || name1 || '',
+                        races: sk?.races || {},
+                        forms: sk?.forms || {},
+                    };
+                }
+                return base;
+            },
+        },
         modules: {
             world: worldModule,
             notebook: notebookModule,
@@ -311,6 +335,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         const cfg = getConfig();
         const rpg = store.getState('rpgSheet');
         const skills = store.getState('skills')?.skills;
+        const forms = store.getState('skills')?.forms;
         const equip = computeEquipmentBonuses(store.getState('economy'));
         const pc = rpg?.pc || {};
         const pcAc = (pc.ac ?? 13) + (equip.ac || 0);
@@ -327,6 +352,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             units,
             seed: `gf_${Date.now()}`,
             skills,
+            forms,
         });
         saveChatRuntimeSlot('activeCombat', activeCombat);
         syncNativeTools(runtimeApi);
@@ -344,15 +370,27 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (!cfg.modules?.classSystem || !cfg.modules?.rpgSheet) return;
         const cs = store.getState('classSystem');
         if (!cs?.state) return;
-        const loadout = computeActiveClassLoadout(cs.state, cs.codex);
+        const rpg = store.getState('rpgSheet');
+        const skReg = store.getState('skills') || {};
+        const racesEnabled = Boolean(cfg.classSystem?.racesEnabled);
+        const loadout = computeActiveClassLoadout(cs.state, cs.codex, {
+            level: rpg?.pc?.level || 1,
+            racesEnabled,
+            races: skReg.races || {},
+            forms: skReg.forms || {},
+        });
+        const pcDelta = { syncClassLoadout: { loadout, activeClassName: cs.state.activeClassName } };
+        if (racesEnabled && cs.state.raceName) {
+            pcDelta.pc = { species: cs.state.raceName };
+        }
         store.recordUserEdit('rpgSheet', {
-            delta: { syncClassLoadout: { loadout, activeClassName: cs.state.activeClassName } },
+            delta: pcDelta,
             summary: `Synced ${cs.state.activeClassName} loadout`,
         });
-        // Mirror active & capstone class skills into the Campaign Skill Registry
-        const classSkills = [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])]
-            .filter(s => s?.name)
-            .map(s => ({
+        const registerBatch = [];
+        for (const s of [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])]) {
+            if (!s?.name) continue;
+            registerBatch.push({
                 name: s.name,
                 type: 'class-feature',
                 brief: s.description || '',
@@ -363,11 +401,41 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 status: s.effect ? 'confirmed' : 'inferred',
                 owners: [{ type: 'class', name: cs.state.activeClassName }],
                 tags: [cs.state.activeClassName],
-            }));
-        if (classSkills.length) {
+            });
+        }
+        for (const s of loadout.racialSkills || []) {
+            if (!s?.name) continue;
+            registerBatch.push({
+                name: s.name,
+                type: s.type || 'trait',
+                brief: s.description || '',
+                effectSummary: s.effect || '',
+                category: s.category || 'Passive',
+                maxUses: s.maxUses ?? null,
+                source: 'compiler',
+                status: s.effect ? 'confirmed' : 'inferred',
+                owners: [{ type: 'race', name: cs.state.raceName || 'Race' }],
+                tags: [cs.state.raceName || 'Race'],
+            });
+        }
+        for (const s of loadout.formSkills || []) {
+            if (!s?.name) continue;
+            registerBatch.push({
+                name: s.name,
+                type: 'ability',
+                brief: s.description || '',
+                effectSummary: s.effect || '',
+                category: s.category || 'Active',
+                source: 'compiler',
+                status: s.effect ? 'confirmed' : 'inferred',
+                owners: [{ type: 'form', name: cs.state.activeFormName || 'Form' }],
+                tags: [cs.state.activeFormName || 'Form'],
+            });
+        }
+        if (registerBatch.length) {
             store.recordUserEdit('skills', {
-                delta: { registerSkills: classSkills },
-                summary: `Synced ${classSkills.length} class skill(s) to registry`,
+                delta: { registerSkills: registerBatch },
+                summary: `Synced ${registerBatch.length} class/race/form skill(s) to registry`,
             });
         }
         if (cs.lastToasts?.length) uiCallbacks.onToasts?.(cs.lastToasts);
@@ -698,13 +766,20 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         getActiveLewdCombat: () => activeLewdCombat,
         setActiveLewdCombat: (b) => { activeLewdCombat = b; saveChatRuntimeSlot('activeLewdCombat', b); uiCallbacks.onCombatChanged?.(); },
         getLewdCooldown: () => lewdCooldownTurns,
-        architectEncounter: (opts = {}) => architectEncounterWithAi({
-            ...opts,
-            recentText: getRecentText(4),
-            location: store.getState('world')?.location || '',
-            profileId: getConfig().workers?.overrides?.combatAi || getConfig().workers?.defaultClerkProfileId || '',
-            maxTokens: getConfig().workers?.maxTokens || 3000,
-        }),
+        architectEncounter: (opts = {}) => {
+            const sk = store.getState('skills') || {};
+            const cs = store.getState('classSystem') || {};
+            return architectEncounterWithAi({
+                ...opts,
+                recentText: getRecentText(4),
+                location: store.getState('world')?.location || '',
+                knownClasses: Object.values(cs.codex || {}).map(c => c?.name).filter(Boolean),
+                knownRaces: Object.values(sk.races || {}).map(r => r?.name).filter(Boolean),
+                knownForms: Object.values(sk.forms || {}).map(f => f?.name).filter(Boolean),
+                profileId: getConfig().workers?.overrides?.combatAi || getConfig().workers?.defaultClerkProfileId || '',
+                maxTokens: getConfig().workers?.maxTokens || 3000,
+            });
+        },
         chooseAiTurnWithAgent: (opts = {}) => chooseAiTurnWithAgent({
             ...opts,
             profileId: getConfig().workers?.overrides?.combatAi || getConfig().workers?.defaultClerkProfileId || '',
@@ -726,6 +801,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             maxTokens: getConfig().workers?.maxTokens || 3000,
         }),
         buildQuickStartCampaign: (opts = {}) => buildQuickStartCampaign({ ...opts, schema: getActiveSchema() }),
+        characterLibrary,
+        commitCharacterDraft: (draft, opts = {}) => commitCharacterDraftToRuntime(runtimeApi, draft, opts),
         cartridges: { exportCartridge, validateCartridge, applyCartridgeSelective },
         startCombat,
         finishCombat,
@@ -871,14 +948,55 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 enableKeywords: Boolean(opts.enableKeywords ?? cfg.classSystem?.lorebookKeywords),
             });
         },
+        compileRaceCard: (raceName, opts = {}) => {
+            const cfg = getConfig();
+            return compileRaceCard({
+                raceName,
+                force: Boolean(opts.force),
+                schema: getActiveSchema(),
+                existingRaces: store.getState('skills')?.races || {},
+                allowLewdClasses: Boolean(cfg.classSystem?.allowLewdClasses),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 3000,
+            });
+        },
+        compileTransformationForm: (formName, opts = {}) => {
+            const cfg = getConfig();
+            return compileTransformationForm({
+                formName,
+                replaceSkills: Boolean(opts.replaceSkills),
+                force: Boolean(opts.force),
+                existingForms: store.getState('skills')?.forms || {},
+                allowLewdClasses: Boolean(cfg.classSystem?.allowLewdClasses),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 2500,
+            });
+        },
+        discoverRaceOptions: (opts = {}) => {
+            const cfg = getConfig();
+            return discoverRaceOptions({
+                raceName: opts.raceName ?? store.getState('classSystem')?.state?.raceName ?? '',
+                recentText: getRecentText(4),
+                lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
+                allowLewdClasses: Boolean(cfg.classSystem?.allowLewdClasses),
+                profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 2500,
+                useAi: opts.useAi !== false,
+            });
+        },
         hydrateCodexFromLorebook: async (opts = {}) => {
             const bookName = opts.bookName || buildDefaultCodexBookName(getCharKey());
             const res = await hydrateCodexFromLorebook({ bookName });
             if (res.ok && res.count > 0) {
-                if (Object.keys(res.skills || {}).length || Object.keys(res.forms || {}).length) {
+                if (Object.keys(res.skills || {}).length || Object.keys(res.forms || {}).length || Object.keys(res.races || {}).length) {
                     store.recordUserEdit('skills', {
-                        delta: { hydrateFromLorebook: { skills: res.skills, forms: res.forms } },
-                        summary: `Hydrated skills from ${bookName}`,
+                        delta: { hydrateFromLorebook: { skills: res.skills, forms: res.forms, races: res.races } },
+                        summary: `Hydrated skills/races from ${bookName}`,
                     });
                 }
                 if (Object.keys(res.classes || {}).length) {

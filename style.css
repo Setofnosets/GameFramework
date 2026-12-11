@@ -345,6 +345,21 @@
     background: rgba(124, 140, 255, 0.15); border: 1px solid var(--gf-accent); color: var(--gf-text);
 }
 
+/* Dynamic Class System: Hooks Drawer & Companion Switcher */
+.gf-cs-hooks-drawer {
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px dashed rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+.gf-cs-char-switcher {
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.gf-cs-companion-bar {
+    border-left: 3px solid var(--gf-accent, #7c8cff);
+}
+
 /* ── Card Import picker (NPC roadmap step 1) ─────────────────────────── */
 .gf-ci-layout { display: grid; grid-template-columns: 260px 1fr; gap: 12px; min-height: 360px; }
 .gf-ci-layout.is-file { grid-template-columns: 1fr; }

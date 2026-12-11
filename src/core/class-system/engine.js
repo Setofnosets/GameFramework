@@ -16,9 +16,42 @@ import {
     CLASS_MASTERY_TICK_AMOUNTS,
     CLASS_MAX_CUMULATIVE_SAVE_BONUS,
     CLASS_MAX_CUMULATIVE_SKILL_BONUS,
+    CLASS_SYSTEM_MAX_COMPANIONS,
+    CLASS_RACE_DEFAULT_AWAKEN_LEVEL,
     LEWD_DISCOVERY_RE,
     FORCED_SUPPRESS_RE,
 } from './constants.js';
+import {
+    createEmptyLineageFields,
+    ensureLineageFields,
+    normalizeAmbitionHook,
+    normalizeAmbitionHookList,
+    recordAmbitionHookForField,
+    closeAmbitionHookForField,
+    removeAmbitionHookForField,
+    advanceAmbitionStepForField,
+    resolveStepActiveHooks,
+    setCharacterRace,
+    awakenCharacterBloodline,
+    evolveCharacterRace,
+    applyForcedRaceChange,
+    unlockReclaimRace,
+    reclaimCharacterRace,
+    upsertEvolutionOption,
+    upsertTransformationOption,
+    setActiveTransformationForm,
+    clearActiveTransformationForm,
+    setLineageAmbition,
+    clearLineageAmbition,
+    evaluateLineageAmbitionStatus,
+    advanceLineageAmbitionStep,
+    recordLineageHook,
+    closeLineageHook,
+    removeLineageHook,
+    slugifyRace,
+} from './races.js';
+
+export { normalizeAmbitionHook, normalizeAmbitionHookList };
 
 export function slugifyClass(name) {
     return String(name || 'adventurer')
@@ -49,7 +82,7 @@ export function clampMastery(value, { requireCapstone = false, capstoneCompleted
     return { mastery: raw, tier: tierForMastery(raw), capstonePending: false };
 }
 
-export function createEmptyClassState(initialClassName = 'Warrior') {
+export function createEmptyClassState(initialClassName = 'Warrior', { initialRaceName = '' } = {}) {
     const id = slugifyClass(initialClassName);
     return {
         version: CLASS_SYSTEM_VERSION,
@@ -67,6 +100,8 @@ export function createEmptyClassState(initialClassName = 'Warrior') {
                 capstoneUnlocked: false,
                 suppressed: false,
                 suppressedBy: null,
+                reclaimLocked: false,
+                reclaimUnlocked: false,
                 kind: 'base',
             },
         },
@@ -78,6 +113,47 @@ export function createEmptyClassState(initialClassName = 'Warrior') {
         ambition: null,
         forcedArc: null,
         recentEvents: [],
+        ...createEmptyLineageFields(initialRaceName),
+        companions: {},
+    };
+}
+
+export function createEmptyCompanionClassState(name = 'Companion', { className = 'Adventurer', raceName = '', role = 'npc', now = Date.now() } = {}) {
+    const cleanName = String(name || 'Companion').trim().slice(0, 80);
+    const id = slugifyClass(cleanName);
+    const cName = String(className || 'Adventurer').trim();
+    const cid = slugifyClass(cName);
+    return {
+        id,
+        name: cleanName,
+        role: ['party', 'benched', 'npc'].includes(role) ? role : 'npc',
+        paused: false,
+        activeClassId: cid,
+        activeClassName: cName,
+        mastery: 0,
+        tier: 'novice',
+        capstonePending: false,
+        history: {
+            [cid]: {
+                classId: cid,
+                name: cName,
+                mastery: 0,
+                mastered: false,
+                capstoneUnlocked: false,
+                suppressed: false,
+                suppressedBy: null,
+                reclaimLocked: false,
+                reclaimUnlocked: false,
+                kind: 'base',
+            },
+        },
+        roster: { promotions: [], hybrids: [], discoverables: [] },
+        ambition: null,
+        forcedArc: null,
+        recentEvents: [],
+        ...createEmptyLineageFields(raceName),
+        lastSeenAt: now,
+        updatedAt: now,
     };
 }
 
@@ -829,13 +905,186 @@ export function transitionClass(prevState, {
     };
 }
 
+export function recordAmbitionHook(state, summary, opts = {}) {
+    return recordAmbitionHookForField(state, summary, { ...opts, targetField: 'ambition' });
+}
+
+export function closeAmbitionHook(state, queryOrId, opts = {}) {
+    return closeAmbitionHookForField(state, queryOrId, { ...opts, targetField: 'ambition' });
+}
+
+export function removeAmbitionHook(state, hookId, stepId = '') {
+    return removeAmbitionHookForField(state, hookId, stepId, { targetField: 'ambition' });
+}
+
+export function advanceAmbitionStep(state, milestoneText, opts = {}) {
+    return advanceAmbitionStepForField(state, milestoneText, { ...opts, targetField: 'ambition' });
+}
+
+export function unlockReclaimClass(prevState, className) {
+    const state = deepClone(prevState);
+    const cid = slugifyClass(className);
+    if (state.history?.[cid]) {
+        state.history[cid].reclaimLocked = false;
+        state.history[cid].reclaimUnlocked = true;
+        state.history[cid].suppressed = false;
+        state.history[cid].suppressedBy = null;
+    }
+    if (state.ambition && slugifyClass(state.ambition.targetName) === cid) {
+        for (const s of state.ambition.steps || []) {
+            if (s.type !== 'mechanical') {
+                s.done = true;
+                resolveStepActiveHooks(s);
+            }
+        }
+        if (state.ambition.steps?.every(s => s.done)) state.ambition.status = 'ready';
+    }
+    return { state, toasts: [] };
+}
+
+export function findCompanionEntry(state, nameOrId) {
+    const comps = state?.companions;
+    if (!comps || typeof comps !== 'object') return null;
+    const raw = String(nameOrId || '').trim();
+    if (!raw) return null;
+    const slug = slugifyClass(raw);
+    if (comps[slug]) return comps[slug];
+    const lower = raw.toLowerCase();
+    const exact = Object.values(comps).find(c => c && String(c.name || '').toLowerCase() === lower);
+    if (exact) return exact;
+    const firstMatches = Object.values(comps).filter(c => {
+        const first = String(c?.name || '').trim().split(/\s+/)[0]?.toLowerCase();
+        return first && first === lower;
+    });
+    return firstMatches.length === 1 ? firstMatches[0] : null;
+}
+
+export function ensureCompanionEntry(prevState, name, { className = 'Adventurer', raceName = '', role = 'npc', now = Date.now() } = {}) {
+    const state = deepClone(prevState);
+    state.companions = state.companions || {};
+    const existing = findCompanionEntry(state, name);
+    if (existing) {
+        existing.lastSeenAt = now;
+        existing.updatedAt = now;
+        if (role === 'party') existing.role = 'party';
+        if (!existing.raceName && raceName) {
+            existing.raceName = raceName;
+            existing.raceId = slugifyRace(raceName);
+        }
+        return { state, companion: existing, created: false };
+    }
+    const keys = Object.keys(state.companions);
+    if (keys.length >= CLASS_SYSTEM_MAX_COMPANIONS) {
+        const evictable = keys
+            .map(k => state.companions[k])
+            .filter(c => c && c.role !== 'party')
+            .sort((a, b) => (a.lastSeenAt || 0) - (b.lastSeenAt || 0));
+        if (!evictable.length) return { state, companion: null, created: false };
+        delete state.companions[evictable[0].id];
+    }
+    const entry = createEmptyCompanionClassState(name, { className, raceName, role, now });
+    state.companions[entry.id] = entry;
+    return { state, companion: entry, created: true };
+}
+
+export function syncPartyCompanionsIntoState(prevState, partyUnits = [], { now = Date.now() } = {}) {
+    let state = deepClone(prevState);
+    state.companions = state.companions || {};
+    const list = Array.isArray(partyUnits) ? partyUnits : Object.values(partyUnits || {});
+    const activeIds = new Set();
+
+    for (const u of list) {
+        const name = String(u?.name || '').trim();
+        if (!name) continue;
+        const existing = findCompanionEntry(state, name);
+        if (existing) {
+            existing.role = 'party';
+            existing.lastSeenAt = now;
+            existing.updatedAt = now;
+            if (!existing.activeClassName && u.className) {
+                existing.activeClassName = u.className;
+                existing.activeClassId = slugifyClass(u.className);
+            }
+            if (!existing.raceName && (u.species || u.raceName)) {
+                const rn = String(u.species || u.raceName).trim();
+                existing.raceName = rn;
+                existing.raceId = slugifyRace(rn);
+            }
+            activeIds.add(existing.id);
+        } else {
+            const res = ensureCompanionEntry(state, name, {
+                className: u.className || 'Companion',
+                raceName: u.species || u.raceName || '',
+                role: 'party',
+                now,
+            });
+            state = res.state;
+            if (res.companion) activeIds.add(res.companion.id);
+        }
+    }
+
+    for (const comp of Object.values(state.companions)) {
+        if (comp && comp.role === 'party' && !activeIds.has(comp.id)) {
+            comp.role = 'benched';
+            comp.updatedAt = now;
+        }
+    }
+    return state;
+}
+
+export function applyPartyCombatMasteryTicks(prevState, outcomeSummary = {}, { masterySpeed = 1, level = 1, codex = null } = {}) {
+    const state = deepClone(prevState);
+    state.companions = state.companions || {};
+    const toasts = [];
+    const filterNames = Array.isArray(outcomeSummary?.partyNames)
+        ? outcomeSummary.partyNames.map(n => String(n || '').toLowerCase().trim())
+        : null;
+    if (filterNames && filterNames.length === 0) return { state, toasts };
+
+    for (const [cid, comp] of Object.entries(state.companions)) {
+        if (!comp || comp.role !== 'party' || comp.paused) continue;
+        if (filterNames && !filterNames.includes(String(comp.name || '').toLowerCase().trim())) continue;
+        const res = applyCombatMasteryTick(comp, {
+            ...outcomeSummary,
+            requireCapstone: false,
+            masterySpeed,
+            level,
+            codex,
+        });
+        state.companions[cid] = res.state;
+        for (const t of res.toasts || []) toasts.push({ ...t, text: `${comp.name} — ${t.text}` });
+    }
+    return { state, toasts };
+}
+
+export function applyPartyLevelUpMasteryTicks(prevState, newLevel = 1, { masterySpeed = 1, codex = null } = {}) {
+    const state = deepClone(prevState);
+    state.companions = state.companions || {};
+    const toasts = [];
+    for (const [cid, comp] of Object.entries(state.companions)) {
+        if (!comp || comp.role !== 'party' || comp.paused) continue;
+        const res = applyMasteryTick(comp, CLASS_MASTERY_TICK_AMOUNTS.levelUp, {
+            requireCapstone: false,
+            masterySpeed,
+            level: newLevel,
+            codex,
+            reason: 'Level Up',
+        });
+        state.companions[cid] = res.state;
+        for (const t of res.toasts || []) toasts.push({ ...t, text: `${comp.name} — ${t.text}` });
+    }
+    return { state, toasts };
+}
+
 /**
- * Computes unlocked active skills, permanent Mastered Capstones, shelved inactive skills,
- * and Bounded Accuracy save (+2 cap) / skill (+3 cap) bonuses.
+ * Computes unlocked active skills, permanent Mastered Capstones, racial & form skills,
+ * shelved inactive skills, and Bounded Accuracy save (+2 cap) / skill (+3 cap) bonuses.
  */
-export function computeActiveClassLoadout(state, codex = {}) {
+export function computeActiveClassLoadout(state, codex = {}, { level = 1, racesEnabled = false, races = {}, forms = {} } = {}) {
     const activeSkills = [];
     const capstoneSkills = [];
+    const racialSkills = [];
+    const formSkills = [];
     const shelvedSkills = [];
     const rawSaveBonuses = {};
     const rawSkillBonuses = {};
@@ -881,6 +1130,53 @@ export function computeActiveClassLoadout(state, codex = {}) {
         }
     }
 
+    // Active Race Card innate + awakened bloodline skills (and shelve prior evolved races)
+    if (racesEnabled && state.raceId) {
+        const raceCard = races?.[state.raceId];
+        if (raceCard) {
+            for (const sk of raceCard.innateSkills || []) {
+                racialSkills.push({ ...sk, sourceRaceId: state.raceId });
+            }
+            const minLvl = raceCard.awakened?.minLevel || CLASS_RACE_DEFAULT_AWAKEN_LEVEL;
+            if (raceCard.awakened?.skill && (state.bloodlineAwakened || (Number(level) || 1) >= minLvl)) {
+                racialSkills.push({ ...raceCard.awakened.skill, sourceRaceId: state.raceId, awakened: true });
+            }
+            if (raceCard.bonus?.target) {
+                if (raceCard.bonus.type === 'save') {
+                    rawSaveBonuses[raceCard.bonus.target] = (rawSaveBonuses[raceCard.bonus.target] || 0) + 1;
+                } else {
+                    const sk = String(raceCard.bonus.target).toLowerCase();
+                    rawSkillBonuses[sk] = (rawSkillBonuses[sk] || 0) + 1;
+                }
+            }
+        }
+        for (const [rid] of Object.entries(state.raceHistory || {})) {
+            if (rid === state.raceId) continue;
+            const pastRace = races?.[rid];
+            if (!pastRace) continue;
+            for (const sk of pastRace.innateSkills || []) shelvedSkills.push({ ...sk, sourceRaceId: rid });
+            if (pastRace.awakened?.skill) shelvedSkills.push({ ...pastRace.awakened.skill, sourceRaceId: rid });
+        }
+    }
+
+    // Active Transformation Form (Full-Shift vs Additive Aspect)
+    let allSkills = [...activeSkills, ...capstoneSkills, ...racialSkills];
+    if (state.activeFormId && forms?.[state.activeFormId]) {
+        const form = forms[state.activeFormId];
+        for (const sk of form.skills || []) {
+            const norm = typeof sk === 'string'
+                ? { id: `${form.id}_${slugifyClass(sk)}`, name: sk, category: 'Active', sourceFormId: form.id }
+                : { ...sk, id: sk.id || `${form.id}_${slugifyClass(sk.name)}`, sourceFormId: form.id };
+            formSkills.push(norm);
+        }
+        if (form.replaceSkills) {
+            shelvedSkills.push(...activeSkills, ...capstoneSkills, ...racialSkills);
+            allSkills = [...formSkills];
+        } else {
+            allSkills = [...allSkills, ...formSkills];
+        }
+    }
+
     const saveBonuses = {};
     for (const [k, v] of Object.entries(rawSaveBonuses)) {
         saveBonuses[k] = Math.min(CLASS_MAX_CUMULATIVE_SAVE_BONUS, v);
@@ -893,6 +1189,9 @@ export function computeActiveClassLoadout(state, codex = {}) {
     return {
         activeSkills,
         capstoneSkills,
+        racialSkills,
+        formSkills,
+        allSkills,
         shelvedSkills,
         saveBonuses,
         skillBonuses,
@@ -959,12 +1258,20 @@ export function mergeDiscoveredOptions(prevState, { promotions = [], discoverabl
     return { state, added };
 }
 
-/**
- * Applies any of the 13 class events (from Clerk JSON or inline narrator annotations).
- */
-export function applyClassEvent(prevState, ev, { requireCapstone = false, allowLewdClasses = false, masterySpeed = 1, level = 1, codex = {} } = {}) {
+function applySingleCharacterClassEvent(prevState, ev, {
+    requireCapstone = false,
+    allowLewdClasses = false,
+    masterySpeed = 1,
+    level = 1,
+    codex = {},
+    racesEnabled = false,
+    evolutionsEnabled = false,
+    transformationsEnabled = false,
+    races = {},
+    forms = {},
+} = {}) {
     if (!ev || !ev.type) return { state: prevState, toasts: [] };
-    let state = deepClone(prevState);
+    let state = ensureLineageFields(deepClone(prevState));
     const toasts = [];
 
     if (ev.type === 'mastery_progress') {
@@ -985,6 +1292,10 @@ export function applyClassEvent(prevState, ev, { requireCapstone = false, allowL
     }
     if (ev.type === 'class_change') {
         return transitionClass(state, { targetName: ev.newClass, kind: 'discoverable', forced: false, codex });
+    }
+    if (ev.type === 'class_reclaimed') {
+        const unlocked = unlockReclaimClass(state, ev.className || ev.name);
+        return transitionClass(unlocked.state, { targetName: ev.className || ev.name, kind: 'reequip', forced: false, codex });
     }
     if (ev.type === 'hybrid_formed') {
         return transitionClass(state, { targetName: ev.name, kind: 'hybrid', forced: false, codex });
@@ -1011,7 +1322,12 @@ export function applyClassEvent(prevState, ev, { requireCapstone = false, allowL
             if (item) { item.status = 'ready'; item.gmReady = true; }
         }
         if (state.ambition && slugifyClass(state.ambition.targetName) === cid) {
-            state.ambition.steps.forEach(s => { if (s.type === 'narrative') s.done = true; });
+            state.ambition.steps.forEach(s => {
+                if (s.type === 'narrative') {
+                    s.done = true;
+                    resolveStepActiveHooks(s);
+                }
+            });
             state.ambition.status = 'ready';
         }
         toasts.push({ level: 'success', text: `Class option READY: ${ev.name}!` });
@@ -1039,9 +1355,10 @@ export function applyClassEvent(prevState, ev, { requireCapstone = false, allowL
             targetClassId: slugifyClass(ev.targetName),
             kind: 'custom',
             steps: [
-                { id: 's1', label: `Reach mastery milestone for ${ev.targetName}`, type: 'mechanical', done: false },
-                { id: 's2', label: `Fulfill the narrative trial for ${ev.targetName}`, type: 'narrative', done: false },
+                { id: 's1', label: `Reach mastery milestone for ${ev.targetName}`, type: 'mechanical', done: false, hooks: [] },
+                { id: 's2', label: `Fulfill the narrative trial for ${ev.targetName}`, type: 'narrative', done: false, hooks: [] },
             ],
+            hooks: [],
             status: 'active',
         };
         toasts.push({ level: 'info', text: `Pinned Ambition: ${ev.targetName}` });
@@ -1051,16 +1368,100 @@ export function applyClassEvent(prevState, ev, { requireCapstone = false, allowL
         state.ambition = null;
         return { state, toasts };
     }
-    if (ev.type === 'ambition_progress' && state.ambition) {
-        const unmet = state.ambition.steps.find(s => !s.done);
-        if (unmet) {
-            unmet.done = true;
-            unmet.completedNote = ev.milestone || '';
-            if (state.ambition.steps.every(s => s.done)) state.ambition.status = 'ready';
-            toasts.push({ level: 'success', text: `Ambition progress: ${state.ambition.targetName}` });
+    if (ev.type === 'ambition_progress') {
+        const res = advanceAmbitionStep(state, ev.milestone || '', { className: ev.targetName || '', stepId: ev.stepId || '' });
+        if (res.ok) {
+            toasts.push({ level: 'success', text: `Ambition progress: ${res.state.ambition?.targetName || ev.targetName}` });
         }
-        return { state, toasts };
+        return { state: res.state, toasts, ...res };
+    }
+    if (ev.type === 'ambition_hook') {
+        const res = recordAmbitionHook(state, ev.summary || '', { className: ev.className || '', stepId: ev.stepId || '' });
+        return { state: res.state, toasts: [], ...res };
+    }
+    if (ev.type === 'ambition_hook_closed') {
+        const res = closeAmbitionHook(state, ev.summary || '', { className: ev.className || '', stepId: ev.stepId || '', reason: ev.reason || 'Closed' });
+        return { state: res.state, toasts: [], ...res };
+    }
+
+    // ── Race / Evolution / Transformation / Lineage Events ──────────────────
+    if (racesEnabled) {
+        if (ev.type === 'race_set') return setCharacterRace(state, ev.raceName, { codexRaces: races });
+        if (ev.type === 'bloodline_awakened') return awakenCharacterBloodline(state, { raceName: ev.raceName, reason: ev.reason });
+        if (evolutionsEnabled && ev.type === 'race_evolution') return evolveCharacterRace(state, { newRace: ev.newRace, reason: ev.reason, codexRaces: races });
+        if (transformationsEnabled && ev.type === 'forced_race_change') return applyForcedRaceChange(state, { newRace: ev.newRace, cause: ev.cause });
+        if (transformationsEnabled && ev.type === 'race_reclaimed') return reclaimCharacterRace(state, ev.raceName, { reason: ev.reason });
+        if (evolutionsEnabled && ev.type.startsWith('evolution_')) {
+            const sub = ev.type.replace('evolution_', '');
+            const status = sub === 'ready' ? 'ready' : sub === 'lost' ? 'lost' : 'available';
+            const res = upsertEvolutionOption(state, { name: ev.name, condition: ev.condition, reason: ev.reason, status, gmReady: sub === 'ready' }, { allowLewdClasses });
+            if (sub === 'revealed' && res.added) toasts.push({ level: 'info', text: `Evolution revealed: ${ev.name}` });
+            if (sub === 'ready') toasts.push({ level: 'success', text: `Evolution READY: ${ev.name}!` });
+            return { state: res.state, toasts };
+        }
+        if (transformationsEnabled && (ev.type === 'transformation_discovered' || ev.type === 'transformation_unlocked' || ev.type === 'transformation_lost')) {
+            const sub = ev.type.replace('transformation_', '');
+            const status = sub === 'unlocked' ? 'unlocked' : sub === 'lost' ? 'lost' : 'available';
+            const res = upsertTransformationOption(state, { name: ev.name, condition: ev.condition, reason: ev.reason, status, gmReady: sub === 'unlocked' }, { allowLewdClasses });
+            if (sub === 'discovered' && res.added) toasts.push({ level: 'info', text: `Transformation discovered: ${ev.name}` });
+            if (sub === 'unlocked') toasts.push({ level: 'success', text: `Transformation unlocked: ${ev.name}!` });
+            return { state: res.state, toasts };
+        }
+        if (transformationsEnabled && ev.type === 'transformation_active') return setActiveTransformationForm(state, ev.name, { forms });
+        if (transformationsEnabled && ev.type === 'transformation_ended') return clearActiveTransformationForm(state);
+        if (ev.type === 'lineage_ambition_set') return setLineageAmbition(state, { targetName: ev.targetName });
+        if (ev.type === 'lineage_ambition_cleared') return clearLineageAmbition(state);
+        if (ev.type === 'lineage_ambition_progress') {
+            const res = advanceLineageAmbitionStep(state, ev.milestone || '', { className: ev.targetName || '', stepId: ev.stepId || '' });
+            if (res.ok) toasts.push({ level: 'success', text: `Lineage Ambition progress: ${res.state.raceAmbition?.targetName || ev.targetName}` });
+            return { state: res.state, toasts, ...res };
+        }
+        if (ev.type === 'lineage_hook') {
+            const res = recordLineageHook(state, ev.summary || '', { className: ev.className || '', stepId: ev.stepId || '' });
+            return { state: res.state, toasts: [], ...res };
+        }
+        if (ev.type === 'lineage_hook_closed') {
+            const res = closeLineageHook(state, ev.summary || '', { className: ev.className || '', stepId: ev.stepId || '', reason: ev.reason || 'Closed' });
+            return { state: res.state, toasts: [], ...res };
+        }
     }
 
     return { state, toasts };
+}
+
+/**
+ * Applies any class, ambition, hook, companion, or lineage event (from Clerk JSON or inline annotations).
+ */
+export function applyClassEvent(prevState, ev, opts = {}) {
+    if (!ev || !ev.type) return { state: prevState, toasts: [] };
+    const targetChar = String(ev.targetCharacter || '').trim();
+    const pcName = String(opts.pcName || '').trim();
+    const isPcTarget = !targetChar
+        || (pcName && targetChar.toLowerCase() === pcName.toLowerCase())
+        || /^(pc|player|user|you|\{\{user\}\})$/i.test(targetChar);
+
+    if (isPcTarget) {
+        return applySingleCharacterClassEvent(prevState, ev, opts);
+    }
+
+    if (!opts.trackCompanions) {
+        return { state: deepClone(prevState), toasts: [], ok: false, skippedCompanion: true };
+    }
+
+    const ensured = ensureCompanionEntry(prevState, targetChar, { role: 'npc' });
+    if (!ensured.companion) {
+        return { state: ensured.state, toasts: [], ok: false };
+    }
+    if (ensured.companion.paused) {
+        return { state: ensured.state, toasts: [], ok: false, paused: true };
+    }
+
+    const res = applySingleCharacterClassEvent(ensured.companion, ev, {
+        ...opts,
+        requireCapstone: false,
+    });
+    const nextState = ensured.state;
+    nextState.companions[ensured.companion.id] = res.state;
+    const prefixedToasts = (res.toasts || []).map(t => ({ ...t, text: `${ensured.companion.name} — ${t.text}` }));
+    return { ...res, state: nextState, toasts: prefixedToasts };
 }

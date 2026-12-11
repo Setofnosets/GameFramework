@@ -214,7 +214,11 @@ export function composePromptZones({
         const csCtx = buildClassSystemContext({
             classState: state.classSystem.state,
             codex: state.classSystem.codex,
+            races: state.skills?.races || {},
+            forms: state.skills?.forms || {},
             config,
+            presentNames,
+            recentNarrative: recentText,
         });
         if (csCtx.staticText) {
             staticParts.push({ id: 'class_rules', label: 'Dynamic Class Rules', text: csCtx.staticText });
