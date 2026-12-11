@@ -127,7 +127,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         let sourceHtml = '';
         if (sourceTab === 'scratch') {
             sourceHtml = `
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                <div class="gf-grid-2" style="gap:8px;margin-bottom:8px;">
                     <label>Genre<br/><select class="gf-input gf-cc-genre" style="width:100%;">${genreOptions}</select></label>
                     <label>Name<br/><input type="text" class="gf-input gf-cc-name" placeholder="Optional name..." style="width:100%;" /></label>
                     <label>Species / Race<br/><input type="text" class="gf-input gf-cc-species" placeholder="e.g. High Elf, Human..." style="width:100%;" /></label>
@@ -204,7 +204,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         const previewHtml = draft ? `
             <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-top:8px;">
                 <div class="gf-card-title"><strong>✎ Review &amp; Edit Draft (${esc(draft.source || 'draft')})</strong></div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                <div class="gf-grid-2" style="gap:6px;margin-top:6px;">
                     <label>Name<input id="gf-cc-prev-name" class="gf-input" value="${esc(draft.name || '')}" /></label>
                     <label>Species / Race<input id="gf-cc-prev-species" class="gf-input" value="${esc(draft.species || '')}" /></label>
                     <label>Class<input id="gf-cc-prev-class" class="gf-input" value="${esc(draft.className || '')}" /></label>
@@ -367,7 +367,7 @@ export function openCartridgeModal(runtime = {}) {
 
     body.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:10px;">
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="gf-grid-2" style="gap:8px;">
                 <input type="text" class="gf-input gf-cart-name" placeholder="Cartridge Name" value="My Campaign Cartridge" />
                 <input type="text" class="gf-input gf-cart-desc" placeholder="Short description..." />
             </div>

@@ -96,7 +96,7 @@ export function openWorldStateEditor(runtime) {
     `).join('');
 
     const html = `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="gf-grid-2" style="gap:8px;">
             <label>Time<input id="gf-we-time" class="gf-input" value="${esc(state.time)}"></label>
             <label>Location<input id="gf-we-loc" class="gf-input" value="${esc(state.location)}"></label>
             <label>Weather<input id="gf-we-weather" class="gf-input" value="${esc(state.weather)}"></label>
@@ -108,7 +108,7 @@ export function openWorldStateEditor(runtime) {
         </div>
         <h4 style="margin:12px 0 6px;">Cast</h4>
         <div id="gf-we-cast">${castRows || '<div class="gf-muted">No cast tracked yet.</div>'}</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px;">
+        <div class="gf-grid-3" style="gap:8px;margin-top:10px;">
             <label>Threads (1 per line)<textarea id="gf-we-threads" class="gf-input" rows="4">${esc((state.threads || []).join('\n'))}</textarea></label>
             <label>Seeds (1 per line)<textarea id="gf-we-seeds" class="gf-input" rows="4">${esc((state.seeds || []).join('\n'))}</textarea></label>
             <label>Timers (1 per line)<textarea id="gf-we-timers" class="gf-input" rows="4">${esc((state.timers || []).join('\n'))}</textarea></label>
@@ -241,7 +241,7 @@ export function openNotebookEditor(runtime) {
             <div class="gf-spoiler" title="Click to reveal spoiler" style="margin:6px 0;filter:blur(4px);cursor:pointer;transition:filter 0.15s;">
                 <textarea class="gf-input gf-nb-truth" rows="2" style="width:100%;">${esc(t.truth)}</textarea>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <div class="gf-grid-2" style="gap:6px;">
                 <label>Hidden From (comma-sep)<input class="gf-input gf-nb-hidden" value="${esc((t.hiddenFrom || []).join(', '))}"></label>
                 <label>Reveals When<input class="gf-input gf-nb-when" value="${esc(t.when)}"></label>
             </div>
@@ -261,7 +261,7 @@ export function openNotebookEditor(runtime) {
         <div style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:12px;">
             <h4 style="margin:0 0 6px;">Add New Truth</h4>
             <textarea id="gf-nb-new-truth" class="gf-input" rows="2" placeholder="Hidden story truth..."></textarea>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+            <div class="gf-grid-2" style="gap:6px;margin-top:6px;">
                 <input id="gf-nb-new-hidden" class="gf-input" placeholder="Hidden from (default: PC)" value="PC">
                 <input id="gf-nb-new-when" class="gf-input" placeholder="Reveal trigger">
             </div>
@@ -359,7 +359,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
             </div>
         </div>
         ${injectionSwitchHtml(rec)}
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+        <div class="gf-grid-2" style="gap:6px;">
             ${NPC_DEFAULT_FIELDS.map(f => {
                 const val = Array.isArray(rec[f.id]) ? rec[f.id].join('\n') : (rec[f.id] || '');
                 if (f.type === 'longtext' || f.type === 'list') {
@@ -409,7 +409,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         </div>
         ${ignoredHtml ? `<div style="margin-bottom:8px;"><small>Ignored:</small> ${ignoredHtml}</div>` : ''}
         ${entries.length ? contextPreviewHtml(runtime, { open: ctxOpen }) : ''}
-        <div style="display:grid;grid-template-columns:200px 1fr;gap:12px;">
+        <div class="gf-grid-side" style="gap:12px;">
             <div style="max-height:460px;overflow:auto;">${listHtml || '<div class="gf-muted">No NPCs yet.</div>'}</div>
             <div style="max-height:460px;overflow:auto;">${formHtml}</div>
         </div>

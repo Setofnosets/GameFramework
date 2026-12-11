@@ -121,7 +121,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             ${partyDraft ? `
                 <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-bottom:10px;">
                     <div class="gf-card-title"><strong>🛡 Preview Party Member: ${esc(partyDraft.name)}</strong><button type="button" class="gf-btn-xs gf-lib-party-cancel">Cancel</button></div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px;">
+                    <div class="gf-grid-3" style="gap:6px;margin-top:6px;">
                         <label>Name<input id="gf-lp-name" class="gf-input" value="${esc(partyDraft.name)}" /></label>
                         <label>Species<input id="gf-lp-species" class="gf-input" value="${esc(partyDraft.species || '')}" /></label>
                         <label>Class<input id="gf-lp-class" class="gf-input" value="${esc(partyDraft.className || 'Companion')}" /></label>
@@ -138,7 +138,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             ${editing ? `
                 <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-bottom:10px;">
                     <div class="gf-card-title"><strong>✎ Editing: ${esc(editing.name)}</strong><button type="button" class="gf-btn-xs gf-lib-ed-cancel">Cancel</button></div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                    <div class="gf-grid-2" style="gap:6px;margin-top:6px;">
                         <label>Name<input id="gf-le-name" class="gf-input" value="${esc(editing.name)}" /></label>
                         <label>Species / Race<input id="gf-le-species" class="gf-input" value="${esc(editing.species || '')}" /></label>
                         <label>Role / Archetype<input id="gf-le-role" class="gf-input" value="${esc(editing.role || '')}" /></label>
