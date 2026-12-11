@@ -29,7 +29,7 @@ export const BUILTIN_SECTIONS = [
     { id: 'strengths', label: 'Strengths', type: 'list' },
     { id: 'flaws', label: 'Flaws', type: 'list' },
     { id: 'fears', label: 'Fears', type: 'list' },
-    { id: 'talents', label: 'Abilities', type: 'list', hint: 'Narrative skills & talents (not combat stats)' },
+    { id: 'talents', label: 'Abilities', type: 'list', hint: 'Narrative talents & know-how, short phrases (not named combat abilities)' },
     { id: 'preferences', label: 'Preferences', type: 'list', hint: 'Habits, tastes, ways they like things done' },
 ];
 const BUILTIN_IDS = new Set(BUILTIN_SECTIONS.map(s => s.id));
