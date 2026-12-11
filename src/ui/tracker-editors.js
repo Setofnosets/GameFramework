@@ -10,7 +10,9 @@
 
 import { getContext } from '../host/st.js';
 import { resolveBondFields } from '../modules/bonds.js';
-import { NPC_DEFAULT_FIELDS, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import { npcCardLayout, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import { sectionInputsHtml, readSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
+import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-library-modal.js';
 import { openCharacterCreatorModal } from './character-creator-modal.js';
 import { extractIdentityFromNpc } from '../core/entities/character-library.js';
@@ -342,6 +344,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     const entries = Object.entries(state.records || {});
     const selectedKey = (focusKey && state.records?.[focusKey]) ? focusKey : (entries[0]?.[0] || '');
     const rec = selectedKey ? state.records[selectedKey] : null;
+    const layout = rec ? npcCardLayout(runtime.getConfig(), rec) : [];
 
     const listHtml = entries.map(([k, r]) => `
         <button type="button" class="gf-btn gf-npc-select" data-key="${esc(k)}" style="width:100%;text-align:left;margin-bottom:4px;${k === selectedKey ? 'font-weight:bold;outline:1px solid currentColor;' : ''}">
@@ -360,13 +363,16 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         </div>
         ${injectionSwitchHtml(rec)}
         <div class="gf-grid-2" style="gap:6px;">
-            ${NPC_DEFAULT_FIELDS.map(f => {
+            ${layout.map(f => {
+                if (f.storage === 'section') return sectionInputsHtml([f], rec.sections, { cls: 'gf-npc-section' });
                 const val = Array.isArray(rec[f.id]) ? rec[f.id].join('\n') : (rec[f.id] || '');
                 if (f.type === 'longtext' || f.type === 'list') {
                     return `<label style="grid-column:span 2;">${esc(f.label)}${f.type === 'list' ? ' (1 per line)' : ''}<textarea class="gf-input gf-npc-field" data-field="${esc(f.id)}" data-type="${esc(f.type)}" rows="2">${esc(val)}</textarea></label>`;
                 }
                 return `<label>${esc(f.label)}<input class="gf-input gf-npc-field" data-field="${esc(f.id)}" data-type="${esc(f.type)}" value="${esc(val)}"></label>`;
             }).join('')}
+ 
+            ${addCardSectionFormHtml('gf-npc-cs')}
             <label style="grid-column:span 2;">Portrait URL<input id="gf-npc-portrait" class="gf-input" value="${esc(rec.portrait || '')}"></label>
             <label style="grid-column:span 2;display:flex;align-items:center;gap:6px;">
                 <input id="gf-npc-imageonly" type="checkbox" ${rec.imageOnly ? 'checked' : ''}> Image-Only (withhold from prose injection)
@@ -382,7 +388,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
             <div style="max-height:110px;overflow:auto;">
                 ${rec.history.slice(-6).reverse().map(h => `
                     <div style="display:flex;justify-content:space-between;font-size:0.85em;padding:2px 0;">
-                        <span>${h.field === '__forms' || h.field === '__life' ? esc(h.op) : `${esc(h.field)} (${esc(h.op)})`}</span>
+                        <span>${h.field === '__forms' || h.field === '__life' || h.field === '__customSections' ? esc(h.op) : `${esc(h.field)} (${esc(h.op)})`}</span>
                         <button type="button" class="gf-btn gf-npc-undo" data-hid="${esc(h.id)}">Undo</button>
                     </div>
                 `).join('')}
@@ -470,10 +476,32 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
                 : el.value;
             updates.push({ key: selectedKey, field, op: '~', value });
         });
+        // Sections: only send the ones that changed, so history stays readable.
+        for (const [id, value] of Object.entries(readSectionInputs(backdrop, 'gf-npc-section'))) {
+            const before = rec?.sections?.[id];
+            const same = isEmptySectionValue(before) ? isEmptySectionValue(value) : JSON.stringify(before) === JSON.stringify(value);
+            if (!same) updates.push({ key: selectedKey, field: `sections.${id}`, op: '~', value });
+        }
         updates.push({ key: selectedKey, field: 'portrait', op: '~', value: backdrop.querySelector('#gf-npc-portrait')?.value || '' });
         updates.push({ key: selectedKey, field: 'imageOnly', op: '~', value: Boolean(backdrop.querySelector('#gf-npc-imageonly')?.checked) });
         recordUserEdit(runtime, 'npcs', { update: updates }, `Edited NPC ${rec?.name || selectedKey}`);
         openNpcBankEditor(runtime, { focusKey: selectedKey });
+    });
+
+    backdrop.querySelector('#gf-npc-cs-add')?.addEventListener('click', () => {
+        if (!selectedKey) return;
+        const def = readAddCardSectionForm(backdrop, 'gf-npc-cs', npcCardLayout(runtime.getConfig(), rec, { includeHidden: true }).map(e => e.id));
+        if (!def) return;
+        recordUserEdit(runtime, 'npcs', { addCustomSection: { key: selectedKey, def } }, `Added section ${def.label} to ${rec?.name || selectedKey}`);
+        openNpcBankEditor(runtime, { focusKey: selectedKey });
+    });
+    backdrop.querySelectorAll('.gf-card-section-remove').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (!selectedKey) return;
+            recordUserEdit(runtime, 'npcs', { removeCustomSection: { key: selectedKey, id: btn.dataset.section } }, `Removed section from ${rec?.name || selectedKey}`);
+            openNpcBankEditor(runtime, { focusKey: selectedKey });
+        });
     });
 
     backdrop.querySelector('#gf-npc-delete')?.addEventListener('click', () => {

@@ -7,7 +7,8 @@ import { getContext } from '../host/st.js';
 import { BLUEPRINTS } from '../core/config/blueprints.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
-import { NPC_DEFAULT_FIELDS } from '../modules/npcs.js';
+import { npcCardLayout } from '../modules/npcs.js';
+import { isEmptySectionValue, formatSectionValue } from '../core/entities/card-sections.js';
 import { whoIs } from '../core/entities/names.js';
 import { loadUiGeometry, saveUiGeometry } from '../host/storage.js';
 import { computeEquipmentBonuses } from '../core/economy/economy.js';
@@ -1226,7 +1227,11 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     <button type="button" class="gf-icon-btn gf-close">✕</button>
                 </div>
                 <div class="gf-modal-body">
-                    ${NPC_DEFAULT_FIELDS.filter(f => f.id !== 'name').map(f => {
+                    ${npcCardLayout(runtime.getConfig(), rec).filter(f => f.id !== 'name').map(f => {
+                        if (f.storage === 'section') {
+                            const sv = rec.sections?.[f.id];
+                            return isEmptySectionValue(sv) ? '' : `<div class="gf-kv"><span>${esc(f.label)}</span><span>${esc(formatSectionValue(f.type, sv).replace(/; /g, ', '))}</span></div>`;
+                        }
                         const v = rec[f.id];
                         const txt = Array.isArray(v) ? v.join(', ') : String(v || '—');
                         return `<div class="gf-kv"><span>${esc(f.label)}</span><span>${esc(txt)}</span></div>`;

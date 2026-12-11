@@ -29,6 +29,7 @@ import {
     clearAllUiGeometry,
 } from '../host/storage.js';
 import { THEMES } from './themes.js';
+import { cardSectionsSettingsHtml, bindCardSectionsSettings, mutateCardSectionsConfig } from './card-sections-settings.js';
 
 const TABS = [
     { id: 'blueprints', label: 'Blueprints & Modules' },
@@ -318,6 +319,7 @@ export function createSettingsModalController(runtime) {
                     <label>or <input id="gf-life-hours" type="number" class="gf-input" min="0" max="720" style="width:70px;" value="${cfg.npcs?.life?.everyHours ?? 12}" /> in-world hours (first wins; 0 = ignore)</label>
                     <label>Up to <input id="gf-life-batch" type="number" class="gf-input" min="1" max="12" style="width:60px;" value="${cfg.npcs?.life?.batchSize ?? 4}" /> NPCs per tick</label>
                 </div>
+                ${cardSectionsSettingsHtml(cfg)}
                 <div class="gf-section-label">Quick Add NPC (${npcs.length} registered)</div>
                 <div class="gf-form-inline">
                     <input id="gf-quick-npc-name" type="text" class="gf-input" placeholder="Full Name" />
@@ -325,6 +327,7 @@ export function createSettingsModalController(runtime) {
                     <button type="button" id="gf-quick-npc-add" class="gf-btn">Add NPC</button>
                 </div>
             `;
+            bindCardSectionsSettings(body, cfg, (fn) => mutate('npcs', t => mutateCardSectionsConfig(t, fn)));
             body.querySelector('#gf-npc-limit').addEventListener('change', e => mutate('npcs', t => { t.npcs.injectionLimit = Number(e.target.value) || 3; }));
             const castCfg = (t) => { t.npcs.casting = { enabled: false, everyTurns: 4, onSceneChange: true, ...(t.npcs.casting || {}) }; return t.npcs.casting; };
             body.querySelector('#gf-npc-stubs').addEventListener('change', e => mutate('npcs', t => { t.npcs.maxStubs = Math.max(0, Number(e.target.value) || 0); }));

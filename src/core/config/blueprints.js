@@ -194,6 +194,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             injectionLimit: 3,
             maxStubs: 10,
             sendPortraitsToAi: false,
+            cardSections: { custom: [], overrides: {}, order: [] },
             casting: {
                 enabled: false,
                 everyTurns: 4,

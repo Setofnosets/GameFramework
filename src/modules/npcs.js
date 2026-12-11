@@ -27,6 +27,18 @@ import {
     formatFormLines,
     FORM_FIELDS,
 } from '../core/entities/npc-forms.js';
+import {
+    resolveCardLayout,
+    normalizeCardSectionsData,
+    normalizeSectionDef,
+    liftSectionKeys,
+    mergeSectionValues,
+    mergeSectionDefs,
+    coerceSectionValue,
+    isEmptySectionValue,
+    formatSectionValue,
+    findLayoutEntry,
+} from '../core/entities/card-sections.js';
 import { planNpcInjection, normalizeInjection, stubLine, isNpcPresent } from '../core/entities/npc-casting.js';
 import { normalizeLife, applyLifeUpdate, formatLifeLines, lifeStubSuffix } from '../core/entities/npc-life.js';
 
@@ -55,6 +67,37 @@ export const NPC_DEFAULT_FIELDS = [
 ];
 
 const FIELD_MAP = Object.fromEntries(NPC_DEFAULT_FIELDS.map(f => [f.id, f]));
+
+const AI_CREATE_FIELDS = new Set(['age', 'sex', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags', 'voice', 'background', 'innerCircle', 'personality', 'readOnPc', 'agenda', 'secrets', 'canonLock']);
+const AI_CREATE_HINTS = { whereToFind: 'ordinary Tuesday haunt', imageTags: 'physical booru tags' };
+
+/**
+ * What the AI workers may write on NPC cards, honoring the user's section settings.
+ * - createTemplate: JSON body for one "create" item (fixed fields + visible sections)
+ * - updateFields: "a|b|c" list of fields/sections the AI may update during play
+ * - sectionGuide: "likes = Likes; talents = Abilities (...)" so the model knows what custom ids mean
+ */
+export function npcAiSchema(config, { nameHint = 'Full Name' } = {}) {
+    const layout = npcCardLayout(config);
+    const parts = [`"name": "${nameHint}"`];
+    for (const e of layout) {
+        if (e.storage === 'field' && !AI_CREATE_FIELDS.has(e.id)) continue;
+        const empty = e.type === 'list' ? '[]' : `"${e.storage === 'field' ? (AI_CREATE_HINTS[e.id] || '') : ''}"`;
+        parts.push(`"${e.id}": ${empty}`);
+    }
+    const updateFields = layout.filter(e => e.aiUpdate && !e.system).map(e => e.id);
+    const sections = layout.filter(e => e.storage === 'section');
+    const sectionGuide = sections
+        .filter(e => e.scope !== 'builtin' || e.hint || e.label.toLowerCase() !== e.id)
+        .map(e => `${e.id} = ${e.label}${e.hint ? ` (${e.hint})` : ''}`)
+        .join('; ');
+    return { createTemplate: parts.join(', '), updateFields: updateFields.join('|'), sectionGuide };
+}
+
+/** Full NPC card layout (fixed fields + built-in/global/per-card sections) for the given config. */
+export function npcCardLayout(config, record = null, { includeHidden = false } = {}) {
+    return resolveCardLayout(config, { baseFields: NPC_DEFAULT_FIELDS, record, includeHidden });
+}
 
 function slugKey(name) {
     return String(name || 'npc')
@@ -130,6 +173,8 @@ export function mergeNpcRecords(records, fromName, intoName) {
             .filter(a => a.toLowerCase() !== String(dst.name || '').toLowerCase());
         dst.lastSeenSeq = Math.max(dst.lastSeenSeq || 0, src.lastSeenSeq || 0);
         if (!dst.portrait && src.portrait) dst.portrait = src.portrait;
+        dst.sections = mergeSectionValues({ ...(dst.sections || {}) }, src.sections || {});
+        dst.customSections = mergeSectionDefs(dst.customSections, src.customSections);
         delete records[fromKey];
         return `Merged NPC ${src.name} into ${dst.name}`;
     }
@@ -186,6 +231,7 @@ export function createNpcRecord(data = {}, seq = 0) {
         injection: normalizeInjection(data.injection),
         portrait: data.portrait || '',
         imageOnly: Boolean(data.imageOnly),
+        ...normalizeCardSectionsData(data),
         lastSeenSeq: seq,
         history: [],
     };
@@ -227,6 +273,7 @@ export function selectRelevantNpcs(records, recentText = '', presentNames = [], 
             rec.name, ...(rec.aliases || []), rec.role, rec.whereToFind,
             rec.appearance, rec.background, rec.personality, rec.agenda,
             ...(rec.innerCircle || []),
+            ...Object.values(rec.sections || {}).flat(),
         ].join(' ');
         const set = new Set(tokenize(text));
         for (const t of set) docFreq.set(t, (docFreq.get(t) || 0) + 1);
@@ -297,6 +344,8 @@ export function exportPortableNpcs(records = {}) {
             ...(r.life ? { life: deepClone(r.life) } : {}),
             portrait: sanitizePortraitUrl(r.portrait),
             imageOnly: Boolean(r.imageOnly),
+            sections: deepClone(r.sections || {}),
+            customSections: deepClone(r.customSections || []),
         }));
     return JSON.stringify({ format: 'gameframework-npcs-v1', exportedAt: new Date().toISOString(), npcs: list }, null, 2);
 }
@@ -442,6 +491,60 @@ function applyFormAndCurrentDeltas(state, delta, { seq, isUser, applied, notes, 
     }
 }
 
+const SAFE_SECTION_ID = /^[A-Za-z0-9_]{1,48}$/;
+
+/**
+ * Applies one `update` item to rec.sections when it targets a card section.
+ * Accepts the section id, its label, or an explicit `sections.<id>` field name.
+ * Returns { handled, applied?, note? }; handled=false means "not a section, try fixed fields".
+ */
+function applySectionUpdate(rec, u, fieldName, layout, { isUser, seq }) {
+    const explicit = fieldName.startsWith('sections.');
+    const rawId = explicit ? fieldName.slice(9) : fieldName;
+    const found = findLayoutEntry(layout, rawId);
+    const entry = found && found.storage === 'section' ? found : null;
+    if (!entry && !(explicit && isUser)) return { handled: false };
+    const id = entry ? entry.id : rawId;
+    if (!SAFE_SECTION_ID.test(id) || ['__proto__', 'constructor', 'prototype'].includes(id)) return { handled: true };
+    const label = entry?.label || id;
+    if (!isUser && (!entry.aiUpdate || entry.hidden)) {
+        return { handled: true, note: `Refused non-updatable section "${label}" on ${rec.name}` };
+    }
+    const type = entry?.type || (Array.isArray(u.value) ? 'list' : 'longtext');
+    rec.sections = rec.sections && typeof rec.sections === 'object' ? rec.sections : {};
+    const before = deepClone(rec.sections[id]);
+    const op = u.op || '~';
+    let next;
+    if (op === '~') {
+        next = coerceSectionValue(type, u.value);
+    } else if (op === '+') {
+        const add = coerceSectionValue(type === 'list' ? 'list' : 'text', u.value);
+        if (isEmptySectionValue(add)) return { handled: true };
+        if (type === 'list') {
+            const cur = Array.isArray(before) ? before : coerceSectionValue('list', before);
+            const seen = new Set(cur.map(x => x.toLowerCase()));
+            next = [...cur, ...add.filter(x => !seen.has(x.toLowerCase()))];
+        } else {
+            const cur = formatSectionValue(type, before);
+            next = cur ? `${cur}${type === 'text' ? ', ' : '\n'}${add}` : add;
+        }
+    } else if (op === '-' && type === 'list') {
+        const cur = Array.isArray(before) ? [...before] : [];
+        const idx = fuzzyMatchLine(cur, u.value);
+        if (idx === -1) return { handled: true };
+        cur.splice(idx, 1);
+        next = cur;
+    } else {
+        return { handled: true, note: `Disallowed op "${op}" on section "${label}"` };
+    }
+    if (JSON.stringify(next) === JSON.stringify(before ?? (type === 'list' ? [] : ''))) return { handled: true };
+    if (isEmptySectionValue(next)) delete rec.sections[id];
+    else rec.sections[id] = next;
+    rec.lastSeenSeq = seq;
+    rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: `sections.${id}`, op, value: u.value, before, at: Date.now() });
+    return { handled: true, applied: `${rec.name}.${label} (${op})` };
+}
+
 export const npcsModule = {
     id: 'npcs',
     label: 'Unified NPC Registry',
@@ -549,7 +652,7 @@ export const npcsModule = {
                 }
                 let key = slugKey(name);
                 while (state.records[key]) key += '_2';
-                state.records[key] = createNpcRecord(item, seq);
+                state.records[key] = createNpcRecord(liftSectionKeys(item, npcCardLayout(ctx.config, item)), seq);
                 applied.push(`+NPC ${name}`);
             }
         }
@@ -610,9 +713,22 @@ export const npcsModule = {
                     continue;
                 }
 
+                const layout = npcCardLayout(ctx.config, rec, { includeHidden: true });
+                if (!FIELD_MAP[fieldName]) {
+                    // Card sections (Goals, Likes, custom ones, ...) live in rec.sections.
+                    const res = applySectionUpdate(rec, u, fieldName, layout, { isUser, seq });
+                    if (res.handled) {
+                        if (res.applied) applied.push(res.applied);
+                        if (res.note) notes.push(res.note);
+                        continue;
+                    }
+                }
+
                 const field = FIELD_MAP[fieldName] || (isUser ? { id: fieldName, label: fieldName, type: Array.isArray(u.value) ? 'list' : 'text', updatable: true } : null);
                 if (!field) continue;
-                if (!isUser && !field.updatable) {
+                const layoutEntry = layout.find(e => e.id === fieldName && e.storage === 'field');
+                const aiMayUpdate = layoutEntry ? (layoutEntry.aiUpdate && !layoutEntry.hidden) : field.updatable;
+                if (!isUser && !aiMayUpdate) {
                     notes.push(`Refused non-updatable field "${fieldName}" on ${rec.name}`);
                     continue;
                 }
@@ -668,12 +784,47 @@ export const npcsModule = {
                             if (!(k in target.before)) delete rec[k];
                         }
                         Object.assign(rec, deepClone(target.before));
+                    } else if (target.field === '__customSections') {
+                        rec.customSections = deepClone(target.before?.customSections || []);
+                        rec.sections = deepClone(target.before?.sections || {});
+                    } else if (String(target.field).startsWith('sections.')) {
+                        const sid = String(target.field).slice(9);
+                        rec.sections = rec.sections || {};
+                        if (isEmptySectionValue(target.before)) delete rec.sections[sid];
+                        else rec.sections[sid] = deepClone(target.before);
                     } else {
                         rec[target.field] = deepClone(target.before);
                     }
                     rec.history = rec.history.filter((h, i) => i < idx || h.field !== target.field);
                     applied.push(`Undid ${rec.name}.${target.field}`);
                 }
+            }
+        }
+
+        // One-off sections that exist on a single card (user only).
+        if (isUser && delta.addCustomSection && typeof delta.addCustomSection === 'object') {
+            const rec = state.records[delta.addCustomSection.key];
+            const def = normalizeSectionDef(delta.addCustomSection.def);
+            const clash = rec && def && npcCardLayout(ctx.config, rec, { includeHidden: true }).some(e => e.id === def.id);
+            if (rec && def && !clash) {
+                const before = { customSections: deepClone(rec.customSections || []), sections: deepClone(rec.sections || {}) };
+                rec.customSections = [...(rec.customSections || []), def];
+                rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: '__customSections', op: `added section ${def.label}`, value: null, before, at: Date.now() });
+                applied.push(`${rec.name}: +section ${def.label}`);
+            } else if (clash) {
+                notes.push(`Section "${def.label}" already exists on ${rec.name}`);
+            }
+        }
+        if (isUser && delta.removeCustomSection && typeof delta.removeCustomSection === 'object') {
+            const rec = state.records[delta.removeCustomSection.key];
+            const id = String(delta.removeCustomSection.id || '');
+            const def = (rec?.customSections || []).find(d => d.id === id);
+            if (rec && def) {
+                const before = { customSections: deepClone(rec.customSections || []), sections: deepClone(rec.sections || {}) };
+                rec.customSections = rec.customSections.filter(d => d.id !== id);
+                if (rec.sections) delete rec.sections[id];
+                rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: '__customSections', op: `removed section ${def.label}`, value: null, before, at: Date.now() });
+                applied.push(`${rec.name}: -section ${def.label}`);
             }
         }
 
@@ -711,21 +862,26 @@ export const npcsModule = {
         const presentLower = new Set((ctx.presentNames || []).map(n => String(n).toLowerCase()));
 
         const fmtFull = ({ rec }) => {
-            const vitals = [rec.age, rec.sex, rec.orientation, rec.species].filter(Boolean).join(', ');
+            const shown = new Set(npcCardLayout(ctx.config, rec).map(e => e.id));
+            const vitals = ['age', 'sex', 'orientation', 'species'].filter(k => shown.has(k)).map(k => rec[k]).filter(Boolean).join(', ');
             const lines = [`<NPC name="${rec.name}"${vitals ? ` vitals="${vitals}"` : ''}>`];
             if (rec.aliases?.length) lines.push(`Aliases: ${rec.aliases.join(', ')}`);
             lines.push(...formatFormLines(rec));
-            for (const f of NPC_DEFAULT_FIELDS) {
+            const present = isNpcPresent(rec, presentLower);
+            // Layout = fixed fields + card sections, in the user's order, minus hidden ones.
+            for (const f of npcCardLayout(ctx.config, rec)) {
                 if (f.system === 'name' || f.system === 'vitals' || f.system === 'imageTags' || f.system === 'hook') continue;
+                if (f.inject === 'never' || (f.inject === 'scene' && !present)) continue;
                 if (f.system === 'examples') {
-                    // Example dialogue only while the NPC is on screen.
-                    if (isNpcPresent(rec, presentLower) && rec.exampleLines?.length) {
+                    if (rec.exampleLines?.length) {
                         lines.push(`Example lines:\n${rec.exampleLines.map(l => `- ${l}`).join('\n')}`);
                     }
                     continue;
                 }
-                const val = rec[f.id];
-                if (Array.isArray(val) && val.length) {
+                const val = f.storage === 'section' ? rec.sections?.[f.id] : rec[f.id];
+                if (f.storage === 'section') {
+                    if (!isEmptySectionValue(val)) lines.push(`${f.label}: ${formatSectionValue(f.type, val)}`);
+                } else if (Array.isArray(val) && val.length) {
                     lines.push(`${f.label}: ${val.join('; ')}`);
                 } else if (typeof val === 'string' && val.trim()) {
                     lines.push(`${f.label}: ${val.trim()}`);

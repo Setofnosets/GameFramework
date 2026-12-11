@@ -8,6 +8,7 @@
 import { resolveBondFields } from './bonds.js';
 import { resolveAllTrackers } from './custom-trackers.js';
 import { clerkNpcStateView } from '../core/entities/npc-forms.js';
+import { npcAiSchema } from './npcs.js';
 import { extractJsonObject } from '../core/prompt/json-extract.js';
 
 export function buildClerkMessages({
@@ -55,10 +56,11 @@ export function buildClerkMessages({
 }`);
     }
 
+    const npcAi = enabled.npcs ? npcAiSchema(config) : null;
     if (enabled.npcs) {
         schemaParts.push(`"npcs": {
-  "create": [{ "name": "Full Name", "age": "", "sex": "", "orientation": "", "role": "", "whereToFind": "ordinary Tuesday haunt", "appearance": "", "imageTags": "physical booru tags", "voice": "", "background": "", "innerCircle": [], "personality": "", "readOnPc": "", "agenda": "", "secrets": [], "canonLock": [] }],
-  "update": [{ "name": "Existing NPC Name", "field": "role|innerCircle|readOnPc|agenda|secrets", "op": "~|+|-", "value": "string" }],
+  "create": [{ ${npcAi.createTemplate} }],
+  "update": [{ "name": "Existing NPC Name", "field": "${npcAi.updateFields}", "op": "~|+|-", "value": "string" }],
   "current": [{ "name": "Existing NPC Name", "op": "add|remove", "aspect": "outfit|injury|condition|ability|alignment|agenda|other", "text": "short concrete description", "duration": "temporary|permanent", "turns": 0, "id": "entry id (for remove)" }],
   "swapForm": [{ "name": "Existing NPC Name", "toForm": "form name from npcState.possibleSwaps", "reason": "what happened in the story" }]
 }`);
@@ -150,6 +152,8 @@ export function buildClerkMessages({
         '- Never invent bond changes for characters absent from the turn.',
         ...(enabled.npcs ? [
             '- NPC Current State: the authored dossier is the baseline. Record visible, story-relevant changes as npcs.current entries (changed outfit, injury, new ability, alignment/allegiance shift, new agenda). "temporary" = will pass (bruise, disguise, rage; set "turns" if it clearly lasts N turns); "permanent" = lasting (lost eye, new power, defection). Remove entries (op "remove" with their id from npcState) when they resolve. Never re-add an entry that already exists.',
+            '- NPC card sections (the keys after canonLock in npcs.create) hold short entries. Fill them on create only from what the story shows; update them with "+" / "-" only when the story reveals something new.',
+            ...(npcAi.sectionGuide ? [`- NPC section keys: ${npcAi.sectionGuide}.`] : []),
             '- NPC Form Swaps: emit npcs.swapForm ONLY when the latest reply clearly shows one of the listed npcState.possibleSwaps triggers actually happening. Never swap on hints, threats or foreshadowing.',
         ] : []),
         ...(enabled.classSystem ? [
