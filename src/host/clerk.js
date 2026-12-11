@@ -15,7 +15,8 @@ import {
     invalidateChatCommitGuards,
 } from './pass-affinity.js';
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
-import { npcAiSchema } from '../modules/npcs.js';
+import { npcAiSchema, npcCardLayout } from '../modules/npcs.js';
+import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { uploadGzipArchive } from './storage.js';
 
 export function classifyWorkerError(err, rawText = '') {
@@ -398,6 +399,9 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
         if (!rec) return { ok: false, message: 'NPC not found.' };
         const config = getConfig();
         const npcAi = npcAiSchema(config);
+        const emptySections = npcCardLayout(config, rec)
+            .filter(e => e.storage === 'section' && e.aiUpdate && isEmptySectionValue(rec.sections?.[e.id]))
+            .map(e => e.id);
         const slice = chat.slice(-10)
             .map(m => `${m.is_user ? (name1 || 'User') : (m.name || 'Narrator')}: ${stripThinkBlocks(m.mes || '').slice(0, 1000)}`)
             .join('\n\n');
@@ -409,18 +413,19 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
                     `You are the GameFramework NPC Dossier Refresher. Update ONLY these fields for the target NPC based on recent events: ${npcAi.updateFields.split('|').join(', ')}. Card sections are under "sections" in the dossier; address them by their key.`,
                     `Return ONLY valid JSON: { "update": [{ "key": "npc_key", "field": "${npcAi.updateFields}", "op": "~|+|-", "value": "..." }] }`,
                     ...(npcAi.sectionGuide ? [`Section keys: ${npcAi.sectionGuide}.`] : []),
+                    ...(emptySections.length ? [`These card sections are EMPTY: ${emptySections.join(', ')}. Fill each one you can reasonably infer from the dossier (background, personality, notes, voice) or the transcript with { "field": "<key>", "op": "~", "value": ["short entry", "..."] } (1-4 entries). Skip only those with no basis at all.`] : []),
                 ].join('\n'),
             },
             {
                 role: 'user',
-                content: `Target NPC Key: ${npcKey}\nCurrent Dossier:\n${JSON.stringify(rec)}\n\nRecent Transcript:\n${slice}`,
+                content: `Target NPC Key: ${npcKey}\nCurrent Dossier:\n${JSON.stringify({ ...rec, history: undefined, formHistory: undefined })}\n\nRecent Transcript:\n${slice}`,
             },
         ];
         logPrompt(`refresh_npc (${rec.name})`, messages);
         const raw = await sendLlmRequest({
             profileId: config.workers?.defaultClerkProfileId || '',
             messages,
-            maxTokens: 900,
+            maxTokens: emptySections.length ? 1800 : 900,
         });
         const parsed = parseClerkResponse(raw);
         if (!parsed.ok) return { ok: false, message: parsed.parseError };

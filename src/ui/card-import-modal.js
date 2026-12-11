@@ -22,6 +22,8 @@ import { addFormFromLibrary } from '../host/npc-forms.js';
 import { suggestTriggerFromNotes } from '../core/entities/npc-forms.js';
 import { normalizeStCard, cardBookToLoreEntries, extractCardFromPng, looksLikeStCard } from '../core/entities/card-import.js';
 import { libraryRecordToNpcRecord } from '../core/entities/character-library.js';
+import { resolveSectionLayout } from '../core/entities/card-sections.js';
+import { sectionInputsHtml, readSectionInputs, mergeSectionInputs } from './card-sections-ui.js';
 
 function esc(str) {
     return String(str ?? '')
@@ -213,7 +215,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
                 : 'Edits are saved to both the Library and this chat.'}</div>
             ${hook}
             ${asFormOf ? formLinkHtml() : ''}
-            <div class="gf-ci-grid">${fields}</div>
+            <div class="gf-ci-grid">${fields}${sectionInputsHtml(resolveSectionLayout(runtime.getConfig?.() || {}, draft), draft.sections, { cls: 'gf-ci-section', allowRemove: false })}</div>
             <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;">
                 <button type="button" id="gf-ci-back" class="gf-btn">← Back</button>
                 <button type="button" id="gf-ci-commit" class="gf-btn gf-btn-primary" ${busy ? 'disabled' : ''}>${asFormOf ? `Add as Form of ${esc(asFormOf.rec.name)}` : 'Add to Story'}</button>
@@ -247,6 +249,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
                 ? String(el.value || '').split('\n').map(s => s.trim()).filter(Boolean)
                 : String(el.value || '').trim();
         });
+        next.sections = mergeSectionInputs(draft.sections, readSectionInputs(body, 'gf-ci-section'));
         return next;
     }
 

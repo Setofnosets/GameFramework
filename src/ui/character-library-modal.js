@@ -17,7 +17,8 @@ import {
     createLibraryCharacterRecord,
     libraryRecordToNpcRecord,
 } from '../core/entities/character-library.js';
-import { resolveSectionLayout } from '../core/entities/card-sections.js';
+import { resolveSectionLayout, aiSectionSpecForConfig } from '../core/entities/card-sections.js';
+import { gatherStoryContext } from '../host/story-context.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import {
     buildCharacterDraftFromSource,
@@ -308,7 +309,8 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 mode: 'fit_story',
                 schema: runtime.getActiveSchema?.(),
                 knownClasses: collectKnownClassNames(runtime),
-                worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
+                worldContext: gatherStoryContext(runtime, { exclude: rec.name }),
+                sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
             });
             statusMsg = `Preview ready for "${partyDraft.name}".`;
@@ -330,7 +332,8 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             render();
             const res = await adaptLibraryNpcWithAi({
                 record: rec,
-                worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
+                worldContext: gatherStoryContext(runtime, { exclude: rec.name }),
+                sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
             });
             runtime.store.recordUserEdit('npcs', { delta: { create: [res.npc] }, summary: `Added AI-adapted NPC ${rec.name}` });

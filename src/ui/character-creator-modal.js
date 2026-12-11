@@ -26,6 +26,8 @@ import {
 import { importScriptJson } from '../core/scripting/script-schema.js';
 import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
 import { updateScopedConfig } from '../host/storage.js';
+import { gatherStoryContext } from '../host/story-context.js';
+import { aiSectionSpecForConfig } from '../core/entities/card-sections.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -254,7 +256,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         const getAiOpts = () => ({
             schema: runtime.getActiveSchema?.(),
             knownClasses: collectKnownClassNames(runtime),
-            worldContext: JSON.stringify(runtime.store?.getState?.('world') || {}),
+            worldContext: gatherStoryContext(runtime),
+            sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
             profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
             maxTokens: cfg.workers?.maxTokens || 1800,
         });

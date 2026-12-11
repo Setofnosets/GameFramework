@@ -325,3 +325,9 @@ export function findLayoutEntry(layout, idOrLabel) {
         || (layout || []).find(e => e.label.toLowerCase() === s.toLowerCase())
         || null;
 }
+
+/** aiSectionSpec for the visible sections of the config, plus an id → type map for parsing replies. */
+export function aiSectionSpecForConfig(config, { mode = 'create' } = {}) {
+    const layout = resolveSectionLayout(config);
+    return { ...aiSectionSpec(layout, { mode }), types: Object.fromEntries(layout.map(e => [e.id, e.type])) };
+}
