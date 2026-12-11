@@ -33,23 +33,77 @@ export function buildCyoaDirective(cyoaConfig = {}) {
     ].join('\n');
 }
 
+const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+
+function decodeEntities(str) {
+    return String(str || '').replace(/&(#\d+|#x[0-9a-f]+|[a-z]+\d*);/gi, (m, code) => {
+        const key = code.toLowerCase();
+        if (key in HTML_ENTITIES) return HTML_ENTITIES[key];
+        if (key.startsWith('#x')) return String.fromCodePoint(parseInt(key.slice(2), 16));
+        if (key.startsWith('#')) return String.fromCodePoint(parseInt(key.slice(1), 10));
+        return m;
+    });
+}
+
+function cleanChoice(raw) {
+    return decodeEntities(String(raw || '').replace(/<[^>]+>/g, ''))
+        .replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 /**
- * Extracts choice strings from `<choices>...</choices>` in an assistant message.
+ * Loose comparison key for a choice: tolerant of markdown emphasis, smart quotes,
+ * HTML entities, numbering and whitespace that SillyTavern's renderer may change
+ * between the raw message text and the rendered DOM.
+ */
+export function normalizeChoiceText(text) {
+    return decodeEntities(String(text || ''))
+        .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+        .replace(/[\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/g, '"')
+        .replace(/[\u2013\u2014]/g, '-')
+        .replace(/[*_~`]/g, '')
+        .replace(/^\s*(?:\d+[.)]|[-•])\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+}
+
+/**
+ * Extracts choice strings from an assistant message. Accepts the canonical
+ * `<choices><button>..</button></choices>` plus common model deviations:
+ * an unclosed `<choices>` block (truncated reply), `<choice>`/`<option>` items,
+ * button attributes, and bare `<button>` runs with no `<choices>` wrapper.
  */
 export function parseCyoaChoices(text) {
     const s = String(text || '');
-    const block = s.match(/<choices>([\s\S]*?)<\/choices>/i);
-    if (!block) return [];
-    const inner = block[1];
-    const buttons = [...inner.matchAll(/<button>([\s\S]*?)<\/button>/gi)]
-        .map(m => m[1].trim())
-        .filter(Boolean);
-    if (buttons.length) return buttons;
+    const closed = s.match(/<choices\b[^>]*>([\s\S]*?)<\/choices\s*>/i);
+    const open = closed ? null : s.match(/<choices\b[^>]*>([\s\S]*)$/i);
+    const inner = closed ? closed[1] : (open ? open[1] : null);
+
+    const itemsFrom = (src) => {
+        for (const tag of ['button', 'choice', 'option']) {
+            const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}\\s*>`, 'gi');
+            const items = [...src.matchAll(re)].map(m => cleanChoice(m[1])).filter(Boolean);
+            if (items.length) return items;
+        }
+        return [];
+    };
+
+    if (inner === null) {
+        // No <choices> wrapper: accept a run of 2+ <button> items the model emitted bare.
+        const bare = [...s.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button\s*>/gi)].map(m => cleanChoice(m[1])).filter(Boolean);
+        return bare.length >= 2 ? bare : [];
+    }
+
+    const items = itemsFrom(inner);
+    if (items.length) return items;
 
     // Fallback: numbered or bulleted lines inside <choices>
     return inner
+        .replace(/```[a-z]*/gi, '')
         .split('\n')
-        .map(line => line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim())
+        .map(cleanChoice)
         .filter(Boolean);
 }
 
@@ -73,8 +127,11 @@ export function stripOldCyoaFromChat(chatMessages, keepLastTurns = 4) {
     return chatMessages.map((msg, idx) => {
         if (!msg || keepSet.has(idx)) return msg;
         const field = typeof msg.mes === 'string' ? 'mes' : (typeof msg.content === 'string' ? 'content' : null);
-        if (!field || !/<choices>/i.test(msg[field])) return msg;
-        const cleaned = msg[field].replace(/\s*<choices>[\s\S]*?<\/choices>\s*/gi, '\n').trim();
+        if (!field || !/<choices\b/i.test(msg[field])) return msg;
+        const cleaned = msg[field]
+            .replace(/\s*<choices\b[^>]*>[\s\S]*?<\/choices\s*>\s*/gi, '\n')
+            .replace(/\s*<choices\b[^>]*>[\s\S]*$/i, '')
+            .trim();
         return { ...msg, [field]: cleaned };
     });
 }

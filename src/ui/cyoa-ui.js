@@ -4,7 +4,9 @@
  */
 
 import { getContext } from '../host/st.js';
-import { parseCyoaChoices } from '../core/prompt/cyoa.js';
+import { parseCyoaChoices, normalizeChoiceText } from '../core/prompt/cyoa.js';
+
+const HIDDEN_CLASS = 'gf-cyoa-raw-hidden';
 
 function fillTextarea(text, autoSend = false) {
     const ta = document.getElementById('send_textarea');
@@ -15,6 +17,55 @@ function fillTextarea(text, autoSend = false) {
     if (autoSend) {
         const sendBtn = document.getElementById('send_but');
         if (sendBtn) sendBtn.click();
+    }
+}
+
+/**
+ * Hides the raw choice markup SillyTavern rendered into `.mes_text`: the <choices>
+ * element itself and any native <button> whose text matches a parsed choice, plus
+ * wrapper elements left empty by that. Only toggles classes, so it is idempotent and
+ * safe to call from a MutationObserver.
+ */
+export function hideRawCyoaChoices(mesEl, choices) {
+    const mesText = mesEl?.querySelector('.mes_text');
+    if (!mesText || !choices?.length) return;
+
+    const choiceSet = new Set(choices.map(normalizeChoiceText));
+
+    mesText.querySelectorAll('choices').forEach(el => el.classList.add(HIDDEN_CLASS));
+
+    const touchedParents = new Set();
+    // <p>/<li> cover choices the sanitizer flattened to plain lines (numbered-list or stripped-tag output).
+    mesText.querySelectorAll('button, choice, option, p, li').forEach(btn => {
+        if (btn.closest('.gf-cyoa-wrap')) return;
+        const isItemTag = /^(button|choice|option)$/i.test(btn.tagName);
+        const insideChoices = isItemTag && !!btn.closest('choices');
+        if (insideChoices || choiceSet.has(normalizeChoiceText(btn.textContent))) {
+            btn.classList.add(HIDDEN_CLASS);
+            if (btn.parentElement && btn.parentElement !== mesText) touchedParents.add(btn.parentElement);
+        }
+    });
+
+    // Hide wrapper <p>/<div>/<ul>/<ol>/<li> (walking upward) once only hidden CYOA items / <br> remain in it.
+    const isVisibleNode = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim().length > 0;
+        if (node.nodeType === Node.ELEMENT_NODE) {
+            if (node.tagName.toLowerCase() === 'br') return false;
+            return !node.classList.contains(HIDDEN_CLASS);
+        }
+        return false;
+    };
+    let level = touchedParents;
+    while (level.size) {
+        const next = new Set();
+        for (const parent of level) {
+            if (parent === mesText || parent.classList.contains(HIDDEN_CLASS)) continue;
+            if (![...parent.childNodes].some(isVisibleNode)) {
+                parent.classList.add(HIDDEN_CLASS);
+                if (parent.parentElement && parent.parentElement !== mesText) next.add(parent.parentElement);
+            }
+        }
+        level = next;
     }
 }
 
@@ -31,42 +82,8 @@ export function decorateCyoaMessage(msgIndex) {
     if (existing) existing.remove();
     if (!choices.length) return;
 
-    // Hide raw <choices> tags AND native <button> elements left behind when ST's sanitizer strips <choices>
-    const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const choiceSet = new Set(choices.map(norm));
-    const mesText = mesEl.querySelector('.mes_text');
-    if (mesText) {
-        mesText.querySelectorAll('choices').forEach(el => {
-            el.classList.add('gf-cyoa-raw-hidden');
-        });
-
-        const touchedParents = new Set();
-        mesText.querySelectorAll('button').forEach(btn => {
-            const text = norm(btn.textContent);
-            if (choiceSet.has(text)) {
-                btn.classList.add('gf-cyoa-raw-hidden');
-                if (btn.parentElement && btn.parentElement !== mesText) {
-                    touchedParents.add(btn.parentElement);
-                }
-            }
-        });
-
-        // Hide wrapper <p>/<div>/<ul>/<ol> if all its visible content was just the hidden CYOA buttons/<br>
-        for (const parent of touchedParents) {
-            const hasVisibleText = [...parent.childNodes].some(node => {
-                if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim().length > 0;
-                if (node.nodeType === Node.ELEMENT_NODE) {
-                    const tag = node.tagName.toLowerCase();
-                    if (tag === 'br') return false;
-                    return !node.classList.contains('gf-cyoa-raw-hidden');
-                }
-                return false;
-            });
-            if (!hasVisibleText) {
-                parent.classList.add('gf-cyoa-raw-hidden');
-            }
-        }
-    }
+    hideRawCyoaChoices(mesEl, choices);
+    ensureCyoaObserver();
 
     const wrap = document.createElement('div');
     wrap.className = 'gf-cyoa-wrap';
@@ -103,4 +120,45 @@ export function decorateAllCyoaMessages() {
     for (let i = Math.max(0, chat.length - 6); i < chat.length; i++) {
         decorateCyoaMessage(i);
     }
+}
+
+/**
+ * SillyTavern re-renders `.mes_text` after some events we decorate on (a regenerated
+ * swipe is rendered after MESSAGE_RECEIVED; an edit is rendered after MESSAGE_EDITED),
+ * which wipes the hide classes while our button panel in `.mes_block` survives. This
+ * observer re-applies hiding whenever a decorated message's text is re-rendered.
+ */
+let cyoaObserver = null;
+const pendingMes = new Set();
+let flushScheduled = false;
+
+function flushPending() {
+    flushScheduled = false;
+    const chat = getContext()?.chat || [];
+    for (const mesEl of pendingMes) {
+        if (!mesEl.isConnected || !mesEl.querySelector('.gf-cyoa-wrap')) continue;
+        const msg = chat[Number(mesEl.getAttribute('mesid'))];
+        if (!msg || msg.is_user) continue;
+        hideRawCyoaChoices(mesEl, parseCyoaChoices(msg.mes || ''));
+    }
+    pendingMes.clear();
+}
+
+function ensureCyoaObserver() {
+    if (cyoaObserver || typeof MutationObserver === 'undefined') return;
+    const chatEl = document.getElementById('chat');
+    if (!chatEl) return;
+    cyoaObserver = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            const target = m.target.nodeType === Node.ELEMENT_NODE ? m.target : m.target.parentElement;
+            if (!target?.closest?.('.mes_text')) continue;
+            const mesEl = target.closest('.mes[mesid]');
+            if (mesEl) pendingMes.add(mesEl);
+        }
+        if (pendingMes.size && !flushScheduled) {
+            flushScheduled = true;
+            requestAnimationFrame(flushPending);
+        }
+    });
+    cyoaObserver.observe(chatEl, { childList: true, subtree: true });
 }
