@@ -170,6 +170,9 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
                 worldProgression: '',
                 combatAi: '',
                 wizards: '',
+                cardParser: '',
+                castingDirector: '',
+                offscreenLife: '',
             },
         },
         world: {
@@ -189,7 +192,19 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         },
         npcs: {
             injectionLimit: 3,
+            maxStubs: 10,
             sendPortraitsToAi: false,
+            casting: {
+                enabled: false,
+                everyTurns: 4,
+                onSceneChange: true,
+            },
+            life: {
+                enabled: false,
+                everyTurns: 10,
+                everyHours: 12,
+                batchSize: 4,
+            },
         },
         customTrackers: {
             schemas: [],

@@ -184,6 +184,9 @@ export function createSettingsModalController(runtime) {
                     <div class="gf-form-row"><label>World Progression</label><select class="gf-input gf-w-ov" data-k="worldProgression">${makeOpts(ov.worldProgression || '')}</select></div>
                     <div class="gf-form-row"><label>Combat AI / Architect</label><select class="gf-input gf-w-ov" data-k="combatAi">${makeOpts(ov.combatAi || '')}</select></div>
                     <div class="gf-form-row"><label>Compilers & Wizards</label><select class="gf-input gf-w-ov" data-k="wizards">${makeOpts(ov.wizards || '')}</select></div>
+                    <div class="gf-form-row"><label>Card Importer (NPC parse, story fit, form fit)</label><select class="gf-input gf-w-ov" data-k="cardParser">${makeOpts(ov.cardParser || '')}</select></div>
+                    <div class="gf-form-row"><label>Off-screen Life (what NPCs do while away)</label><select class="gf-input gf-w-ov" data-k="offscreenLife">${makeOpts(ov.offscreenLife || '')}</select></div>
+                    <div class="gf-form-row"><label>Casting Director (who gets full NPC dossiers)</label><select class="gf-input gf-w-ov" data-k="castingDirector">${makeOpts(ov.castingDirector || '')}</select></div>
                 </div>
                 <div class="gf-form-row">
                     <label>Clerk Max Response Tokens</label>
@@ -293,8 +296,25 @@ export function createSettingsModalController(runtime) {
             const npcs = Object.values(runtime.store.getState('npcs')?.records || {});
             body.innerHTML = `
                 <div class="gf-form-row">
-                    <label>Max Relevant NPCs Injected Per Turn (TF-IDF)</label>
+                    <label>Full NPC dossiers per turn (pinned &amp; on-screen NPCs always get one)</label>
                     <input id="gf-npc-limit" type="number" class="gf-input" min="1" max="10" value="${cfg.npcs?.injectionLimit ?? 3}" />
+                </div>
+                <div class="gf-form-row">
+                    <label>One-line stubs for other known NPCs (0 = none)</label>
+                    <input id="gf-npc-stubs" type="number" class="gf-input" min="0" max="40" value="${cfg.npcs?.maxStubs ?? 10}" />
+                </div>
+                <div class="gf-section-label">Casting Director (AI picks who gets the free full slots)</div>
+                <label class="gf-toggle-row"><input id="gf-cast-on" type="checkbox" ${cfg.npcs?.casting?.enabled ? 'checked' : ''}> <span>Enable the casting director (uses the "Casting Director" worker profile)</span></label>
+                <div class="gf-form-inline">
+                    <label>Every <input id="gf-cast-every" type="number" class="gf-input" min="0" max="50" style="width:70px;" value="${cfg.npcs?.casting?.everyTurns ?? 4}" /> turns (0 = never on a timer)</label>
+                    <label class="gf-toggle-row"><input id="gf-cast-scene" type="checkbox" ${cfg.npcs?.casting?.onSceneChange !== false ? 'checked' : ''}> <span>…and when the location or on-screen cast changes</span></label>
+                </div>
+                <div class="gf-section-label">Off-screen Life (NPCs with "Lives off-screen" on)</div>
+                <label class="gf-toggle-row"><input id="gf-life-on" type="checkbox" ${cfg.npcs?.life?.enabled ? 'checked' : ''}> <span>Advance NPCs automatically while they're away (uses the "Off-screen Life" worker profile)</span></label>
+                <div class="gf-form-inline">
+                    <label>Every <input id="gf-life-turns" type="number" class="gf-input" min="0" max="200" style="width:70px;" value="${cfg.npcs?.life?.everyTurns ?? 10}" /> turns</label>
+                    <label>or <input id="gf-life-hours" type="number" class="gf-input" min="0" max="720" style="width:70px;" value="${cfg.npcs?.life?.everyHours ?? 12}" /> in-world hours (first wins; 0 = ignore)</label>
+                    <label>Up to <input id="gf-life-batch" type="number" class="gf-input" min="1" max="12" style="width:60px;" value="${cfg.npcs?.life?.batchSize ?? 4}" /> NPCs per tick</label>
                 </div>
                 <div class="gf-section-label">Quick Add NPC (${npcs.length} registered)</div>
                 <div class="gf-form-inline">
@@ -304,6 +324,16 @@ export function createSettingsModalController(runtime) {
                 </div>
             `;
             body.querySelector('#gf-npc-limit').addEventListener('change', e => mutate('npcs', t => { t.npcs.injectionLimit = Number(e.target.value) || 3; }));
+            const castCfg = (t) => { t.npcs.casting = { enabled: false, everyTurns: 4, onSceneChange: true, ...(t.npcs.casting || {}) }; return t.npcs.casting; };
+            body.querySelector('#gf-npc-stubs').addEventListener('change', e => mutate('npcs', t => { t.npcs.maxStubs = Math.max(0, Number(e.target.value) || 0); }));
+            body.querySelector('#gf-cast-on').addEventListener('change', e => mutate('npcs', t => { castCfg(t).enabled = e.target.checked; }));
+            body.querySelector('#gf-cast-every').addEventListener('change', e => mutate('npcs', t => { castCfg(t).everyTurns = Math.max(0, Number(e.target.value) || 0); }));
+            const lifeCfg = (t) => { t.npcs.life = { enabled: false, everyTurns: 10, everyHours: 12, batchSize: 4, ...(t.npcs.life || {}) }; return t.npcs.life; };
+            body.querySelector('#gf-life-on').addEventListener('change', e => mutate('npcs', t => { lifeCfg(t).enabled = e.target.checked; }));
+            body.querySelector('#gf-life-turns').addEventListener('change', e => mutate('npcs', t => { lifeCfg(t).everyTurns = Math.max(0, Number(e.target.value) || 0); }));
+            body.querySelector('#gf-life-hours').addEventListener('change', e => mutate('npcs', t => { lifeCfg(t).everyHours = Math.max(0, Number(e.target.value) || 0); }));
+            body.querySelector('#gf-life-batch').addEventListener('change', e => mutate('npcs', t => { lifeCfg(t).batchSize = Math.min(12, Math.max(1, Number(e.target.value) || 4)); }));
+            body.querySelector('#gf-cast-scene').addEventListener('change', e => mutate('npcs', t => { castCfg(t).onSceneChange = e.target.checked; }));
             body.querySelector('#gf-quick-npc-add').addEventListener('click', () => {
                 const name = body.querySelector('#gf-quick-npc-name').value.trim();
                 const role = body.querySelector('#gf-quick-npc-role').value.trim();

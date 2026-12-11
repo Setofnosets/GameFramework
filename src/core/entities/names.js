@@ -15,7 +15,11 @@ export function nameWords(s) {
 
 function formsOf(rec, { aliases = true } = {}) {
     const out = new Set();
-    for (const raw of [rec && rec.name, ...((aliases && rec && rec.aliases) || [])]) {
+    // Other forms' names count as aliases (Claire Lachesis is still found as "Claire Atropos").
+    const formNames = aliases && Array.isArray(rec?.forms)
+        ? rec.forms.flatMap(f => [f?.name, ...(Array.isArray(f?.aliases) ? f.aliases : [])])
+        : [];
+    for (const raw of [rec && rec.name, ...((aliases && rec && rec.aliases) || []), ...formNames]) {
         const s = String(raw || '');
         const parenMatches = (s.match(/\(([^)]+)\)/g) || []).map(x => x.slice(1, -1));
         for (const f of [s, s.replace(/\([^)]*\)/g, ' '), ...parenMatches]) {

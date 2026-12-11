@@ -8,12 +8,34 @@
 
 import { deepClone } from '../core/store/json-patch.js';
 import { whoIs } from '../core/entities/names.js';
+import {
+    ensureForms,
+    normalizeForm,
+    normalizeLink,
+    normalizeCurrentEntry,
+    swapForm,
+    addForm,
+    removeForm,
+    upsertLink,
+    removeLink,
+    setFormFields,
+    addCurrentEntry,
+    removeCurrentEntry,
+    pruneExpiredCurrent,
+    promoteCurrentEntry,
+    formatCurrentLines,
+    formatFormLines,
+    FORM_FIELDS,
+} from '../core/entities/npc-forms.js';
+import { planNpcInjection, normalizeInjection, stubLine, isNpcPresent } from '../core/entities/npc-casting.js';
+import { normalizeLife, applyLifeUpdate, formatLifeLines, lifeStubSuffix } from '../core/entities/npc-life.js';
 
 export const NPC_DEFAULT_FIELDS = [
     { id: 'name', label: 'Name', type: 'text', system: 'name', fixed: true, persistent: true, updatable: false },
     { id: 'age', label: 'Age', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
     { id: 'sex', label: 'Sex', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
     { id: 'orientation', label: 'Orientation', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
+    { id: 'species', label: 'Species', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
     { id: 'role', label: 'Role', type: 'text', fixed: true, persistent: true, updatable: true },
     { id: 'whereToFind', label: 'Where to Find Them', type: 'text', fixed: true, persistent: true, updatable: false },
     { id: 'appearance', label: 'Appearance', type: 'longtext', fixed: true, persistent: true, updatable: false },
@@ -22,10 +44,14 @@ export const NPC_DEFAULT_FIELDS = [
     { id: 'background', label: 'Background', type: 'longtext', fixed: true, persistent: true, updatable: false },
     { id: 'innerCircle', label: 'Inner Circle', type: 'list', fixed: true, persistent: true, updatable: true },
     { id: 'personality', label: 'Personality', type: 'longtext', fixed: true, persistent: true, updatable: false },
+    { id: 'alignment', label: 'Alignment', type: 'text', fixed: false, persistent: true, updatable: false },
     { id: 'readOnPc', label: 'Read on PC', type: 'longtext', fixed: false, persistent: false, updatable: true },
     { id: 'agenda', label: 'Agenda', type: 'text', fixed: false, persistent: false, updatable: true },
     { id: 'secrets', label: 'Secrets', type: 'list', fixed: false, persistent: true, updatable: true },
     { id: 'canonLock', label: 'Canon Lock', type: 'list', fixed: false, persistent: true, updatable: false },
+    { id: 'notes', label: 'Notes / Other', type: 'longtext', fixed: false, persistent: true, updatable: false },
+    { id: 'exampleLines', label: 'Example Lines', type: 'list', system: 'examples', fixed: false, persistent: true, updatable: false },
+    { id: 'hook', label: 'Roster Hook', type: 'text', system: 'hook', fixed: false, persistent: true, updatable: true },
 ];
 
 const FIELD_MAP = Object.fromEntries(NPC_DEFAULT_FIELDS.map(f => [f.id, f]));
@@ -68,6 +94,7 @@ export function createNpcRecord(data = {}, seq = 0) {
         age: String(data.age || ''),
         sex: String(data.sex || ''),
         orientation: String(data.orientation || ''),
+        species: String(data.species || ''),
         role: String(data.role || ''),
         whereToFind: String(data.whereToFind || ''),
         appearance: String(data.appearance || ''),
@@ -80,11 +107,36 @@ export function createNpcRecord(data = {}, seq = 0) {
         agenda: String(data.agenda || ''),
         secrets: Array.isArray(data.secrets) ? data.secrets.map(String) : [],
         canonLock: Array.isArray(data.canonLock) ? data.canonLock.map(String) : [],
+        notes: String(data.notes || ''),
+        exampleLines: Array.isArray(data.exampleLines) ? data.exampleLines.map(String).filter(Boolean) : [],
+        sourceCard: data.sourceCard && typeof data.sourceCard === 'object'
+            ? { avatar: String(data.sourceCard.avatar || ''), name: String(data.sourceCard.name || ''), mode: String(data.sourceCard.mode || 'as_is'), libraryId: String(data.sourceCard.libraryId || '') }
+            : null,
+        alignment: String(data.alignment || ''),
+        hook: String(data.hook || ''),
+        injection: normalizeInjection(data.injection),
         portrait: data.portrait || '',
         imageOnly: Boolean(data.imageOnly),
         lastSeenSeq: seq,
         history: [],
     };
+    // Forms / current layer are optional; legacy records are migrated lazily by ensureForms().
+    if (Array.isArray(data.forms) && data.forms.length) {
+        rec.forms = data.forms.map(f => normalizeForm(f));
+        rec.activeFormId = String(data.activeFormId || rec.forms[0].id);
+        rec.formLinks = Array.isArray(data.formLinks) ? data.formLinks.map(l => normalizeLink(l)) : [];
+        rec.formHistory = Array.isArray(data.formHistory) ? deepClone(data.formHistory) : [];
+        const active = rec.forms.find(f => f.id === rec.activeFormId) || rec.forms[0];
+        rec.activeFormId = active.id;
+        for (const f of FORM_FIELDS) {
+            // Explicit top-level values win (e.g. an edited preview); otherwise the active form fills in.
+            const v = rec[f];
+            const empty = Array.isArray(v) ? !v.length : !String(v || '').trim();
+            if (empty && active[f] !== undefined) rec[f] = deepClone(active[f]);
+        }
+    }
+    if (Array.isArray(data.current)) rec.current = data.current.map(c => normalizeCurrentEntry(c));
+    if (data.life && typeof data.life === 'object') rec.life = normalizeLife(data.life);
     return rec;
 }
 
@@ -147,6 +199,7 @@ export function exportPortableNpcs(records = {}) {
             age: r.age || '',
             sex: r.sex || '',
             orientation: r.orientation || '',
+            species: r.species || '',
             role: r.role || '',
             whereToFind: r.whereToFind || '',
             appearance: r.appearance || '',
@@ -159,6 +212,20 @@ export function exportPortableNpcs(records = {}) {
             agenda: r.agenda || '',
             secrets: Array.isArray(r.secrets) ? [...r.secrets] : [],
             canonLock: Array.isArray(r.canonLock) ? [...r.canonLock] : [],
+            notes: r.notes || '',
+            exampleLines: Array.isArray(r.exampleLines) ? [...r.exampleLines] : [],
+            sourceCard: r.sourceCard || null,
+            alignment: r.alignment || '',
+            hook: r.hook || '',
+            injection: normalizeInjection(r.injection),
+            ...(Array.isArray(r.forms) && r.forms.length ? {
+                forms: deepClone(r.forms),
+                activeFormId: r.activeFormId,
+                formLinks: deepClone(r.formLinks || []),
+                formHistory: deepClone(r.formHistory || []),
+            } : {}),
+            current: deepClone(r.current || []),
+            ...(r.life ? { life: deepClone(r.life) } : {}),
             portrait: sanitizePortraitUrl(r.portrait),
             imageOnly: Boolean(r.imageOnly),
         }));
@@ -197,6 +264,115 @@ export function importPortableNpcs(json, { mode = 'merge', existing = {} } = {})
     return { ok: true, records, count, error: null };
 }
 
+const FORM_STATE_KEYS = [...FORM_FIELDS, 'forms', 'activeFormId', 'formLinks', 'formHistory', 'current', 'pendingFit'];
+const LIFE_STATE_KEYS = [...FORM_STATE_KEYS, 'life'];
+
+function formStateSnapshot(rec) {
+    const snap = {};
+    for (const k of FORM_STATE_KEYS) if (rec[k] !== undefined) snap[k] = deepClone(rec[k]);
+    return snap;
+}
+
+function asList(v) {
+    if (Array.isArray(v)) return v;
+    return v && typeof v === 'object' ? [v] : [];
+}
+
+/**
+ * Forms & current-layer deltas.
+ *  Clerk:  current: [{ name, op: add|remove, aspect, text, duration, turns, id }]
+ *          swapForm: [{ name, toForm, reason }]            (must follow a declared link)
+ *  User:   swapForm (any form), addForm, removeForm, upsertLink, removeLink,
+ *          setFormFields, promoteCurrent, clearPendingFit, current
+ *  System: setFormFields + clearPendingFit (post-swap "fit to story" results)
+ */
+function applyFormAndCurrentDeltas(state, delta, { seq, isUser, applied, notes, source }) {
+    const resolve = (item) => {
+        if (item?.key && state.records[item.key]) return item.key;
+        return whoIs(state.records, item?.name, { nickname: true });
+    };
+    const trusted = isUser || source === 'system';
+    const withHistory = (rec, label, fn) => {
+        const before = formStateSnapshot(rec);
+        const res = fn();
+        if (res === false || res === null || res === undefined || res?.ok === false) return res;
+        rec.lastSeenSeq = seq;
+        rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: '__forms', op: label, value: null, before, at: Date.now() });
+        return res;
+    };
+
+    for (const u of asList(delta.current)) {
+        const key = resolve(u);
+        if (!key) continue;
+        const rec = state.records[key];
+        ensureForms(rec);
+        const op = u.op === 'remove' ? 'remove' : 'add';
+        const res = withHistory(rec, `current ${op}`, () => (op === 'remove'
+            ? removeCurrentEntry(rec, { id: u.id, text: u.text, aspect: u.aspect })
+            : addCurrentEntry(rec, { ...u, source: isUser ? 'user' : source }, seq)));
+        if (res) applied.push(`${rec.name} now: ${op === 'remove' ? '−' : '+'}${u.text || u.id}`);
+    }
+
+    for (const s of asList(delta.swapForm)) {
+        const key = resolve(s);
+        if (!key) continue;
+        const rec = state.records[key];
+        ensureForms(rec);
+        const prevName = rec.name;
+        const res = withHistory(rec, 'swap', () => swapForm(rec, s.toForm || s.formId || s.to, {
+            requireLink: !trusted, reason: s.reason, seq, source: isUser ? 'user' : source,
+        }));
+        if (res?.ok) {
+            if (s.offscreen) rec.formHistory[rec.formHistory.length - 1].offscreen = true;
+            applied.push(`${prevName} → ${rec.name} (form swap)`);
+        } else if (res?.error) {
+            notes.push(res.error);
+        }
+    }
+
+    if (!trusted) return;
+
+    for (const a of asList(delta.addForm)) {
+        const rec = state.records[resolve(a)];
+        if (!rec || !a.form) continue;
+        const f = withHistory(rec, 'add form', () => addForm(rec, a.form, a.link || null));
+        if (f) applied.push(`${rec.name}: +form ${f.label}`);
+    }
+    for (const r of asList(delta.removeForm)) {
+        const rec = state.records[resolve(r)];
+        if (rec && withHistory(rec, 'remove form', () => removeForm(rec, r.formId))) applied.push(`${rec.name}: −form`);
+    }
+    for (const l of asList(delta.upsertLink)) {
+        const rec = state.records[resolve(l)];
+        if (rec && l.link && withHistory(rec, 'link', () => upsertLink(rec, l.link))) applied.push(`${rec.name}: form link saved`);
+    }
+    for (const l of asList(delta.removeLink)) {
+        const rec = state.records[resolve(l)];
+        if (rec && withHistory(rec, 'unlink', () => removeLink(rec, l.linkId))) applied.push(`${rec.name}: form link removed`);
+    }
+    for (const s of asList(delta.setFormFields)) {
+        const rec = state.records[resolve(s)];
+        if (!rec) continue;
+        const ok = withHistory(rec, 'form fields', () => {
+            const done = setFormFields(rec, s.formId || rec.activeFormId, s.fields || {});
+            for (const id of (Array.isArray(s.currentRemove) ? s.currentRemove : [])) removeCurrentEntry(rec, { id });
+            return done;
+        });
+        if (ok) applied.push(`${rec.name}: form adapted`);
+    }
+    for (const p of asList(delta.promoteCurrent)) {
+        const rec = state.records[resolve(p)];
+        if (rec && withHistory(rec, 'promote', () => promoteCurrentEntry(rec, p.id))) applied.push(`${rec.name}: change made part of base`);
+    }
+    for (const c of asList(delta.clearPendingFit)) {
+        const rec = state.records[resolve(c)];
+        if (rec?.pendingFit) {
+            delete rec.pendingFit;
+            applied.push(`${rec.name}: fit resolved`);
+        }
+    }
+}
+
 export const npcsModule = {
     id: 'npcs',
     label: 'Unified NPC Registry',
@@ -205,6 +381,8 @@ export const npcsModule = {
         return {
             records: {},
             ignoredNames: [],
+            casting: null,
+            lifeClock: null,
         };
     },
 
@@ -216,6 +394,72 @@ export const npcsModule = {
 
         const seq = ctx.seq || 0;
         const isUser = ctx.source === 'user';
+
+        // Temporary current-state entries expire by turn count.
+        if (seq) {
+            for (const rec of Object.values(state.records)) {
+                const gone = pruneExpiredCurrent(rec, seq);
+                if (gone.length) applied.push(`${rec.name}: expired ${gone.map(g => g.text).join(', ')}`);
+            }
+        }
+
+        // Injection states & casting director picks are user/system decisions, never the Clerk's.
+        if ((isUser || ctx.source === 'system') && Array.isArray(delta.setInjection)) {
+            for (const u of delta.setInjection) {
+                const rec = state.records[u?.key];
+                if (!rec) continue;
+                rec.injection = normalizeInjection(u.state);
+                applied.push(`${rec.name}: injection ${rec.injection}`);
+            }
+        }
+        if ((isUser || ctx.source === 'system') && delta.setCasting && typeof delta.setCasting === 'object') {
+            const c = delta.setCasting;
+            state.casting = {
+                selected: (Array.isArray(c.selected) ? c.selected : [])
+                    .filter(s => s && state.records[s.key])
+                    .map(s => ({ key: String(s.key), why: String(s.why || '') })),
+                seq: Number(c.seq) || 0,
+                sceneSig: String(c.sceneSig || ''),
+                note: String(c.note || ''),
+                manual: Boolean(c.manual),
+                at: Number(c.at) || Date.now(),
+            };
+            applied.push(`Casting: ${state.casting.selected.map(s => state.records[s.key]?.name).join(', ') || 'nobody extra'}`);
+        }
+
+        // Off-screen life (step 4): user toggles / edits, system ticks, "met on screen" markers.
+        const trustedLife = isUser || ctx.source === 'system';
+        if (trustedLife && Array.isArray(delta.setLife)) {
+            for (const u of delta.setLife) {
+                const rec = state.records[u?.key];
+                if (!rec) continue;
+                const before = deepClone(rec.life || null);
+                rec.life = normalizeLife({ ...(rec.life || {}), ...u, log: rec.life?.log || [] });
+                if (u.enabled && !before?.enabled && !rec.life.metSeq) rec.life.metSeq = seq;
+                rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: 'life', op: '~', value: null, before, at: Date.now() });
+                applied.push(`${rec.name}: off-screen life ${rec.life.enabled ? 'on' : 'off'}`);
+            }
+        }
+        if (trustedLife && delta.lifeTick && typeof delta.lifeTick === 'object') {
+            const t = delta.lifeTick;
+            const tickSeq = Number(t.seq) || seq;
+            for (const u of Array.isArray(t.updates) ? t.updates : []) {
+                const rec = state.records[u?.key];
+                if (!rec || !rec.life?.enabled) continue;
+                const before = {};
+                for (const k of LIFE_STATE_KEYS) if (rec[k] !== undefined) before[k] = deepClone(rec[k]);
+                const line = applyLifeUpdate(rec, u, { seq: tickSeq, time: String(t.time || ''), source: 'offscreen' });
+                rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq: tickSeq, field: '__life', op: 'off-screen tick', value: null, before, at: Date.now() });
+                applied.push(line);
+            }
+            state.lifeClock = { seq: tickSeq, time: String(t.time || '') };
+        }
+        if (trustedLife && Array.isArray(delta.lifeMet)) {
+            for (const m of delta.lifeMet) {
+                const rec = state.records[m?.key];
+                if (rec?.life) rec.life.metSeq = Math.max(rec.life.metSeq || 0, Number(m.seq) || seq);
+            }
+        }
 
         // Create new NPCs
         if (Array.isArray(delta.create)) {
@@ -348,12 +592,23 @@ export const npcsModule = {
                 const idx = rec.history.findIndex(h => h.id === delta.undo.historyId);
                 if (idx !== -1) {
                     const target = rec.history[idx];
-                    rec[target.field] = deepClone(target.before);
+                    if ((target.field === '__forms' || target.field === '__life') && target.before && typeof target.before === 'object') {
+                        // Swaps / form edits snapshot every form-related field.
+                        // Keys the snapshot didn't have (e.g. no current layer yet) didn't exist before.
+                        for (const k of (target.field === '__life' ? LIFE_STATE_KEYS : FORM_STATE_KEYS)) {
+                            if (!(k in target.before)) delete rec[k];
+                        }
+                        Object.assign(rec, deepClone(target.before));
+                    } else {
+                        rec[target.field] = deepClone(target.before);
+                    }
                     rec.history = rec.history.filter((h, i) => i < idx || h.field !== target.field);
                     applied.push(`Undid ${rec.name}.${target.field}`);
                 }
             }
         }
+
+        applyFormAndCurrentDeltas(state, delta, { seq, isUser, applied, notes, source: ctx.source || 'clerk' });
 
         // Delete NPC (user only)
         if (isUser && delta.deleteKey && state.records[delta.deleteKey]) {
@@ -367,14 +622,33 @@ export const npcsModule = {
 
     projectForPrompt(state, ctx = {}) {
         const limit = ctx.config?.npcs?.injectionLimit ?? 3;
-        const picked = selectRelevantNpcs(state?.records, ctx.recentText, ctx.presentNames, limit);
-        if (!picked.length) return null;
+        const maxStubs = ctx.config?.npcs?.maxStubs ?? 10;
+        const { full: picked, stubs } = planNpcInjection(state?.records, {
+            presentNames: ctx.presentNames,
+            limit,
+            maxStubs,
+            // A manual "Recast now" counts even while the automatic director is off.
+            casting: (ctx.config?.npcs?.casting?.enabled || state?.casting?.manual) ? state?.casting : null,
+            score: (records) => selectRelevantNpcs(records, ctx.recentText, ctx.presentNames, Object.keys(records).length)
+                .map(x => ({ key: x.key, score: x.score })),
+        });
+        if (!picked.length && !stubs.length) return null;
+        const presentLower = new Set((ctx.presentNames || []).map(n => String(n).toLowerCase()));
 
         const fmtFull = ({ rec }) => {
-            const vitals = [rec.age, rec.sex, rec.orientation].filter(Boolean).join(', ');
+            const vitals = [rec.age, rec.sex, rec.orientation, rec.species].filter(Boolean).join(', ');
             const lines = [`<NPC name="${rec.name}"${vitals ? ` vitals="${vitals}"` : ''}>`];
+            if (rec.aliases?.length) lines.push(`Aliases: ${rec.aliases.join(', ')}`);
+            lines.push(...formatFormLines(rec));
             for (const f of NPC_DEFAULT_FIELDS) {
-                if (f.system === 'name' || f.system === 'vitals' || f.system === 'imageTags') continue;
+                if (f.system === 'name' || f.system === 'vitals' || f.system === 'imageTags' || f.system === 'hook') continue;
+                if (f.system === 'examples') {
+                    // Example dialogue only while the NPC is on screen.
+                    if (isNpcPresent(rec, presentLower) && rec.exampleLines?.length) {
+                        lines.push(`Example lines:\n${rec.exampleLines.map(l => `- ${l}`).join('\n')}`);
+                    }
+                    continue;
+                }
                 const val = rec[f.id];
                 if (Array.isArray(val) && val.length) {
                     lines.push(`${f.label}: ${val.join('; ')}`);
@@ -382,18 +656,27 @@ export const npcsModule = {
                     lines.push(`${f.label}: ${val.trim()}`);
                 }
             }
+            const cur = formatCurrentLines(rec);
+            if (cur.length) lines.push(`Current state (overrides the above):\n${cur.join('\n')}`);
+            lines.push(...formatLifeLines(rec, { present: isNpcPresent(rec, presentLower) }));
             lines.push('</NPC>');
             return lines.join('\n');
         };
 
         const fmtCompact = ({ rec }) => {
-            const bits = [rec.role, rec.appearance, rec.voice, rec.agenda].filter(Boolean).join(' | ');
+            const now = (rec.current || []).map(c => c.text).join('; ');
+            const bits = [rec.role, rec.appearance, rec.voice, rec.agenda, now ? `Now: ${now}` : ''].filter(Boolean).join(' | ');
             return `- ${rec.name}: ${bits}`;
         };
 
+        const roster = stubs.length
+            ? `\n<Other_Known_NPCs note="Not in this scene; can be mentioned or brought in naturally.">\n${stubs.map(({ rec }) => stubLine(rec) + lifeStubSuffix(rec)).join('\n')}\n</Other_Known_NPCs>`
+            : '';
+        const block = (fmt) => (picked.length ? `<Relevant_NPCs>\n${picked.map(fmt).join('\n')}\n</Relevant_NPCs>` : '') + roster;
         return {
-            fullText: `<Relevant_NPCs>\n${picked.map(fmtFull).join('\n')}\n</Relevant_NPCs>`,
-            compactText: `<Relevant_NPCs>\n${picked.map(fmtCompact).join('\n')}\n</Relevant_NPCs>`,
+            fullText: block(fmtFull).trim(),
+            compactText: block(fmtCompact).trim(),
+            plan: { full: picked.map(p => ({ key: p.key, name: p.rec.name, why: p.why })), stubs: stubs.map(s => s.key) },
         };
     },
 };

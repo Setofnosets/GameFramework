@@ -121,14 +121,50 @@ export async function sendLlmRequest({ profileId = '', messages = [], maxTokens 
  * Hydrates a shallow/lazy-loaded character card on demand via POST /api/characters/get.
  */
 export async function hydrateCharacterCard(avatarUrl) {
-    if (!avatarUrl) return null;
-    const res = await fetch('/api/characters/get', {
-        method: 'POST',
-        headers: getRequestHeaders(),
-        body: JSON.stringify({ avatar_url: avatarUrl }),
-    });
-    if (!res.ok) return null;
-    return await res.json();
+    if (!avatarUrl || avatarUrl === 'none') return null;
+    try {
+        const res = await fetch('/api/characters/get', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ avatar_url: avatarUrl }),
+        });
+        if (!res.ok) return null;
+        const full = await res.json();
+        if (!full || typeof full !== 'object') return null;
+        const data = full.data && typeof full.data === 'object' ? full.data : {};
+        return {
+            ...full,
+            name: String(full.name || data.name || '').trim(),
+            avatar: typeof full.avatar === 'string' && full.avatar ? full.avatar : avatarUrl,
+            description: String(full.description || data.description || ''),
+            personality: String(full.personality || data.personality || ''),
+            scenario: String(full.scenario || data.scenario || ''),
+            first_mes: String(full.first_mes || data.first_mes || ''),
+            creator_notes: String(full.creator_notes || data.creator_notes || ''),
+            shallow: false,
+        };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Uploads a base64 portrait file via SillyTavern's /api/files/upload to keep extension_settings lean.
+ */
+export async function uploadLibraryPortraitFile(filename, base64Data) {
+    if (!filename || !base64Data) return null;
+    try {
+        const res = await fetch('/api/files/upload', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ name: filename, data: base64Data }),
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        return json?.path || null;
+    } catch {
+        return null;
+    }
 }
 
 export function getActiveCharacterIdentity() {

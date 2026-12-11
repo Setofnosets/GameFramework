@@ -24,6 +24,9 @@ import { narrateLewdBeat, compileLewdTechniqueWithAi } from './lewd-prose.js';
 import { generateCharacterWithAi, buildQuickStartCampaign } from './character-creator.js';
 import { exportCartridge, validateCartridge, applyCartridgeSelective } from '../core/config/cartridges.js';
 import { createClerkController } from './clerk.js';
+import { runPendingFormFits } from './npc-forms.js';
+import { createCastingDirector } from './casting-director.js';
+import { createOffscreenLife } from './offscreen-life.js';
 import { shouldAutoTriggerClerk } from '../modules/clerk-protocol.js';
 import { createStateStore } from '../core/store/store.js';
 import { composePromptZones } from '../core/prompt/composer.js';
@@ -145,10 +148,26 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         getConfig: () => ({ ...getConfig(), _combatBoardActive: Boolean(activeCombat || activeLewdCombat) }),
         onStateChanged: () => {
             refreshAllUi();
+            // A Clerk-detected form swap with a "fit to story" link adapts the new form now.
+            if (Object.values(store.getState('npcs')?.records || {}).some(r => r?.pendingFit)) {
+                runPendingFormFits(runtimeApi).catch(err => console.warn('[GameFramework] Form fit failed:', err));
+            }
             if (getConfig().worldProgression?.autoRun !== false) {
                 worldProg.maybeRun().catch(() => {});
             }
+            // Re-cast NPC context every N turns or on a scene change (only when enabled).
+            casting.maybeRun().catch(err => console.warn('[GameFramework] Casting director failed:', err));
+            // Off-screen NPC life: mark revealed events, then tick every N turns / X in-world hours.
+            try { offscreenLife.markMet(); } catch (err) { console.warn('[GameFramework] Off-screen life:', err); }
+            offscreenLife.maybeRun().catch(err => console.warn('[GameFramework] Off-screen life failed:', err));
         },
+    });
+    const casting = createCastingDirector({ store, getConfig, onUpdated: () => refreshAllUi() });
+    const offscreenLife = createOffscreenLife({
+        store,
+        getConfig,
+        onUpdated: () => refreshAllUi(),
+        runFormFits: () => runPendingFormFits(runtimeApi),
     });
 
     const lorebook = createLorebookAgentController({ getConfig, onUpdated: () => refreshAllUi() });
@@ -663,6 +682,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         clerk,
         lorebook,
         worldProg,
+        casting,
+        offscreenLife,
         mapArchitect,
         visuals,
         companion,
