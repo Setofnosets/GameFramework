@@ -7,6 +7,7 @@
 
 import { resolveBondFields } from './bonds.js';
 import { resolveAllTrackers } from './custom-trackers.js';
+import { clerkNpcStateView } from '../core/entities/npc-forms.js';
 
 export function buildClerkMessages({
     config,
@@ -56,7 +57,9 @@ export function buildClerkMessages({
     if (enabled.npcs) {
         schemaParts.push(`"npcs": {
   "create": [{ "name": "Full Name", "age": "", "sex": "", "orientation": "", "role": "", "whereToFind": "ordinary Tuesday haunt", "appearance": "", "imageTags": "physical booru tags", "voice": "", "background": "", "innerCircle": [], "personality": "", "readOnPc": "", "agenda": "", "secrets": [], "canonLock": [] }],
-  "update": [{ "name": "Existing NPC Name", "field": "role|innerCircle|readOnPc|agenda|secrets", "op": "~|+|-", "value": "string" }]
+  "update": [{ "name": "Existing NPC Name", "field": "role|innerCircle|readOnPc|agenda|secrets", "op": "~|+|-", "value": "string" }],
+  "current": [{ "name": "Existing NPC Name", "op": "add|remove", "aspect": "outfit|injury|condition|ability|alignment|agenda|other", "text": "short concrete description", "duration": "temporary|permanent", "turns": 0, "id": "entry id (for remove)" }],
+  "swapForm": [{ "name": "Existing NPC Name", "toForm": "form name from npcState.possibleSwaps", "reason": "what happened in the story" }]
 }`);
     }
 
@@ -137,6 +140,10 @@ export function buildClerkMessages({
         '- 3-Gate NPC Creation Test: Only create a new NPC dossier when a character passes ALL THREE gates — (1) Named (distinct proper name), (2) Voiced (spoke or acted with agency), and (3) Staked (has an ongoing hook/role in the story) — and is not already in Known NPCs.',
         '- 3-Tier Secrets Guidance: Distinguish minor personal quirks/habits (omit from Secrets), active hidden agendas/white lies (World secret or NPC secrets), and major plot-altering truths (Author\'s Notebook).',
         '- Never invent bond changes for characters absent from the turn.',
+        ...(enabled.npcs ? [
+            '- NPC Current State: the authored dossier is the baseline. Record visible, story-relevant changes as npcs.current entries (changed outfit, injury, new ability, alignment/allegiance shift, new agenda). "temporary" = will pass (bruise, disguise, rage; set "turns" if it clearly lasts N turns); "permanent" = lasting (lost eye, new power, defection). Remove entries (op "remove" with their id from npcState) when they resolve. Never re-add an entry that already exists.',
+            '- NPC Form Swaps: emit npcs.swapForm ONLY when the latest reply clearly shows one of the listed npcState.possibleSwaps triggers actually happening. Never swap on hints, threats or foreshadowing.',
+        ] : []),
         ...(enabled.classSystem ? [
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
         ] : []),
@@ -155,6 +162,11 @@ export function buildClerkMessages({
     if (enabled.notebook && state.notebook) snapshot.notebook = state.notebook;
     if (enabled.npcs && state.npcs) {
         snapshot.knownNpcs = Object.values(state.npcs.records || {}).map(r => r.name);
+        const npcState = Object.values(state.npcs.records || {})
+            .map(r => clerkNpcStateView(r))
+            .filter(Boolean)
+            .slice(0, 12);
+        if (npcState.length) snapshot.npcState = npcState;
     }
     if (enabled.rpgSheet && state.rpgSheet) {
         const pcSnap = state.rpgSheet.pc

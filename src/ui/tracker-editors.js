@@ -11,6 +11,13 @@
 import { getContext } from '../host/st.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { NPC_DEFAULT_FIELDS, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import { openCardImportModal } from './card-import-modal.js';
+import { npcFormsPanelHtml, bindNpcFormsPanel } from './npc-forms-panel.js';
+import { injectionSwitchHtml, contextPreviewHtml, bindNpcCastingControls, INJECTION_BADGE } from './npc-casting-panel.js';
+import { normalizeInjection } from '../core/entities/npc-casting.js';
+import { npcLifePanelHtml, bindNpcLifePanel } from './npc-life-panel.js';
+import { extractCardFromPng, looksLikeStCard } from '../core/entities/card-import.js';
+import { importLibraryPackagesFromText } from '../host/character-library.js';
 import {
     TRACKER_TEMPLATES,
     TRACKER_FIELD_TYPES,
@@ -54,12 +61,15 @@ function openModal(id, title, bodyHtml, { maxWidth = '720px' } = {}) {
 }
 
 function recordUserEdit(runtime, module, delta, summary) {
-    runtime.store.recordEntry(currentMsgIdx(), {
+    const entry = runtime.store.recordEntry(currentMsgIdx(), {
         module,
         delta,
         summary,
         source: 'user',
     });
+    // recordEntry needs a message to attach to; in a chat with no messages yet,
+    // fall back to the message-independent user-edit journal so the edit isn't lost.
+    if (!entry) runtime.store.recordUserEdit?.(module, { delta, summary });
     runtime.refreshUi?.();
 }
 
@@ -324,7 +334,7 @@ export function openNotebookEditor(runtime) {
     });
 }
 
-export function openNpcBankEditor(runtime, { focusKey } = {}) {
+export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     const state = runtime.store.getState('npcs') || { records: {}, ignoredNames: [] };
     const entries = Object.entries(state.records || {});
     const selectedKey = (focusKey && state.records?.[focusKey]) ? focusKey : (entries[0]?.[0] || '');
@@ -332,7 +342,7 @@ export function openNpcBankEditor(runtime, { focusKey } = {}) {
 
     const listHtml = entries.map(([k, r]) => `
         <button type="button" class="gf-btn gf-npc-select" data-key="${esc(k)}" style="width:100%;text-align:left;margin-bottom:4px;${k === selectedKey ? 'font-weight:bold;outline:1px solid currentColor;' : ''}">
-            ${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
+            ${INJECTION_BADGE[normalizeInjection(r.injection)] ? `<span title="${esc(normalizeInjection(r.injection))}">${INJECTION_BADGE[normalizeInjection(r.injection)]}</span> ` : ''}${r.life?.enabled ? '<span title="Lives off-screen">🌙</span> ' : ''}${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
         </button>
     `).join('');
 
@@ -344,6 +354,7 @@ export function openNpcBankEditor(runtime, { focusKey } = {}) {
                 <button type="button" id="gf-npc-delete" class="gf-btn">🗑 Delete</button>
             </div>
         </div>
+        ${injectionSwitchHtml(rec)}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
             ${NPC_DEFAULT_FIELDS.map(f => {
                 const val = Array.isArray(rec[f.id]) ? rec[f.id].join('\n') : (rec[f.id] || '');
@@ -360,12 +371,14 @@ export function openNpcBankEditor(runtime, { focusKey } = {}) {
         <div style="display:flex;justify-content:flex-end;margin-top:8px;">
             <button type="button" id="gf-npc-save" class="gf-btn gf-btn-primary">Save NPC</button>
         </div>
+        ${npcLifePanelHtml(rec, { globalEnabled: Boolean(runtime.getConfig().npcs?.life?.enabled) })}
+        ${npcFormsPanelHtml(rec)}
         ${rec.history?.length ? `
             <h5 style="margin:10px 0 4px;">Edit History</h5>
             <div style="max-height:110px;overflow:auto;">
                 ${rec.history.slice(-6).reverse().map(h => `
                     <div style="display:flex;justify-content:space-between;font-size:0.85em;padding:2px 0;">
-                        <span>${esc(h.field)} (${esc(h.op)})</span>
+                        <span>${h.field === '__forms' || h.field === '__life' ? esc(h.op) : `${esc(h.field)} (${esc(h.op)})`}</span>
                         <button type="button" class="gf-btn gf-npc-undo" data-hid="${esc(h.id)}">Undo</button>
                     </div>
                 `).join('')}
@@ -382,12 +395,15 @@ export function openNpcBankEditor(runtime, { focusKey } = {}) {
     const html = `
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
             <button type="button" id="gf-npc-scan" class="gf-btn">🔍 Scan Story</button>
-            <button type="button" id="gf-npc-export" class="gf-btn">⬇ Export JSON</button>
-            <button type="button" id="gf-npc-import" class="gf-btn">⬆ Import JSON</button>
+            <button type="button" id="gf-npc-import-st" class="gf-btn gf-btn-primary" title="Pick one of your saved SillyTavern character cards">📥 Import from SillyTavern</button>
+            <button type="button" id="gf-npc-import" class="gf-btn" title="Card (.png/.json), NPC backup, or .gfchar/.mnpc file">📄 Import File</button>
+            <button type="button" id="gf-npc-export" class="gf-btn" title="Download this chat's NPC Bank as a backup file">⬇ Export File</button>
+            <input id="gf-npc-import-file" type="file" accept=".json,.png,application/json,image/png" style="display:none;">
             <input id="gf-npc-ignore-input" class="gf-input" placeholder="Ignore name..." style="width:140px;">
             <button type="button" id="gf-npc-ignore-add" class="gf-btn">+ Ignore</button>
         </div>
         ${ignoredHtml ? `<div style="margin-bottom:8px;"><small>Ignored:</small> ${ignoredHtml}</div>` : ''}
+        ${entries.length ? contextPreviewHtml(runtime, { open: ctxOpen }) : ''}
         <div style="display:grid;grid-template-columns:200px 1fr;gap:12px;">
             <div style="max-height:460px;overflow:auto;">${listHtml || '<div class="gf-muted">No NPCs yet.</div>'}</div>
             <div style="max-height:460px;overflow:auto;">${formHtml}</div>
@@ -465,23 +481,98 @@ export function openNpcBankEditor(runtime, { focusKey } = {}) {
         });
     });
 
-    backdrop.querySelector('#gf-npc-export')?.addEventListener('click', () => {
-        const json = exportPortableNpcs(state.records);
-        navigator.clipboard?.writeText(json).catch(() => {});
-        window.prompt('Portable NPC JSON (copied to clipboard if permitted):', json);
+    const reopen = (key) => openNpcBankEditor(runtime, { focusKey: key || selectedKey });
+    if (rec) bindNpcFormsPanel(backdrop, runtime, selectedKey, rec, reopen);
+    if (rec) bindNpcLifePanel(backdrop, runtime, selectedKey, rec, reopen, (delta, summary) => recordUserEdit(runtime, 'npcs', delta, summary));
+    bindNpcCastingControls(backdrop, runtime, selectedKey,
+        (key, opts = {}) => openNpcBankEditor(runtime, { focusKey: key || selectedKey, ...opts }),
+        (delta, summary) => recordUserEdit(runtime, 'npcs', delta, summary));
+
+    backdrop.querySelector('#gf-npc-import-st')?.addEventListener('click', () => {
+        openCardImportModal(runtime, { onDone: reopen });
     });
 
-    backdrop.querySelector('#gf-npc-import')?.addEventListener('click', () => {
-        const raw = window.prompt('Paste Portable NPC JSON to merge:');
-        if (!raw) return;
-        const res = importPortableNpcs(raw, { mode: 'merge', existing: state.records });
-        if (!res.ok) {
-            window.alert(res.error);
-            return;
-        }
-        recordUserEdit(runtime, 'npcs', { importRecords: res.records, importMode: 'replace' }, `Imported ${res.count} NPC(s)`);
-        openNpcBankEditor(runtime);
+    backdrop.querySelector('#gf-npc-export')?.addEventListener('click', () => {
+        const json = exportPortableNpcs(state.records);
+        downloadTextFile(`gf_npcs_${new Date().toISOString().slice(0, 10)}.json`, json);
     });
+
+    const fileInput = backdrop.querySelector('#gf-npc-import-file');
+    backdrop.querySelector('#gf-npc-import')?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!file) return;
+        try {
+            await handleNpcImportFile(runtime, file, state, reopen);
+        } catch (err) {
+            window.alert(`Import failed: ${err?.message || err}`);
+        }
+    });
+}
+
+function downloadTextFile(filename, text) {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+    });
+}
+
+/**
+ * Routes an uploaded file:
+ *  - .png / ST card JSON  → card import picker (preview + as-is / fit)
+ *  - GameFramework NPC backup → merge into this chat's bank
+ *  - .gfchar / .mnpc packages → Character Library
+ */
+async function handleNpcImportFile(runtime, file, state, reopen) {
+    const isPng = /\.png$/i.test(file.name) || file.type === 'image/png';
+    if (isPng) {
+        const card = extractCardFromPng(await file.arrayBuffer());
+        if (!card) throw new Error('This PNG has no embedded character card data.');
+        const portrait = await readFileAsDataUrl(file);
+        openCardImportModal(runtime, { fileCard: card, filePortrait: portrait, onDone: reopen });
+        return;
+    }
+    const text = await file.text();
+    let parsed;
+    try {
+        parsed = JSON.parse(text);
+    } catch (err) {
+        throw new Error(`Not valid JSON (${err.message}).`);
+    }
+    if (/gameframework-char|multihog-npc/.test(String(parsed?.format || parsed?.type || '')) || (typeof parsed?.content === 'string' && parsed?.name)) {
+        const res = await importLibraryPackagesFromText(text);
+        if (!res.ok) throw new Error(res.error);
+        window.alert(`Added ${res.imported.length} character(s) to the Global Library. Open 📚 Global Library to place them in this chat.`);
+        return;
+    }
+    if (parsed?.format === 'gameframework-npcs-v1' || Array.isArray(parsed) || Array.isArray(parsed?.npcs)) {
+        const res = importPortableNpcs(parsed, { mode: 'merge', existing: state.records });
+        if (!res.ok) throw new Error(res.error);
+        if (!window.confirm(`Merge ${res.count} NPC(s) from "${file.name}" into this chat's NPC Bank? NPCs with the same name are overwritten.`)) return;
+        recordUserEdit(runtime, 'npcs', { importRecords: res.records, importMode: 'replace' }, `Imported ${res.count} NPC(s) from file`);
+        reopen();
+        return;
+    }
+    if (looksLikeStCard(parsed)) {
+        openCardImportModal(runtime, { fileCard: parsed, onDone: reopen });
+        return;
+    }
+    throw new Error('Unrecognized file. Expected a character card (.png/.json), an NPC Bank backup, or a .gfchar/.mnpc package.');
 }
 
 export function openCustomTrackerEditor(runtime) {

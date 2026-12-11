@@ -412,5 +412,6 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
         scanStoryForNpcs,
         refreshNpcDossier,
         analyzeCardAndBootstrap,
+        logPrompt,
     };
 }
