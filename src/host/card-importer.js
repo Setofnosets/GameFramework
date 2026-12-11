@@ -33,6 +33,13 @@ import { buildFormsFromGroup } from '../core/entities/form-groups.js';
 import { FORM_FIELDS, normalizeForm, ensureForms } from '../core/entities/npc-forms.js';
 import { whoIs } from '../core/entities/names.js';
 import { createNpcRecord } from '../modules/npcs.js';
+import { aiSectionSpecForConfig } from '../core/entities/card-sections.js';
+import { gatherStoryContext } from './story-context.js';
+
+/** Card sections the importer AI should fill (visible ones, in the user's order). */
+function sectionSpecFor(runtime) {
+    return aiSectionSpecForConfig(runtime.getConfig?.() || {});
+}
 
 function userLabel() {
     return String(name1 || '').trim() || '{{user}}';
@@ -95,7 +102,7 @@ function contextForFit(runtime) {
     return { world, factions, knownNpcs };
 }
 
-async function runParseCall(runtime, messages, jobLabel, { signal = null } = {}) {
+async function runParseCall(runtime, messages, jobLabel, { signal = null, spec = null } = {}) {
     runtime.clerk?.logPrompt?.(jobLabel, messages);
     const raw = await sendLlmRequest({
         profileId: cardParserProfile(runtime),
@@ -103,7 +110,7 @@ async function runParseCall(runtime, messages, jobLabel, { signal = null } = {})
         maxTokens: Math.max(3000, Number(runtime.getConfig?.()?.workers?.maxTokens) || 4000),
         signal,
     });
-    return parseCardParseResponse(raw);
+    return parseCardParseResponse(raw, { sectionIds: spec?.ids || [], sectionTypes: spec?.types || {} });
 }
 
 /**
@@ -115,8 +122,9 @@ export async function parseCardAsIs(runtime, rawCard, { useAi = true, signal = n
     const heuristic = buildHeuristicDraft(rawCard, { userName });
     if (!useAi) return { draft: mergeCardDraft(heuristic, null), heuristic, aiUsed: false, aiError: null };
     try {
-        const messages = buildCardParseMessages({ card: rawCard, heuristic, mode: 'as_is', userName });
-        const llm = await runParseCall(runtime, messages, `card_import (${heuristic.fields.name})`, { signal });
+        const spec = sectionSpecFor(runtime);
+        const messages = buildCardParseMessages({ card: rawCard, heuristic, mode: 'as_is', userName, sectionSpec: spec });
+        const llm = await runParseCall(runtime, messages, `card_import (${heuristic.fields.name})`, { signal, spec });
         if (!llm.ok) return { draft: mergeCardDraft(heuristic, null), heuristic, aiUsed: false, aiError: llm.error };
         return { draft: mergeCardDraft(heuristic, llm), heuristic, aiUsed: true, aiError: null };
     } catch (err) {
@@ -132,6 +140,7 @@ export async function parseCardAsIs(runtime, rawCard, { useAi = true, signal = n
 export async function adaptDraftToStory(runtime, { rawCard = null, baseDraft, sourceText = '', steeringNote = '', signal = null }) {
     const userName = userLabel();
     const { world, factions, knownNpcs } = contextForFit(runtime);
+    const spec = sectionSpecFor(runtime);
     const heuristic = rawCard ? buildHeuristicDraft(rawCard, { userName }) : { fields: baseDraft, greetings: [], overCap: [], missing: [], rawExamples: '', creatorNotes: '' };
     const messages = buildCardParseMessages({
         card: rawCard,
@@ -144,11 +153,13 @@ export async function adaptDraftToStory(runtime, { rawCard = null, baseDraft, so
         world,
         factions,
         knownNpcs: knownNpcs.filter(n => n.name?.toLowerCase() !== String(baseDraft?.name || '').toLowerCase()),
+        storyContext: gatherStoryContext(runtime, { exclude: baseDraft?.name || '' }),
+        sectionSpec: spec,
     });
     try {
-        const llm = await runParseCall(runtime, messages, `card_fit (${baseDraft?.name || 'npc'})`, { signal });
+        const llm = await runParseCall(runtime, messages, `card_fit (${baseDraft?.name || 'npc'})`, { signal, spec });
         if (!llm.ok) return { draft: { ...baseDraft }, storyHook: '', aiError: llm.error };
-        const draft = mergeCardDraft({ fields: baseDraft }, llm);
+        const draft = mergeCardDraft({ fields: baseDraft }, llm, { mode: 'fit' });
         return { draft, storyHook: draft.storyHook || '', aiError: null };
     } catch (err) {
         if (err?.name === 'AbortError') throw err;

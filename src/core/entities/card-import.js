@@ -9,6 +9,11 @@
  */
 
 import { parseClerkResponse } from '../../modules/clerk-protocol.js';
+import { STORY_FIT_RULES, formatStoryContext } from '../prompt/story-context.js';
+import { coerceSectionValue, isEmptySectionValue } from './card-sections.js';
+
+/** Fields that depend on the setting; in fit mode an explicit empty value from the AI clears them. */
+export const FIT_SETTING_FIELDS = ['role', 'whereToFind', 'background', 'agenda', 'notes', 'innerCircle', 'secrets'];
 
 export const CARD_TEXT_PARTS = ['description', 'personality', 'scenario', 'first_mes', 'mes_example', 'creator_notes', 'system_prompt', 'post_history_instructions'];
 
@@ -386,8 +391,12 @@ export function buildCardParseMessages({
     factions = [],
     draftFields = null,
     sourceText = '',
+    storyContext = '',
+    sectionSpec = null,
 } = {}) {
     const card = normalizeStCard(rawCard || { name: draftFields?.name || 'Unnamed' });
+    const secIds = sectionSpec?.ids || [];
+    const secTemplate = secIds.length ? `, ${sectionSpec.template}` : '';
     const h = heuristic || buildHeuristicDraft(card, { userName });
     const caps = Object.entries(CARD_FIELD_SOFT_CAPS).map(([k, v]) => `${k} ≤ ${v} chars`).join(', ');
     const sys = [
@@ -397,19 +406,22 @@ export function buildCardParseMessages({
         `Length targets: ${caps}.`,
         'Field guide: role = occupation/title in one line; whereToFind = usual location; voice = how they talk (tone, verbal tics, pet names) distilled from the example dialogue; notes = in-world extras that fit nowhere else (abilities, possessions, setting facts, scenario hooks). Drop creator meta-commentary, kink lists, and out-of-character remarks from notes.',
         'exampleLines: pick 2-3 short, characteristic lines of THEIR dialogue (verbatim or lightly trimmed) from the example dialogue or greetings. Omit if none exist.',
+        secIds.length
+            ? `Card sections (short list entries, 1-4 each, drawn from everything the card shows or clearly implies; leave [] only when the card gives nothing): ${sectionSpec.guide || secIds.join(', ')}.`
+            : '',
         mode === 'fit'
             ? [
-                'MODE = FIT INTO STORY: the character is being introduced into an EXISTING story world (given below).',
-                '- Adapt setting-specific references (city, organizations, tech/magic level) so they fit the current world, keeping identity, personality and core history intact.',
-                '- Generate "storyHook": 1-2 sentences on where they are now and how they connect to the story.',
-                '- Set whereToFind, agenda and innerCircle relative to the current world and known NPCs/factions.',
+                'MODE = FIT INTO STORY: the character is being introduced into an EXISTING story (CURRENT STORY below).',
+                STORY_FIT_RULES,
+                '- Generate "storyHook": 1-2 sentences on where they are now in the current story and why they might cross paths with the player.',
+                secIds.length ? '- Adapt the card sections too (goals, likes, ...) wherever they mention the old setting.' : '',
                 steeringNote ? `- USER DIRECTION (highest priority): ${steeringNote}` : '',
             ].filter(Boolean).join('\n')
             : 'MODE = IMPORT AS IS: keep the card\'s own setting and facts; do not invent story connections. agenda/innerCircle only from the card.',
         mode === 'fit'
-            ? 'Output ONLY valid JSON containing "storyHook" plus ONLY the fields you changed (omitted fields keep the draft value). Possible keys: name, aliases[], age, sex, orientation, species, role, whereToFind, appearance, imageTags, voice, background, personality, innerCircle[], agenda, secrets[], notes, exampleLines[], storyHook.'
-            : 'Output ONLY valid JSON with these keys:\n{ "name": "", "aliases": [], "age": "", "sex": "", "orientation": "", "species": "", "role": "", "whereToFind": "", "appearance": "", "imageTags": "comma-separated visual tags", "voice": "", "background": "", "personality": "", "innerCircle": [], "agenda": "", "secrets": [], "notes": "", "exampleLines": [] }',
-    ].join('\n');
+            ? `Output ONLY valid JSON with the adapted dossier. ALWAYS include storyHook, role, whereToFind, background, agenda, notes, innerCircle[] and secrets[] (use "" or [] to drop something that no longer fits). Other keys only if they changed: name, aliases[], age, sex, orientation, species, appearance, imageTags, voice, personality, exampleLines[]${secIds.length ? `, ${secIds.join(', ')}` : ''}.`
+            : `Output ONLY valid JSON with these keys:\n{ "name": "", "aliases": [], "age": "", "sex": "", "orientation": "", "species": "", "role": "", "whereToFind": "", "appearance": "", "imageTags": "comma-separated visual tags", "voice": "", "background": "", "personality": "", "innerCircle": [], "agenda": "", "secrets": [], "notes": "", "exampleLines": []${secTemplate} }`,
+    ].filter(Boolean).join('\n');
 
     const draft = { ...(draftFields || h.fields) };
     delete draft.sourceText;
@@ -420,13 +432,7 @@ export function buildCardParseMessages({
         `# CARD SOURCE: ${card.name}\n${rawCard ? buildSourceDump(card, h, userName) : String(sourceText || '(card source unavailable — rely on the draft)').slice(0, 14000)}`,
     ];
     if (mode === 'fit') {
-        userParts.push(`# CURRENT STORY WORLD\n${JSON.stringify({
-            time: world?.time || '',
-            location: world?.location || '',
-            threads: (world?.threads || []).slice(0, 6),
-            factions: (factions || []).slice(0, 8),
-            knownNpcs: (knownNpcs || []).slice(0, 15),
-        }, null, 1)}`);
+        userParts.push(`# CURRENT STORY (the only setting that exists)\n${storyContext || formatStoryContext({ world, factions, knownNpcs })}`);
     }
     return [
         { role: 'system', content: sys },
@@ -435,7 +441,7 @@ export function buildCardParseMessages({
 }
 
 /** Parses and sanitizes the LLM response. */
-export function parseCardParseResponse(raw) {
+export function parseCardParseResponse(raw, { sectionIds = [], sectionTypes = {} } = {}) {
     const parsed = parseClerkResponse(raw);
     if (!parsed.ok) return { ok: false, error: parsed.parseError || 'Unparseable card importer response', fields: null };
     const u = parsed.updates || {};
@@ -447,21 +453,46 @@ export function parseCardParseResponse(raw) {
         if (Array.isArray(u[f])) fields[f] = u[f].map(x => String(x).trim()).filter(Boolean);
         else if (typeof u[f] === 'string' && u[f].trim()) fields[f] = splitList(u[f]);
     }
+    // Keys the AI explicitly sent (even empty) — fit mode may clear setting fields with them.
+    const present = [...TEXT_FIELDS, ...LIST_FIELDS].filter(f => Object.prototype.hasOwnProperty.call(u, f));
+    const sections = {};
+    const nested = u.sections && typeof u.sections === 'object' ? u.sections : {};
+    for (const id of sectionIds) {
+        const v = u[id] !== undefined ? u[id] : nested[id];
+        if (v === undefined || v === null || typeof v === 'object' && !Array.isArray(v)) continue;
+        const val = coerceSectionValue(sectionTypes[id] || 'list', v);
+        if (!isEmptySectionValue(val)) sections[id] = val;
+    }
+    if (Object.keys(sections).length) fields.sections = sections;
     const storyHook = typeof u.storyHook === 'string' ? u.storyHook.trim() : '';
-    return { ok: true, error: null, fields, storyHook };
+    return { ok: true, error: null, fields, storyHook, present };
 }
 
 /**
  * Merges LLM output over the heuristic draft. Empty LLM values never erase draft values;
  * the card name is authoritative unless the LLM merely re-cased it.
  */
-export function mergeCardDraft(heuristic, llm = null) {
+export function mergeCardDraft(heuristic, llm = null, { mode = 'as_is' } = {}) {
     const base = { ...(heuristic?.fields || {}) };
     if (!llm?.fields) return { ...base, storyHook: '' };
     const out = { ...base };
     for (const [k, v] of Object.entries(llm.fields)) {
         if (k === 'name') continue;
+        if (k === 'sections') {
+            out.sections = { ...(base.sections || {}), ...v };
+            continue;
+        }
         if (Array.isArray(v) ? v.length : String(v || '').trim()) out[k] = v;
+    }
+    if (mode === 'fit') {
+        // The adapter may drop setting-bound details (old posts, places) by sending them empty.
+        for (const f of FIT_SETTING_FIELDS) {
+            if (!(llm.present || []).includes(f)) continue;
+            const v = llm.fields[f];
+            if (v === undefined || (Array.isArray(v) ? !v.length : !String(v || '').trim())) {
+                out[f] = LIST_FIELDS.includes(f) ? [] : '';
+            }
+        }
     }
     if (llm.storyHook) {
         out.storyHook = llm.storyHook;

@@ -8,7 +8,28 @@
 import { resolveBondFields } from './bonds.js';
 import { resolveAllTrackers } from './custom-trackers.js';
 import { clerkNpcStateView } from '../core/entities/npc-forms.js';
-import { npcAiSchema } from './npcs.js';
+import { npcAiSchema, npcCardLayout } from './npcs.js';
+import { isNpcPresent } from '../core/entities/npc-casting.js';
+import { isEmptySectionValue } from '../core/entities/card-sections.js';
+
+/** On-screen NPCs whose AI-updatable card sections are still empty (so the Clerk can fill them). */
+export function npcCardGaps(config, npcState, worldState, limit = 6) {
+    const present = new Set(Object.values(worldState?.cast || {})
+        .filter(c => c?.presence === 'present')
+        .map(c => String(c.name || '').toLowerCase())
+        .filter(Boolean));
+    if (!present.size) return [];
+    return Object.values(npcState?.records || {})
+        .filter(r => r?.name && isNpcPresent(r, present))
+        .map(r => {
+            const empty = npcCardLayout(config, r)
+                .filter(e => e.storage === 'section' && e.aiUpdate && isEmptySectionValue(r.sections?.[e.id]))
+                .map(e => e.id);
+            return empty.length ? { name: r.name, emptySections: empty } : null;
+        })
+        .filter(Boolean)
+        .slice(0, limit);
+}
 import { extractJsonObject } from '../core/prompt/json-extract.js';
 
 export function buildClerkMessages({
@@ -154,6 +175,7 @@ export function buildClerkMessages({
             '- NPC Current State: the authored dossier is the baseline. Record visible, story-relevant changes as npcs.current entries (changed outfit, injury, new ability, alignment/allegiance shift, new agenda). "temporary" = will pass (bruise, disguise, rage; set "turns" if it clearly lasts N turns); "permanent" = lasting (lost eye, new power, defection). Remove entries (op "remove" with their id from npcState) when they resolve. Never re-add an entry that already exists.',
             '- NPC card sections (the keys after canonLock in npcs.create) hold short entries. Fill them on create only from what the story shows; update them with "+" / "-" only when the story reveals something new.',
             ...(npcAi.sectionGuide ? [`- NPC section keys: ${npcAi.sectionGuide}.`] : []),
+            '- npcCardGaps lists on-screen NPCs whose card sections are still empty. When the latest turn (or what you already know of them) shows one of those things (a goal, like, dislike, strength, flaw, fear, ability, preference ...), fill it with npcs.update { "field": "<section key>", "op": "+" }.',
             '- NPC Form Swaps: emit npcs.swapForm ONLY when the latest reply clearly shows one of the listed npcState.possibleSwaps triggers actually happening. Never swap on hints, threats or foreshadowing.',
         ] : []),
         ...(enabled.classSystem ? [
@@ -179,6 +201,8 @@ export function buildClerkMessages({
             .filter(Boolean)
             .slice(0, 12);
         if (npcState.length) snapshot.npcState = npcState;
+        const gaps = npcCardGaps(config, state.npcs, state.world);
+        if (gaps.length) snapshot.npcCardGaps = gaps;
     }
     if (enabled.rpgSheet && state.rpgSheet) {
         const pcSnap = state.rpgSheet.pc

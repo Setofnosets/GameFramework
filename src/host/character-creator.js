@@ -15,6 +15,29 @@ import {
 import { saveCharacterToLibrary } from './character-library.js';
 import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
 import { inferClassFromContext } from '../core/entities/class-inference.js';
+import { STORY_FIT_RULES } from '../core/prompt/story-context.js';
+import { coerceSectionValue, isEmptySectionValue } from '../core/entities/card-sections.js';
+
+/** JSON-template tail + guidance line for card sections ({ ids, template, guide, types } from aiSectionSpec). */
+function sectionPromptBits(spec) {
+    if (!spec?.ids?.length) return { tail: '', line: '' };
+    return {
+        tail: `, ${spec.template}`,
+        line: `Card sections are short list entries (1-4 each) that fit the character: ${spec.guide || spec.ids.join(', ')}.`,
+    };
+}
+
+/** Reads card sections from an AI reply, keeping `prev` values the reply leaves out. */
+function readSections(u, spec, prev = {}) {
+    const out = { ...(prev || {}) };
+    for (const id of spec?.ids || []) {
+        const v = u?.[id] ?? u?.sections?.[id];
+        if (v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v))) continue;
+        const val = coerceSectionValue(spec.types?.[id] || 'list', v);
+        if (!isEmptySectionValue(val)) out[id] = val;
+    }
+    return out;
+}
 
 export const CREATOR_GENRES = ['fantasy', 'modern', 'scifi', 'horror', 'isekai'];
 
@@ -241,7 +264,9 @@ export async function generateCharacterWithAi({
     maxTokens = 1600,
     knownClasses = [],
     worldContext = '',
+    sectionSpec = null,
 } = {}) {
+    const sec = sectionPromptBits(sectionSpec);
     const fallback = buildDeterministicCharacter({ name, genre, archetype, level, gearTier, schema, knownClasses });
 
     if (typeof sendLlmRequest !== 'function') {
@@ -255,7 +280,7 @@ export async function generateCharacterWithAi({
             messages: [
                 {
                     role: 'system',
-                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }`,
+                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sec.tail} }${sec.line ? ` ${sec.line}` : ''}`,
                 },
                 {
                     role: 'user',
@@ -265,7 +290,7 @@ export async function generateCharacterWithAi({
                         archetype ? `Class / Archetype: ${archetype}` : 'Class / Archetype: (invent one that fits the genre and setting)',
                         `Gear Tier: ${fallback.gearTier}`,
                         knownClassesLine(knownClasses),
-                        worldContext ? `Current World:\n${String(worldContext).slice(0, 800)}` : '',
+                        worldContext ? `Current Story:\n${String(worldContext).slice(0, 4000)}` : '',
                     ].filter(Boolean).join('\n'),
                 },
             ],
@@ -286,6 +311,7 @@ export async function generateCharacterWithAi({
             gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : fallback.gear,
             traits: Array.isArray(u.traits) && u.traits.length ? u.traits.map(String) : fallback.traits,
             abilities: Array.isArray(u.abilities) && u.abilities.length ? u.abilities.map(String) : fallback.abilities,
+            sections: readSections(u, sectionSpec, fallback.sections),
             source: 'ai',
         };
     } catch {
@@ -341,6 +367,7 @@ export async function buildCharacterDraftFromSource({
     profileId = '',
     maxTokens = 1800,
     knownClasses = [],
+    sectionSpec = null,
 } = {}) {
     let baseDraft;
     let fromStPersona = false;
@@ -410,7 +437,12 @@ export async function buildCharacterDraftFromSource({
             messages: [
                 {
                     role: 'system',
-                    content: `You are the GameFramework Character Adapter. Adapt this character naturally into the active campaign setting and ruleset. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "species": "...", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."] }`,
+                    content: [
+                        `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
+                        STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
+                        sectionPromptBits(sectionSpec).line,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sectionPromptBits(sectionSpec).tail} }`,
+                    ].filter(Boolean).join('\n'),
                 },
                 {
                     role: 'user',
@@ -426,7 +458,8 @@ export async function buildCharacterDraftFromSource({
                         `Target Level: ${baseDraft.level} | Gear Tier: ${gearTier}`,
                         baseDraft.bio ? `Bio/Description:\n${baseDraft.bio.slice(0, 1800)}` : '',
                         baseDraft.personality ? `Personality:\n${baseDraft.personality.slice(0, 600)}` : '',
-                        worldContext ? `Current World:\n${worldContext.slice(0, 800)}` : '',
+                        baseDraft.sections && Object.keys(baseDraft.sections).length ? `Card sections:\n${JSON.stringify(baseDraft.sections)}` : '',
+                        `CURRENT STORY (the only setting that exists):\n${worldContext ? worldContext.slice(0, 5000) : '(no details yet)'}`,
                         recentText ? `Recent Story:\n${recentText.slice(0, 1000)}` : '',
                     ].filter(Boolean).join('\n\n'),
                 },
@@ -452,6 +485,7 @@ export async function buildCharacterDraftFromSource({
                 gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : baseDraft.gear,
                 traits: Array.isArray(u.traits) && u.traits.length ? u.traits.map(String) : baseDraft.traits,
                 abilities: Array.isArray(u.abilities) && u.abilities.length ? u.abilities.map(String) : baseDraft.abilities,
+                sections: readSections(u, sectionSpec, baseDraft.sections),
                 source: 'ai_adapted',
                 fromStPersona,
             };
@@ -466,28 +500,37 @@ export async function adaptLibraryNpcWithAi({
     worldContext = '',
     recentText = '',
     profileId = '',
-    maxTokens = 1400,
+    maxTokens = 2000,
+    sectionSpec = null,
 } = {}) {
     const base = libraryRecordToNpcRecord(record);
     if (typeof sendLlmRequest !== 'function') return { npc: base, source: 'deterministic' };
+    const sec = sectionPromptBits(sectionSpec);
     try {
+        const dossier = {
+            role: base.role, whereToFind: base.whereToFind, species: base.species, age: base.age, sex: base.sex,
+            appearance: base.appearance, voice: base.voice, personality: base.personality, background: base.background,
+            notes: base.notes, secrets: base.secrets, sections: base.sections,
+        };
         const raw = await sendLlmRequest({
             profileId,
             maxTokens,
             messages: [
                 {
                     role: 'system',
-                    content: 'You are the GameFramework NPC Adapter. Fit this NPC naturally into the current story setting while preserving their core identity. Return ONLY valid JSON: { "role": "...", "whereToFind": "...", "appearance": "...", "background": "...", "personality": "...", "agenda": "..." }',
+                    content: [
+                        'You are the GameFramework NPC Adapter. Fit this NPC into the current story while preserving their core identity.',
+                        STORY_FIT_RULES,
+                        sec.line,
+                        `Return ONLY valid JSON: { "role": "", "whereToFind": "", "background": "", "agenda": "", "notes": "", "innerCircle": [], "secrets": [], "storyHook": "1-2 sentences: where they are now and why they might cross paths with the player", "appearance": "only if it must change", "personality": "only if it must change"${sec.tail} }`,
+                    ].filter(Boolean).join('\n'),
                 },
                 {
                     role: 'user',
                     content: [
                         `NPC: ${base.name}`,
-                        base.role ? `Role: ${base.role}` : '',
-                        base.appearance ? `Appearance: ${base.appearance}` : '',
-                        base.background ? `Background: ${base.background}` : '',
-                        base.personality ? `Personality: ${base.personality}` : '',
-                        worldContext ? `World:\n${worldContext.slice(0, 800)}` : '',
+                        `Source dossier:\n${JSON.stringify(dossier, null, 1).slice(0, 5000)}`,
+                        `CURRENT STORY (the only setting that exists):\n${worldContext ? worldContext.slice(0, 5000) : '(no details yet)'}`,
                         recentText ? `Recent Story:\n${recentText.slice(0, 1000)}` : '',
                     ].filter(Boolean).join('\n\n'),
                 },
@@ -496,15 +539,28 @@ export async function adaptLibraryNpcWithAi({
         const parsed = parseClerkResponse(raw);
         if (parsed.ok && parsed.updates && typeof parsed.updates === 'object') {
             const u = parsed.updates;
+            const has = (k) => Object.prototype.hasOwnProperty.call(u, k);
+            // Setting-bound fields: the adapter's answer wins, even when it drops them.
+            const text = (k) => (has(k) && typeof u[k] !== 'object' ? String(u[k] ?? '').trim() : base[k]);
+            const list = (k) => (has(k) ? (Array.isArray(u[k]) ? u[k] : String(u[k] || '').split(/\n|;/)).map(x => String(x).trim()).filter(Boolean) : base[k]);
+            const keep = (k) => (typeof u[k] === 'string' && u[k].trim() ? u[k].trim() : base[k]);
+            const hook = typeof u.storyHook === 'string' ? u.storyHook.trim() : '';
+            const notes = text('notes');
             return {
                 npc: {
                     ...base,
-                    role: String(u.role || base.role),
-                    whereToFind: String(u.whereToFind || base.whereToFind),
-                    appearance: String(u.appearance || base.appearance),
-                    background: String(u.background || base.background),
-                    personality: String(u.personality || base.personality),
-                    agenda: String(u.agenda || base.agenda),
+                    role: text('role'),
+                    whereToFind: text('whereToFind'),
+                    background: text('background'),
+                    agenda: text('agenda'),
+                    notes: hook ? [`Story hook: ${hook}`, notes].filter(Boolean).join('\n') : notes,
+                    innerCircle: list('innerCircle'),
+                    secrets: list('secrets'),
+                    appearance: keep('appearance'),
+                    personality: keep('personality'),
+                    hook: hook || base.hook || '',
+                    sections: readSections(u, sectionSpec, base.sections),
+                    sourceCard: base.sourceCard ? { ...base.sourceCard, mode: 'fit' } : base.sourceCard,
                 },
                 source: 'ai',
             };
