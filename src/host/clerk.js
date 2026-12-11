@@ -330,6 +330,7 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
                 content: [
                     'You are the GameFramework NPC Scanner. Scan the recent story transcript for named, voiced, story-relevant NPCs not already in Known or Ignored lists.',
                     `Return ONLY valid JSON: { "create": [{ ${npcAi.createTemplate} }] }`,
+                    'sex = biological sex; gender = gender identity (woman, man, non-binary, ...), inferred from pronouns and how the story refers to them.',
                     'List fields (goals, likes, flaws, ...) hold short entries; leave any field empty when the transcript does not show it.',
                     ...(npcAi.sectionGuide ? [`Section keys: ${npcAi.sectionGuide}.`] : []),
                 ].join('\n'),

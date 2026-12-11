@@ -78,7 +78,8 @@ export function createLibraryCharacterRecord(input = {}) {
         aliases: Array.isArray(input.aliases) ? [...new Set(input.aliases.map(a => String(a).trim()).filter(Boolean))] : [],
         species: String(input.species || input.raceName || '').trim(),
         age: String(input.age || '').trim(),
-        sex: String(input.sex || input.gender || '').trim(),
+        sex: String(input.sex || '').trim(),
+        gender: String(input.gender || '').trim(),
         orientation: String(input.orientation || '').trim(),
         role: String(input.role || '').trim(),
         whereToFind: String(input.whereToFind || '').trim(),
@@ -117,6 +118,7 @@ export function extractIdentityFromNpc(npcRecord = {}) {
         species: npcRecord.species || '',
         age: npcRecord.age,
         sex: npcRecord.sex,
+        gender: npcRecord.gender,
         orientation: npcRecord.orientation,
         role: npcRecord.role,
         whereToFind: npcRecord.whereToFind,
@@ -176,6 +178,7 @@ export function extractCharacterFromSheetUnit(unit = {}, {
         species,
         age: unit.age || '',
         sex: unit.sex || '',
+        gender: unit.gender || '',
         orientation: unit.orientation || '',
         role: className,
         appearance: unit.appearance || '',
@@ -196,6 +199,7 @@ export function libraryRecordToNpcRecord(libRec = {}) {
         aliases: Array.isArray(libRec.aliases) ? [...libRec.aliases] : [],
         age: libRec.age || '',
         sex: libRec.sex || '',
+        gender: libRec.gender || '',
         orientation: libRec.orientation || '',
         role: libRec.role || libRec.buildSnapshot?.className || '',
         whereToFind: libRec.whereToFind || '',
@@ -264,6 +268,7 @@ export function libraryRecordToSheetUnit(libRec = {}, { schema = null, levelOver
         gear: Array.isArray(snap?.gear) ? deepClone(snap.gear) : [],
         age: libRec.age || '',
         sex: libRec.sex || '',
+        gender: libRec.gender || '',
         orientation: libRec.orientation || '',
         appearance: libRec.appearance || '',
         personality: libRec.personality || '',
@@ -323,6 +328,7 @@ export function parseMultihogCoreText(content = '') {
         species: '',
         age: '',
         sex: '',
+        gender: '',
         orientation: '',
         role: '',
         appearance: '',
@@ -347,7 +353,7 @@ export function parseMultihogCoreText(content = '') {
     const sectionMap = {
         species: 'species', race: 'species',
         age: 'age',
-        gender: 'sex', sex: 'sex',
+        gender: 'gender', 'gender identity': 'gender', sex: 'sex',
         orientation: 'orientation', 'sexual orientation': 'orientation',
         role: 'role', occupation: 'role', class: 'role',
         appearance: 'appearance', body: 'appearance', look: 'appearance',
@@ -396,6 +402,7 @@ export function parseMultihogCoreText(content = '') {
     if (leftover.length && !fields.background) {
         fields.background = leftover.join('\n');
     }
+    if (!fields.sex && /^(fe)?male$/i.test(fields.gender)) fields.sex = fields.gender;
     return fields;
 }
 

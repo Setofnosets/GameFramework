@@ -29,7 +29,7 @@ export const CARD_FIELD_SOFT_CAPS = {
     notes: 900,
 };
 
-const TEXT_FIELDS = ['name', 'age', 'sex', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags', 'voice', 'background', 'personality', 'agenda', 'notes'];
+const TEXT_FIELDS = ['name', 'age', 'sex', 'gender', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags', 'voice', 'background', 'personality', 'agenda', 'notes'];
 const LIST_FIELDS = ['aliases', 'innerCircle', 'secrets'];
 
 /**
@@ -40,7 +40,8 @@ const KEY_MAP = [
     [/^(full )?name$/, 'name'],
     [/^(aliases?|nicknames?|code ?names?|hero names?|villain names?|also known as|aka|titles?)$/, 'aliases'],
     [/^age$/, 'age'],
-    [/^(gender|sex)$/, 'sex'],
+    [/^(gender|gender identity|pronouns)$/, 'gender'],
+    [/^(sex|biological sex)$/, 'sex'],
     [/^(sexual )?(orientation|sexuality)$/, 'orientation'],
     [/^(species|race|ethnicity|heritage)$/, 'species'],
     [/^(occupation|job|role|profession|position|class|affiliations?|faction|rank)$/, 'role'],
@@ -291,7 +292,7 @@ export function buildHeuristicDraft(rawCard, { userName = '{{user}}' } = {}) {
                 // Card name wins; extra names become aliases.
                 const n = s.text.split('\n')[0].trim();
                 if (n && n.toLowerCase() !== name.toLowerCase()) fields.aliases.push(n);
-            } else if (['age', 'sex', 'orientation', 'species'].includes(s.field) && fields[s.field]) {
+            } else if (['age', 'sex', 'gender', 'orientation', 'species'].includes(s.field) && fields[s.field]) {
                 // Keep first value for vitals.
             } else {
                 const label = cleanKey(s.key);
@@ -330,6 +331,8 @@ export function buildHeuristicDraft(rawCard, { userName = '{{user}}' } = {}) {
 
     for (const f of TEXT_FIELDS) fields[f] = String(fields[f] || '').trim();
     for (const f of LIST_FIELDS) fields[f] = [...new Set(fields[f].map(s => s.trim()).filter(Boolean))];
+    // Many cards write "Gender: Female" meaning sex; fill Sex too when it's otherwise empty.
+    if (!fields.sex && /^(fe)?male$/i.test(fields.gender)) fields.sex = fields.gender;
     fields.name = fields.fullName || name;
     delete fields.fullName;
     fields.exampleLines = exampleLines;
@@ -404,7 +407,7 @@ export function buildCardParseMessages({
         'Read EVERY section: description, personality field, scenario, greetings and example dialogue can all hold facts.',
         'A local parser already produced a DRAFT. Keep correct draft values, fill empty fields, and CONDENSE overly long ones while preserving every distinctive fact.',
         `Length targets: ${caps}.`,
-        'Field guide: role = occupation/title in one line; whereToFind = usual location; voice = how they talk (tone, verbal tics, pet names) distilled from the example dialogue; notes = in-world extras that fit nowhere else (abilities, possessions, setting facts, scenario hooks). Drop creator meta-commentary, kink lists, and out-of-character remarks from notes.',
+        'Field guide: sex = biological sex; gender = gender identity (woman, man, non-binary, ...), use what the card states or clearly implies (pronouns count); role = occupation/title in one line; whereToFind = usual location; voice = how they talk (tone, verbal tics, pet names) distilled from the example dialogue; notes = in-world extras that fit nowhere else (abilities, possessions, setting facts, scenario hooks). Drop creator meta-commentary, kink lists, and out-of-character remarks from notes.',
         'exampleLines: pick 2-3 short, characteristic lines of THEIR dialogue (verbatim or lightly trimmed) from the example dialogue or greetings. Omit if none exist.',
         secIds.length
             ? `Card sections (short list entries, 1-4 each, drawn from everything the card shows or clearly implies; leave [] only when the card gives nothing): ${sectionSpec.guide || secIds.join(', ')}.`
@@ -419,8 +422,8 @@ export function buildCardParseMessages({
             ].filter(Boolean).join('\n')
             : 'MODE = IMPORT AS IS: keep the card\'s own setting and facts; do not invent story connections. agenda/innerCircle only from the card.',
         mode === 'fit'
-            ? `Output ONLY valid JSON with the adapted dossier. ALWAYS include storyHook, role, whereToFind, background, agenda, notes, innerCircle[] and secrets[] (use "" or [] to drop something that no longer fits). Other keys only if they changed: name, aliases[], age, sex, orientation, species, appearance, imageTags, voice, personality, exampleLines[]${secIds.length ? `, ${secIds.join(', ')}` : ''}.`
-            : `Output ONLY valid JSON with these keys:\n{ "name": "", "aliases": [], "age": "", "sex": "", "orientation": "", "species": "", "role": "", "whereToFind": "", "appearance": "", "imageTags": "comma-separated visual tags", "voice": "", "background": "", "personality": "", "innerCircle": [], "agenda": "", "secrets": [], "notes": "", "exampleLines": []${secTemplate} }`,
+            ? `Output ONLY valid JSON with the adapted dossier. ALWAYS include storyHook, role, whereToFind, background, agenda, notes, innerCircle[] and secrets[] (use "" or [] to drop something that no longer fits). Other keys only if they changed: name, aliases[], age, sex, gender, orientation, species, appearance, imageTags, voice, personality, exampleLines[]${secIds.length ? `, ${secIds.join(', ')}` : ''}.`
+            : `Output ONLY valid JSON with these keys:\n{ "name": "", "aliases": [], "age": "", "sex": "", "gender": "", "orientation": "", "species": "", "role": "", "whereToFind": "", "appearance": "", "imageTags": "comma-separated visual tags", "voice": "", "background": "", "personality": "", "innerCircle": [], "agenda": "", "secrets": [], "notes": "", "exampleLines": []${secTemplate} }`,
     ].filter(Boolean).join('\n');
 
     const draft = { ...(draftFields || h.fields) };

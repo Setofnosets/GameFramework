@@ -42,7 +42,7 @@ export const NEVER_AI_FIELD_IDS = new Set(['name', 'canonLock']);
 
 /** Keys a section id must never shadow (fixed record fields across NPC / library / sheet). */
 const RESERVED_IDS = new Set([
-    'name', 'aliases', 'age', 'sex', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags',
+    'name', 'aliases', 'age', 'sex', 'gender', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags',
     'voice', 'background', 'bio', 'innerCircle', 'personality', 'readOnPc', 'agenda', 'secrets', 'canonLock',
     'notes', 'exampleLines', 'sourceCard', 'alignment', 'hook', 'injection', 'portrait', 'imageOnly', 'history',
     'sections', 'customSections', 'forms', 'current', 'life', 'abilities', 'traits', 'skills', 'gear', 'attributes',

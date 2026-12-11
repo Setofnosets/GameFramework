@@ -91,7 +91,7 @@ describe('card-import heuristics', () => {
     });
 
     it('maps synonym and compound keys', () => {
-        expect(mapCardKey('Gender')).toBe('sex');
+        expect(mapCardKey('Gender')).toBe('gender');
         expect(mapCardKey('Goals/Motive')).toBe('agenda');
         expect(mapCardKey('Other attire')).toBe('appearance');
         expect(mapCardKey("{{char}}'s Speech")).toBe('voice');

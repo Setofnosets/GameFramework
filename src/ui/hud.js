@@ -299,7 +299,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             for (const [key, rec] of records) {
                 const card = document.createElement('div');
                 card.className = 'gf-card';
-                const vitals = [rec.age, rec.sex, rec.orientation].filter(Boolean).join(' · ');
+                const vitals = [rec.age, rec.gender, rec.sex && rec.sex !== rec.gender ? rec.sex : '', rec.orientation].filter(Boolean).join(' · ');
                 card.innerHTML = `
                     <div class="gf-card-title">${esc(rec.name)} ${vitals ? `<span class="gf-badge">${esc(vitals)}</span>` : ''}</div>
                     ${rec.role ? `<div class="gf-kv"><span>Role</span><span>${esc(rec.role)}</span></div>` : ''}

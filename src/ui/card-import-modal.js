@@ -40,6 +40,7 @@ const PREVIEW_FIELDS = [
     ['sex', 'Sex', 'text'],
     ['orientation', 'Orientation', 'text'],
     ['species', 'Species', 'text'],
+    ['gender', 'Gender', 'text'],
     ['role', 'Role', 'text'],
     ['whereToFind', 'Where to Find Them', 'text'],
     ['appearance', 'Appearance', 'longtext'],

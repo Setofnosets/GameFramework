@@ -194,6 +194,7 @@ export function buildDeterministicCharacter({
     gearTier = 'starter',
     age = '',
     sex = '',
+    gender = '',
     orientation = '',
     appearance = '',
     personality = '',
@@ -237,6 +238,7 @@ export function buildDeterministicCharacter({
         attributes: { ...stats },
         age: String(age || '').trim(),
         sex: String(sex || '').trim(),
+        gender: String(gender || '').trim(),
         orientation: String(orientation || '').trim(),
         appearance: String(appearance || '').trim(),
         personality: String(personality || '').trim(),
@@ -280,7 +282,7 @@ export async function generateCharacterWithAi({
             messages: [
                 {
                     role: 'system',
-                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sec.tail} }${sec.line ? ` ${sec.line}` : ''}`,
+                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "gender": "gender identity", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sec.tail} }${sec.line ? ` ${sec.line}` : ''}`,
                 },
                 {
                     role: 'user',
@@ -304,6 +306,7 @@ export async function generateCharacterWithAi({
         return {
             ...fallback,
             name: String(u.name || fallback.name),
+            gender: String(u.gender || fallback.gender || '').trim(),
             className: String(u.className || fallback.className),
             classSource: u.className ? 'ai' : fallback.classSource,
             bio: String(u.bio || fallback.bio),
@@ -441,7 +444,7 @@ export async function buildCharacterDraftFromSource({
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
                         sectionPromptBits(sectionSpec).line,
-                        `Return ONLY valid JSON: { "name": "...", "species": "...", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sectionPromptBits(sectionSpec).tail} }`,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], "traits": ["..."], "abilities": ["..."]${sectionPromptBits(sectionSpec).tail} }`,
                     ].filter(Boolean).join('\n'),
                 },
                 {
@@ -449,6 +452,7 @@ export async function buildCharacterDraftFromSource({
                     content: [
                         `Source (${sourceType}): ${baseDraft.name}`,
                         baseDraft.species ? `Species: ${baseDraft.species}` : '',
+                        baseDraft.gender ? `Gender: ${baseDraft.gender}` : '',
                         baseDraft.className
                             ? (baseDraft.classSource === 'inferred'
                                 ? `Suggested Class (a guess; replace it if it doesn't fit the character or setting): ${baseDraft.className}`
@@ -475,6 +479,7 @@ export async function buildCharacterDraftFromSource({
                 ...baseDraft,
                 name: String(u.name || baseDraft.name).trim(),
                 species: String(u.species ?? baseDraft.species ?? '').trim(),
+                gender: String(u.gender || baseDraft.gender || '').trim(),
                 className: String(u.className || baseDraft.className).trim(),
                 classSource: u.className ? 'ai' : baseDraft.classSource,
                 bio: String(u.bio || baseDraft.bio || '').trim(),
@@ -508,7 +513,7 @@ export async function adaptLibraryNpcWithAi({
     const sec = sectionPromptBits(sectionSpec);
     try {
         const dossier = {
-            role: base.role, whereToFind: base.whereToFind, species: base.species, age: base.age, sex: base.sex,
+            role: base.role, whereToFind: base.whereToFind, species: base.species, age: base.age, sex: base.sex, gender: base.gender,
             appearance: base.appearance, voice: base.voice, personality: base.personality, background: base.background,
             notes: base.notes, secrets: base.secrets, sections: base.sections,
         };
@@ -622,6 +627,7 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
                     species: draft.species || '',
                     age: draft.age || '',
                     sex: draft.sex || '',
+                    gender: draft.gender || '',
                     orientation: draft.orientation || '',
                     appearance: draft.appearance || '',
                     personality: draft.personality || '',
@@ -682,6 +688,7 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
                 species: draft.species || '',
                 age: draft.age || '',
                 sex: draft.sex || '',
+                gender: draft.gender || '',
                 orientation: draft.orientation || '',
                 appearance: draft.appearance || '',
                 personality: draft.personality || '',
