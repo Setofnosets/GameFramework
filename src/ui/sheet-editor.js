@@ -34,6 +34,8 @@ export function openSheetEditor({ runtime }) {
         unit.className = backdrop.querySelector('#se-class')?.value.trim() || '';
         const spEl = backdrop.querySelector('#se-species');
         if (spEl) unit.species = spEl.value.trim();
+        const genderEl = backdrop.querySelector('#se-gender');
+        if (genderEl) unit.gender = genderEl.value.trim();
         const bioEl = backdrop.querySelector('#se-bio');
         if (bioEl) unit.bio = bioEl.value.trim();
         const appEl = backdrop.querySelector('#se-appearance');
@@ -94,6 +96,7 @@ export function openSheetEditor({ runtime }) {
                         <div class="gf-form-row"><label>Name</label><input id="se-name" class="gf-input" value="${esc(pc.name || '')}" /></div>
                         <div class="gf-form-row"><label>Class</label><input id="se-class" class="gf-input" value="${esc(pc.className || '')}" /></div>
                         <div class="gf-form-row"><label>Species / Race</label><input id="se-species" class="gf-input" value="${esc(pc.species || '')}" placeholder="e.g. High Elf, Human..." /></div>
+                        <div class="gf-form-row"><label>Gender</label><input id="se-gender" class="gf-input" value="${esc(pc.gender || '')}" placeholder="e.g. Woman, Man, Non-binary..." /></div>
                         <div class="gf-form-row"><label>Portrait URL</label><input id="se-portrait" class="gf-input" value="${esc(pc.portrait || '')}" placeholder="https:// or /characters/..." /></div>
                         <div class="gf-form-row"><label>HP / Max HP</label><div class="gf-form-inline"><input id="se-hp" type="number" class="gf-input" value="${pc.hp ?? 25}" /><input id="se-maxhp" type="number" class="gf-input" value="${pc.maxHp ?? 25}" /></div></div>
                         <div class="gf-form-row"><label>Willpower / Max</label><div class="gf-form-inline"><input id="se-wp" type="number" class="gf-input" value="${pc.willpower ?? 20}" /><input id="se-maxwp" type="number" class="gf-input" value="${pc.maxWillpower ?? 20}" /></div></div>

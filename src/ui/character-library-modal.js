@@ -145,6 +145,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                     <div class="gf-grid-2" style="gap:6px;margin-top:6px;">
                         <label>Name<input id="gf-le-name" class="gf-input" value="${esc(editing.name)}" /></label>
                         <label>Species / Race<input id="gf-le-species" class="gf-input" value="${esc(editing.species || '')}" /></label>
+                        <label>Gender<input id="gf-le-gender" class="gf-input" value="${esc(editing.gender || '')}" /></label>
                         <label>Role / Archetype<input id="gf-le-role" class="gf-input" value="${esc(editing.role || '')}" /></label>
                         <label>Age / Sex / Orientation<div style="display:flex;gap:4px;"><input id="gf-le-age" class="gf-input" placeholder="Age" value="${esc(editing.age || '')}" /><input id="gf-le-sex" class="gf-input" placeholder="Sex" value="${esc(editing.sex || '')}" /></div></label>
                         <label style="grid-column:span 2;">Portrait URL<input id="gf-le-portrait" class="gf-input" value="${esc(editing.portrait || '')}" /></label>
@@ -248,6 +249,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 sections: readEditorSections(),
                 name: body.querySelector('#gf-le-name')?.value.trim() || editing.name,
                 species: body.querySelector('#gf-le-species')?.value.trim() || '',
+                gender: body.querySelector('#gf-le-gender')?.value.trim() || '',
                 role: body.querySelector('#gf-le-role')?.value.trim() || '',
                 age: body.querySelector('#gf-le-age')?.value.trim() || '',
                 sex: body.querySelector('#gf-le-sex')?.value.trim() || '',

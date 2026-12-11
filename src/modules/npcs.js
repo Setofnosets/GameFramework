@@ -48,6 +48,7 @@ export const NPC_DEFAULT_FIELDS = [
     { id: 'sex', label: 'Sex', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
     { id: 'orientation', label: 'Orientation', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
     { id: 'species', label: 'Species', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
+    { id: 'gender', label: 'Gender', type: 'text', system: 'vitals', fixed: true, persistent: true, updatable: false },
     { id: 'role', label: 'Role', type: 'text', fixed: true, persistent: true, updatable: true },
     { id: 'whereToFind', label: 'Where to Find Them', type: 'text', fixed: true, persistent: true, updatable: false },
     { id: 'appearance', label: 'Appearance', type: 'longtext', fixed: true, persistent: true, updatable: false },
@@ -68,7 +69,7 @@ export const NPC_DEFAULT_FIELDS = [
 
 const FIELD_MAP = Object.fromEntries(NPC_DEFAULT_FIELDS.map(f => [f.id, f]));
 
-const AI_CREATE_FIELDS = new Set(['age', 'sex', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags', 'voice', 'background', 'innerCircle', 'personality', 'readOnPc', 'agenda', 'secrets', 'canonLock']);
+const AI_CREATE_FIELDS = new Set(['age', 'sex', 'gender', 'orientation', 'species', 'role', 'whereToFind', 'appearance', 'imageTags', 'voice', 'background', 'innerCircle', 'personality', 'readOnPc', 'agenda', 'secrets', 'canonLock']);
 const AI_CREATE_HINTS = { whereToFind: 'ordinary Tuesday haunt', imageTags: 'physical booru tags' };
 
 /**
@@ -207,6 +208,7 @@ export function createNpcRecord(data = {}, seq = 0) {
         aliases: Array.isArray(data.aliases) ? data.aliases.map(String) : [],
         age: String(data.age || ''),
         sex: String(data.sex || ''),
+        gender: String(data.gender || ''),
         orientation: String(data.orientation || ''),
         species: String(data.species || ''),
         role: String(data.role || ''),
@@ -314,6 +316,7 @@ export function exportPortableNpcs(records = {}) {
             aliases: Array.isArray(r.aliases) ? [...r.aliases] : [],
             age: r.age || '',
             sex: r.sex || '',
+            gender: r.gender || '',
             orientation: r.orientation || '',
             species: r.species || '',
             role: r.role || '',
@@ -863,7 +866,7 @@ export const npcsModule = {
 
         const fmtFull = ({ rec }) => {
             const shown = new Set(npcCardLayout(ctx.config, rec).map(e => e.id));
-            const vitals = ['age', 'sex', 'orientation', 'species'].filter(k => shown.has(k)).map(k => rec[k]).filter(Boolean).join(', ');
+            const vitals = ['age', 'gender', 'sex', 'orientation', 'species'].filter(k => shown.has(k)).map(k => rec[k]).filter(Boolean).join(', ');
             const lines = [`<NPC name="${rec.name}"${vitals ? ` vitals="${vitals}"` : ''}>`];
             if (rec.aliases?.length) lines.push(`Aliases: ${rec.aliases.join(', ')}`);
             lines.push(...formatFormLines(rec));

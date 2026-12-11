@@ -66,6 +66,7 @@ export function createDefaultPc(name = 'Hero', classId = '', schema = null) {
         species: '',
         age: '',
         sex: '',
+        gender: '',
         orientation: '',
         appearance: '',
         personality: '',
@@ -448,7 +449,7 @@ export const rpgSheetModule = {
 
         if (delta.pc && typeof delta.pc === 'object') {
             for (const f of [
-                'name', 'species', 'age', 'sex', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait', 'libraryId',
+                'name', 'species', 'age', 'sex', 'gender', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait', 'libraryId',
                 'sections', 'customSections',
                 'classId', 'className', 'level', 'hp', 'maxHp', 'willpower', 'maxWillpower',
                 'ac', 'bab', 'atkBonus', 'damage', 'attacksPerRound', 'spellDc',
@@ -493,6 +494,7 @@ export const rpgSheetModule = {
                     species: String(m.species || ''),
                     age: String(m.age || ''),
                     sex: String(m.sex || ''),
+                    gender: String(m.gender || ''),
                     orientation: String(m.orientation || ''),
                     appearance: String(m.appearance || ''),
                     personality: String(m.personality || ''),
@@ -643,6 +645,7 @@ export const rpgSheetModule = {
         const speciesTag = pc.species ? `${pc.species} ` : '';
         lines.push(`${pc.name} (Lv.${pc.level} ${speciesTag}${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}`);
         const idParts = [
+            pc.gender ? `Gender: ${String(pc.gender).slice(0, 40)}` : '',
             pc.appearance ? `Appearance: ${String(pc.appearance).slice(0, 180)}` : '',
             pc.personality ? `Personality: ${String(pc.personality).slice(0, 140)}` : '',
             pc.bio ? `Bio: ${String(pc.bio).slice(0, 220)}` : '',
