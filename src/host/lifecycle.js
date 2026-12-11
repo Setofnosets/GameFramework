@@ -83,6 +83,7 @@ import {
 } from '../core/scripting/script-engine.js';
 import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-importer.js';
 import { draftScriptWithAi } from './script-wizard.js';
+import { filterActiveScripts } from '../core/scripting/script-schema.js';
 import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
 import { createLewdEncounter } from '../core/combat/lewd-combat.js';
 import { syncNativeTools } from './tools.js';
@@ -224,13 +225,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (!cfg.modules?.scripting) return [];
         const lib = cfg.scripts?.library || [];
         const charName = getContext()?.characters?.[getContext()?.characterId]?.name || '';
-        return lib.filter(s => {
-            if (!s || s.enabled === false) return false;
-            if (s.scope === 'character') {
-                return (s.boundCharacters || []).some(n => n.toLowerCase() === charName.toLowerCase());
-            }
-            return true;
-        });
+        return filterActiveScripts(lib, charName);
     }
 
     async function ensureActiveScriptsInitialized() {

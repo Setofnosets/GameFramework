@@ -159,3 +159,30 @@ export function detectScriptCollisions(scripts = []) {
     }
     return warnings;
 }
+
+/**
+ * Returns a new library array with the script at `idx` switched on or off.
+ * Leaves the input untouched; out-of-range indexes return a shallow copy.
+ */
+export function setScriptEnabled(library = [], idx, enabled) {
+    const next = Array.isArray(library) ? [...library] : [];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= next.length || !next[idx]) return next;
+    next[idx] = { ...next[idx], enabled: Boolean(enabled) };
+    return next;
+}
+
+/**
+ * Filters a script library down to the scripts that should run for the
+ * current character: enabled ones, with character-bound scripts limited to
+ * their bound characters.
+ */
+export function filterActiveScripts(library = [], charName = '') {
+    const name = String(charName || '').toLowerCase();
+    return (Array.isArray(library) ? library : []).filter(s => {
+        if (!s || s.enabled === false) return false;
+        if (s.scope === 'character') {
+            return (s.boundCharacters || []).some(n => String(n).toLowerCase() === name);
+        }
+        return true;
+    });
+}

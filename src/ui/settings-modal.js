@@ -13,7 +13,7 @@ import { TIME_FORMATS } from '../core/time/clock.js';
 import { CYOA_SLOT_TYPES } from '../core/prompt/cyoa.js';
 import { STORY_CONFIG_PRESETS, STORY_CONFIG_FIELDS, WRITING_STYLES, scanChatSlop, addCustomBannedPhrase, removeCustomBannedPhrase } from '../modules/writing-craft.js';
 import { RULESET_PACKS } from '../core/rulesets/rulesets.js';
-import { detectScriptCollisions, importScriptJson, exportScriptJson } from '../core/scripting/script-schema.js';
+import { detectScriptCollisions, importScriptJson, exportScriptJson, setScriptEnabled } from '../core/scripting/script-schema.js';
 import { openScriptStudio } from './script-studio.js';
 import { openRulesetBuilder } from './ruleset-builder.js';
 import { openClassCodexModal } from './class-codex.js';
@@ -604,10 +604,13 @@ export function createSettingsModalController(runtime) {
                 ${collisions.length ? `<div class="gf-card" style="border-color:var(--gf-warn);">${collisions.map(c => `<div>⚠ ${esc(c)}</div>`).join('')}</div>` : ''}
                 <div class="gf-section-label">Script Library (${lib.length})</div>
                 ${lib.length ? lib.map((s, idx) => `
-                    <div class="gf-card">
+                    <div class="gf-card ${s.enabled === false ? 'gf-script-disabled' : ''}">
                         <div class="gf-card-title">
-                            <span>${esc(s.icon || '⚙')} ${esc(s.name)} <span class="gf-badge">${esc(s.language)}</span></span>
+                            <span>${esc(s.icon || '⚙')} ${esc(s.name)} <span class="gf-badge">${esc(s.language)}</span>${s.enabled === false ? ' <span class="gf-badge">Disabled</span>' : ''}</span>
                             <div class="gf-chips" style="margin:0;">
+                                <label class="gf-toggle-row gf-script-enable" style="margin:0;" title="Turn this script on or off without deleting it">
+                                    <input type="checkbox" class="gf-toggle-script" data-idx="${idx}" ${s.enabled !== false ? 'checked' : ''} /><span>Enabled</span>
+                                </label>
                                 <button type="button" class="gf-btn-xs gf-edit-script" data-idx="${idx}">Edit</button>
                                 <button type="button" class="gf-btn-xs gf-del-script" data-idx="${idx}">Delete</button>
                             </div>
@@ -655,6 +658,12 @@ export function createSettingsModalController(runtime) {
                 if (res.ok && res.script) saveScriptToLib(res.script);
                 else alert(res.error || 'Could not import active card.');
             });
+            body.querySelectorAll('.gf-toggle-script').forEach(cb => cb.addEventListener('change', () => {
+                const idx = Number(cb.dataset.idx);
+                mutate('scripts', t => {
+                    t.scripts = { ...(t.scripts || {}), library: setScriptEnabled(t.scripts?.library || [], idx, cb.checked) };
+                });
+            }));
             body.querySelectorAll('.gf-edit-script').forEach(b => b.addEventListener('click', () => {
                 const idx = Number(b.dataset.idx);
                 openScriptStudio({ runtime, initialScript: lib[idx], onSave: (s) => saveScriptToLib(s, idx) });
