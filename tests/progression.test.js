@@ -255,3 +255,43 @@ describe('rpgSheet integration', () => {
         expect(state.party.rook.progression.pools.attr.unspent).toBe(6);
     });
 });
+
+describe('clerk prompt', () => {
+    it('advertises awardPoints only when AI bonus awards are on', async () => {
+        const { buildClerkMessages } = await import('../src/modules/clerk-protocol.js');
+        const mk = (progression) => {
+            let state = rpgSheetModule.empty();
+            state = rpgSheetModule.apply(state, { applySchema: customSchema(progression) }, { source: 'user' }).state;
+            return buildClerkMessages({ config: { modules: { rpgSheet: true } }, state: { rpgSheet: state } }).map(m => m.content).join('\n');
+        };
+        const off = mk({ enabled: true, aiBonusAwards: false, pools: [ATTR_POOL] });
+        expect(off).not.toMatch(/awardPoints/);
+        expect(off).toMatch(/Point allocation is on/);
+        const on = mk({ enabled: true, aiBonusAwards: true, pools: [ATTR_POOL] });
+        expect(on).toMatch(/"awardPoints"/);
+        expect(on).toMatch(/attr = Attribute Points/);
+        expect(mk({ enabled: false, pools: [ATTR_POOL] })).not.toMatch(/Point allocation is on/);
+    });
+});
+
+describe('library round trip', () => {
+    it('keeps the allocation in build snapshots and restores it for the same system', async () => {
+        const { extractCharacterFromSheetUnit, libraryRecordToSheetUnit } = await import('../src/core/entities/character-library.js');
+        const schema = customSchema({ enabled: true, pools: [ATTR_POOL] });
+        let state = rpgSheetModule.empty();
+        state = rpgSheetModule.apply(state, { applySchema: schema }, { source: 'user' }).state;
+        state = rpgSheetModule.apply(state, { pc: { level: 3 } }, { source: 'user' }).state;
+        state = rpgSheetModule.apply(state, { spendPoints: { pool: 'attr', changes: { WITS: 2 } } }, { source: 'user' }).state;
+
+        const rec = extractCharacterFromSheetUnit(state.pc, { includeBuildSnapshot: true, rulesetId: schema.id });
+        expect(rec.buildSnapshot.progression.pools.attr.unspent).toBe(2);
+        const unit = libraryRecordToSheetUnit(rec, { schema });
+        expect(unit.progression.systemId).toBe(schema.id);
+
+        let fresh = rpgSheetModule.apply(rpgSheetModule.empty(), { applySchema: schema }, { source: 'user' }).state;
+        fresh = rpgSheetModule.apply(fresh, { pc: { level: 3, attributes: unit.attributes } }, { source: 'user' }).state;
+        fresh = rpgSheetModule.apply(fresh, { restoreProgression: { unit: 'pc', progression: unit.progression } }, { source: 'user' }).state;
+        expect(fresh.pc.progression.pools.attr).toEqual({ earned: 4, unspent: 2 });
+        expect(fresh.pc.progression.ledger).toHaveLength(1);
+    });
+});

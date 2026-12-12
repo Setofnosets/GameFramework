@@ -8,6 +8,7 @@
 
 import { deepClone } from '../store/json-patch.js';
 import { evaluateFormula } from '../scripting/declarative-engine.js';
+import { normalizeProgression } from './progression.js';
 
 export const DEFAULT_SHEET_SECTIONS = {
     combatLines: true,
@@ -295,5 +296,6 @@ export function normalizeCustomRuleset(raw = {}) {
         attributes: attrs,
         saves,
         sections: { ...DEFAULT_SHEET_SECTIONS, ...(raw.sections || {}) },
+        ...(raw.progression ? { progression: normalizeProgression(raw.progression) } : {}),
     };
 }

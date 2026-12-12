@@ -315,6 +315,16 @@ function applyProgressionDeltas(state, delta, rules, ctx, applied, notes) {
     const fromPlayer = !ctx?.source || ctx.source === 'user';
     const nameOf = (key, u) => (key === 'pc' ? (u.name || 'PC') : (u.name || key));
 
+    for (const r of asList(delta.restoreProgression)) {
+        if (!fromPlayer) continue;
+        const key = r.unit || 'pc';
+        const u = sheetUnit(state, key);
+        if (!u || !r.progression || r.progression.systemId !== rules.systemId) continue;
+        u.progression = deepClone(r.progression);
+        ensureUnitProgression(u, rules);
+        applied.push(`${nameOf(key, u)}: restored saved point allocation`);
+    }
+
     for (const g of asList(delta.grantRetroactive)) {
         if (!fromPlayer) continue;
         const key = g.unit || 'pc';

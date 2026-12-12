@@ -18,6 +18,8 @@ import { inferClassFromContext } from '../core/entities/class-inference.js';
 import { STORY_FIT_RULES } from '../core/prompt/story-context.js';
 import { coerceSectionValue, isEmptySectionValue } from '../core/entities/card-sections.js';
 import { ABILITY_JSON_SHAPE, TRAIT_JSON_SHAPE, ABILITY_RULES, readAbilitiesFromReply } from '../core/entities/ability-entries.js';
+import { resolveProgressionRules } from '../modules/rpg-sheet.js';
+import { isProgressionActive } from '../core/rulesets/progression.js';
 
 /** JSON-template tail + guidance line for card sections ({ ids, template, guide, types } from aiSectionSpec). */
 function sectionPromptBits(spec) {
@@ -58,6 +60,30 @@ function readSheetEntries(u, spec, prev) {
         traits: r.traits || prev.traits,
         sections,
     };
+}
+
+
+/**
+ * A freshly created character starts point allocation from scratch: creation budget plus every
+ * level up to their starting level, ready to spend from the sheet. A character loaded from the
+ * Library with a saved allocation for this same system keeps it instead (no double dipping).
+ */
+function grantCreationPoints(store, cfg, unitKey, draft = {}) {
+    const rpg = store.getState('rpgSheet');
+    const rules = resolveProgressionRules(rpg, { config: cfg });
+    if (!isProgressionActive(rules)) return;
+    const saved = draft.progression;
+    if (saved && typeof saved === 'object' && saved.systemId === rules.systemId) {
+        store.recordUserEdit('rpgSheet', {
+            delta: { restoreProgression: { unit: unitKey, progression: saved } },
+            summary: `Restored saved points for ${draft.name || 'character'}`,
+        });
+        return;
+    }
+    store.recordUserEdit('rpgSheet', {
+        delta: { grantRetroactive: { unit: unitKey, reset: true } },
+        summary: `Starting points for ${draft.name || 'new character'}`,
+    });
 }
 
 export const CREATOR_GENRES = ['fantasy', 'modern', 'scifi', 'horror', 'isekai'];
@@ -676,6 +702,10 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
             },
             summary: `Added party member ${draft.name}`,
         });
+        const addedKey = Object.entries(store.getState('rpgSheet')?.party || {})
+            .reverse()
+            .find(([, m]) => m?.name === (draft.name || 'Ally'))?.[0];
+        if (addedKey) grantCreationPoints(store, cfg, addedKey, draft);
 
         if (seedClassSystem && cfg.modules?.classSystem && cfg.classSystem?.trackCompanions) {
             const rpgNow = store.getState('rpgSheet');
@@ -733,6 +763,7 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
         },
         summary: `Character Creator: ${draft.name}`,
     });
+    grantCreationPoints(store, cfg, 'pc', draft);
 
     if (draft.worldSeed) {
         store.recordUserEdit('world', {
