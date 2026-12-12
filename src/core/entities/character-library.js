@@ -62,6 +62,7 @@ export function normalizeBuildSnapshot(raw) {
         cantrips: Array.isArray(raw.cantrips) ? deepClone(raw.cantrips) : [],
         spellSlots: raw.spellSlots && typeof raw.spellSlots === 'object' ? deepClone(raw.spellSlots) : {},
         gear: Array.isArray(raw.gear) ? deepClone(raw.gear) : [],
+        ...(raw.progression && typeof raw.progression === 'object' ? { progression: deepClone(raw.progression) } : {}),
     };
 }
 
@@ -169,6 +170,7 @@ export function extractCharacterFromSheetUnit(unit = {}, {
             cantrips: unit.cantrips,
             spellSlots: unit.spellSlots,
             gear: unit.gear,
+            progression: unit.progression,
         })
         : null;
 
@@ -266,6 +268,7 @@ export function libraryRecordToSheetUnit(libRec = {}, { schema = null, levelOver
         cantrips: Array.isArray(snap?.cantrips) ? deepClone(snap.cantrips) : [],
         spellSlots: snap?.spellSlots ? deepClone(snap.spellSlots) : {},
         gear: Array.isArray(snap?.gear) ? deepClone(snap.gear) : [],
+        ...(snap?.progression ? { progression: deepClone(snap.progression) } : {}),
         age: libRec.age || '',
         sex: libRec.sex || '',
         gender: libRec.gender || '',

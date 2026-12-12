@@ -11,6 +11,8 @@ import { clerkNpcStateView } from '../core/entities/npc-forms.js';
 import { npcAiSchema, npcCardLayout } from './npcs.js';
 import { isNpcPresent } from '../core/entities/npc-casting.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
+import { resolveProgressionRules } from './rpg-sheet.js';
+import { isProgressionActive } from '../core/rulesets/progression.js';
 
 /** On-screen NPCs whose AI-updatable card sections are still empty (so the Clerk can fill them). */
 export function npcCardGaps(config, npcState, worldState, limit = 6) {
@@ -42,6 +44,8 @@ export function buildClerkMessages({
 }) {
     const enabled = config?.modules || {};
     const schemaParts = [];
+    const progRules = enabled.rpgSheet ? resolveProgressionRules(state.rpgSheet, { config }) : null;
+    const aiPointAwards = Boolean(isProgressionActive(progRules) && progRules.aiBonusAwards);
 
     if (enabled.world) {
         schemaParts.push(`"world": {
@@ -123,7 +127,8 @@ export function buildClerkMessages({
     "traits": [{ "name": "string", "description": "what it is", "effect": "mechanical bonus" }],
     "abilities": [{ "name": "string", "category": "Active|Passive|Utility", "description": "what it does", "effect": "concrete mechanical effect", "uses": 1, "maxUses": 1 }]
   },
-  "awardXp": 0,
+  "awardXp": 0,${aiPointAwards ? `
+  "awardPoints": [{ "unit": "pc", "pool": "${progRules.pools.map(p => p.id).join('|')}", "amount": 1, "reason": "short in-story reason" }],` : ''}
   "questsAdd": [{ "title": "string", "giver": "string", "deadline": "Day 2, 06:00 PM", "objectives": ["string"] }],
   "questsUpdate": [{ "title": "string", "status": "active|completed|failed" }]
 }`);
@@ -181,6 +186,12 @@ export function buildClerkMessages({
         ] : []),
         ...(enabled.rpgSheet && !config._combatBoardActive ? [
             '- rpgSheet.pc.abilities replaces the whole list: only send it when the PC gains or loses a NAMED ability, and include every ability they keep. Each entry is a real ability with a short Title Case name, a description and mechanics where they matter. Never put descriptions, knowledge or personality notes in abilities.',
+            ...(isProgressionActive(progRules) ? [
+                '- Point allocation is on: the player spends their own points on attributes and skills. Never raise rpgSheet.pc.attributes or skill bonuses yourself for growth; level-ups grant points automatically.',
+            ] : []),
+            ...(aiPointAwards ? [
+                `- rpgSheet.awardPoints: rare bonus points (1-2) only for an exceptional story milestone (a mentor's training, a hard-won breakthrough). Pools: ${progRules.pools.map(p => `${p.id} = ${p.label}`).join(', ')}. Use "unit": "pc" or a party member key. Never award on routine scenes.`,
+            ] : []),
         ] : []),
         ...(enabled.classSystem ? [
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',

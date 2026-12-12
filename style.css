@@ -186,7 +186,7 @@
     z-index: 9800; background: rgba(0, 0, 0, 0.62);
     display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px);
 }
-#gf-class-codex, #gf-ruleset-builder, #gf-sheet-editor, #gf-script-studio {
+#gf-class-codex, #gf-ruleset-builder, #gf-sheet-editor, #gf-script-studio, #gf-point-alloc {
     z-index: 9850;
 }
 .gf-modal {
@@ -290,6 +290,15 @@
 .gf-subtabs { display: flex; gap: 4px; margin-bottom: 6px; flex-wrap: wrap; }
 .gf-stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; margin-bottom: 8px; }
 .gf-stat-grid-edit { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+/* Point allocation */
+.gf-alloc-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--gf-border); }
+.gf-alloc-name { flex: 1; min-width: 0; }
+.gf-alloc-val { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gf-alloc-btns { display: flex; gap: 4px; }
+.gf-alloc-btns .gf-btn { min-width: 34px; min-height: 32px; padding: 2px 8px; font-size: 16px; line-height: 1; }
+.gf-alloc-footer { position: sticky; bottom: 0; }
+#gf-point-alloc .gf-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.gf-alloc-badge { margin-left: 4px; }
 .gf-stat-box { background: var(--gf-surface); border: 1px solid var(--gf-border); border-radius: 8px; padding: 6px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .gf-class-widget {
     position: fixed; z-index: 9450; width: 220px; background: var(--gf-bg); color: var(--gf-text);

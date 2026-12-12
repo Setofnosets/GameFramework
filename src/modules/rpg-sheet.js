@@ -11,6 +11,19 @@ import { createSeededRng } from '../core/dice/dice.js';
 import { STARTER_CLASSES, applyClassProgression } from '../core/rulesets/classes.js';
 import { getRuleset, computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
 import { normalizeCardSectionsData, resolveSectionLayout, sectionPromptLines } from '../core/entities/card-sections.js';
+import {
+    buildProgressionRules,
+    isProgressionActive,
+    ensureUnitProgression,
+    grantLevelPoints,
+    grantRetroactivePoints,
+    grantPoints,
+    spendPoints,
+    respecUnit,
+    unspentSummary,
+    describeLedgerEntry,
+    getPool,
+} from '../core/rulesets/progression.js';
 
 function slug(s) {
     return String(s || 'entry').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'entry';
@@ -261,7 +274,154 @@ export function applySchemaToSheet(prevState, schema) {
     };
     applyToUnit(state.pc);
     for (const m of Object.values(state.party || {})) applyToUnit(m);
+    state.progressionRules = buildProgressionRules(schema);
+    if (isProgressionActive(state.progressionRules)) {
+        ensureUnitProgression(state.pc, state.progressionRules);
+        for (const m of Object.values(state.party || {})) ensureUnitProgression(m, state.progressionRules);
+    }
     return state;
+}
+
+/**
+ * Progression rules for a sheet: the snapshot taken by the last `applySchema` (deterministic on replay),
+ * falling back to the live schema from the apply context.
+ */
+export function resolveProgressionRules(state, ctx = {}) {
+    if (state?.progressionRules) return state.progressionRules;
+    const schema = ctx.schema || (ctx.config ? getRuleset(ctx.config?.rpg?.rulesetId || state?.rulesetId, ctx.config?.rpg?.customSchemas) : null);
+    return schema ? buildProgressionRules(schema) : null;
+}
+
+/**
+ * True when the sheet's stored progression rules no longer match the live schema (allocation turned
+ * on in another chat, pools edited, or the system switched from a dropdown). The host then records a
+ * fresh `applySchema` so the change is journaled from that point on instead of rewriting past grants.
+ */
+export function progressionSnapshotOutdated(state, schema) {
+    if (!state?.pc || !schema) return false;
+    const live = buildProgressionRules(schema);
+    const snap = state.progressionRules || null;
+    if (!isProgressionActive(live) && !isProgressionActive(snap)) return false;
+    return JSON.stringify(live) !== JSON.stringify(snap);
+}
+
+/**
+ * Applies an AI-sent skill list without losing player purchases: a skill with bought ranks keeps its
+ * bonus (the AI may still update its text), and is kept even if the AI's list leaves it out.
+ */
+export function protectBoughtSkillRanks(unit, incoming) {
+    const next = Array.isArray(incoming) ? deepClone(incoming) : [];
+    const ranks = unit?.progression?.ranks || {};
+    const nameOf = (s) => String(typeof s === 'string' ? s : s?.name || '');
+    for (const old of unit?.skills || []) {
+        const key = nameOf(old).toLowerCase();
+        if (!key || !(Number(ranks[key]) > 0)) continue;
+        const idx = next.findIndex(s => nameOf(s).toLowerCase() === key);
+        if (idx < 0) {
+            next.push(deepClone(old));
+        } else {
+            const merged = typeof next[idx] === 'string' ? { name: next[idx], statId: '' } : next[idx];
+            merged.bonus = typeof old === 'object' ? Number(old.bonus) || 0 : 0;
+            next[idx] = merged;
+        }
+    }
+    return next;
+}
+
+/** Units holding progress (unspent points or bought upgrades) that a system switch would clear. */
+export function unitsWithProgress(state, rules) {
+    if (!isProgressionActive(rules)) return [];
+    return sheetUnits(state || {})
+        .filter(([, u]) => u.progression?.systemId === rules.systemId
+            && ((u.progression.ledger || []).length || Object.values(u.progression.pools || {}).some(p => Number(p?.unspent) > 0)))
+        .map(([key, u]) => ({ key, name: u.name || key, unspent: unspentSummary(u, rules), upgrades: (u.progression.ledger || []).length }));
+}
+
+function sheetUnits(state) {
+    return [['pc', state.pc], ...Object.entries(state.party || {})].filter(([, u]) => u);
+}
+
+function sheetUnit(state, key) {
+    if (!key || key === 'pc') return state.pc;
+    return state.party?.[key] || null;
+}
+
+function asList(v) {
+    if (Array.isArray(v)) return v;
+    return v && typeof v === 'object' ? [v] : [];
+}
+
+/**
+ * Point-allocation deltas (grant / award / spend / respec / retroactive grant).
+ * `awardPoints` is the AI channel and only works when the system allows AI bonus awards;
+ * spending, respec and manual grants are player/GM actions (user edits).
+ */
+function applyProgressionDeltas(state, delta, rules, ctx, applied, notes) {
+    const fromPlayer = !ctx?.source || ctx.source === 'user';
+    const nameOf = (key, u) => (key === 'pc' ? (u.name || 'PC') : (u.name || key));
+
+    for (const r of asList(delta.restoreProgression)) {
+        if (!fromPlayer) continue;
+        const key = r.unit || 'pc';
+        const u = sheetUnit(state, key);
+        if (!u || !r.progression || r.progression.systemId !== rules.systemId) continue;
+        u.progression = deepClone(r.progression);
+        ensureUnitProgression(u, rules);
+        applied.push(`${nameOf(key, u)}: restored saved point allocation`);
+    }
+
+    for (const g of asList(delta.grantRetroactive)) {
+        if (!fromPlayer) continue;
+        const key = g.unit || 'pc';
+        const u = sheetUnit(state, key);
+        if (!u) continue;
+        if (g.reset) delete u.progression;
+        const res = grantRetroactivePoints(u, rules);
+        if (res.length) applied.push(`${nameOf(key, u)}: ${res.join(', ')}`);
+    }
+
+    const grants = [
+        ...asList(delta.grantPoints).map(g => ({ ...g, ai: false })),
+        ...asList(delta.awardPoints).map(g => ({ ...g, ai: true })),
+    ];
+    for (const g of grants) {
+        if (g.ai ? !(rules.aiBonusAwards || fromPlayer) : !fromPlayer) {
+            if (g.ai) notes.push('AI point award ignored (AI bonus awards are off for this system).');
+            continue;
+        }
+        const amount = Math.floor(Number(g.amount) || 0);
+        if (g.ai && amount <= 0) continue;
+        const key = g.unit || 'pc';
+        const u = sheetUnit(state, key);
+        if (!u) continue;
+        const poolId = g.pool || rules.pools[0]?.id;
+        const res = grantPoints(u, rules, poolId, amount);
+        if (res.ok) {
+            applied.push(`${nameOf(key, u)}: ${res.amount > 0 ? '+' : ''}${res.amount} ${res.pool.label}${g.reason ? ` (${String(g.reason).slice(0, 80)})` : ''}`);
+        } else if (res.error) {
+            notes.push(res.error);
+        }
+    }
+
+    for (const sp of asList(delta.spendPoints)) {
+        if (!fromPlayer) { notes.push('Only the player can spend points.'); continue; }
+        const key = sp.unit || 'pc';
+        const u = sheetUnit(state, key);
+        if (!u) continue;
+        const res = spendPoints(u, rules, sp.pool, sp.changes || {});
+        if (res.ok) applied.push(`${nameOf(key, u)}: ${res.summary}`);
+        else notes.push(...res.errors);
+    }
+
+    for (const r of asList(delta.respec)) {
+        if (!fromPlayer) continue;
+        const key = r.unit || 'pc';
+        const u = sheetUnit(state, key);
+        if (!u) continue;
+        const res = respecUnit(u, rules);
+        if (res.ok) applied.push(`${nameOf(key, u)}: respec refunded ${res.refunded} point(s)`);
+        else notes.push(res.error);
+    }
 }
 
 /**
@@ -422,7 +582,7 @@ export const rpgSheetModule = {
         return { state, expired };
     },
 
-    apply(prevState, delta) {
+    apply(prevState, delta, ctx = {}) {
         let state = deepClone(prevState || this.empty());
         const applied = [];
         const notes = [];
@@ -432,6 +592,26 @@ export const rpgSheetModule = {
             state = applySchemaToSheet(state, delta.applySchema);
             applied.push(`Applied schema ${delta.applySchema.name}`);
         }
+
+        // Point allocation: make sure every unit has a progression block *before* any level change
+        // in this delta, so the levels crossed below are granted exactly once.
+        const progRules = resolveProgressionRules(state, ctx);
+        const progActive = isProgressionActive(progRules);
+        if (progActive) {
+            for (const [, u] of sheetUnits(state)) ensureUnitProgression(u, progRules);
+        }
+        const finishProgression = () => {
+            if (!progActive) return;
+            for (const [key, u] of sheetUnits(state)) {
+                ensureUnitProgression(u, progRules);
+                const res = grantLevelPoints(u, progRules);
+                if (res.length) {
+                    applied.push(`${key === 'pc' ? (u.name || 'PC') : (u.name || key)}: ${res.join(', ')}`);
+                    notes.push('Unspent points available.');
+                }
+            }
+            applyProgressionDeltas(state, delta, progRules, ctx, applied, notes);
+        };
 
         if (delta.syncClassLoadout) {
             state = syncClassLoadoutToSheet(state, delta.syncClassLoadout.loadout, delta.syncClassLoadout.activeClassName);
@@ -447,7 +627,14 @@ export const rpgSheetModule = {
             }
         }
 
+        // With point allocation on, base stats belong to the player: AI turns can't overwrite them,
+        // and an AI-sent skill list can't wipe ranks the player bought. (A story modifier layer for
+        // curses/transformations can be added on top later without touching base stats.)
+        const guardBaseStats = progActive && Boolean(ctx?.source) && ctx.source !== 'user';
         if (delta.pc && typeof delta.pc === 'object') {
+            if (guardBaseStats && delta.pc.attributes !== undefined) {
+                notes.push('Ignored AI change to base attributes (point allocation is on).');
+            }
             for (const f of [
                 'name', 'species', 'age', 'sex', 'gender', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait', 'libraryId',
                 'sections', 'customSections',
@@ -457,6 +644,12 @@ export const rpgSheetModule = {
                 'traits', 'abilities', 'cantrips', 'spellSlots', 'statuses', 'customPools',
             ]) {
                 if (delta.pc[f] !== undefined) {
+                    if (guardBaseStats && f === 'attributes') continue;
+                    if (guardBaseStats && f === 'skills') {
+                        state.pc.skills = protectBoughtSkillRanks(state.pc, delta.pc.skills);
+                        applied.push('PC.skills');
+                        continue;
+                    }
                     state.pc[f] = f === 'sections' || f === 'customSections'
                         ? normalizeCardSectionsData({ [f]: delta.pc[f] })[f]
                         : deepClone(delta.pc[f]);
@@ -480,8 +673,14 @@ export const rpgSheetModule = {
             const clsDef = delta.levelUp.classDef || STARTER_CLASSES[clsId];
             const res = applyClassProgression(state.pc, clsDef, targetLevel);
             state.pc = res.character;
+            // Dynamic / custom classes have no starter milestone table: still advance the level.
+            if (!clsDef) {
+                state.pc.level = Math.max(1, targetLevel);
+                state.pc.pendingLevelUp = false;
+            }
             state.pc.xp = Math.max(0, (state.pc.xp || 0) - (state.pc.xpToNext || 100));
             state.pc.xpToNext = Math.round((state.pc.xpToNext || 100) * 1.5);
+            if (state.pc.xp >= state.pc.xpToNext) state.pc.pendingLevelUp = true;
             applied.push(`Leveled up to Lv.${state.pc.level} ${state.pc.className}`);
         }
 
@@ -529,7 +728,17 @@ export const rpgSheetModule = {
         if (delta.partyUpdate && delta.partyUpdate.key && state.party[delta.partyUpdate.key]) {
             const target = state.party[delta.partyUpdate.key];
             for (const [k, v] of Object.entries(delta.partyUpdate.patch || {})) {
-                if (v !== undefined) target[k] = deepClone(v);
+                if (v === undefined) continue;
+                if (guardBaseStats && k === 'progression') continue;
+                if (guardBaseStats && k === 'attributes') {
+                    notes.push(`Ignored AI change to ${target.name}'s base attributes (point allocation is on).`);
+                    continue;
+                }
+                if (guardBaseStats && k === 'skills') {
+                    target.skills = protectBoughtSkillRanks(target, v);
+                    continue;
+                }
+                target[k] = deepClone(v);
             }
             applied.push(`Updated Party ${target.name}`);
         }
@@ -627,10 +836,11 @@ export const rpgSheetModule = {
             const res = this.checkQuestDeadlines(state, delta.checkDeadlinesAt);
             if (res.expired.length) {
                 applied.push(`Expired quests: ${res.expired.join(', ')}`);
-                return { state: res.state, applied, notes };
+                state = res.state;
             }
         }
 
+        finishProgression();
         return { state, applied, notes };
     },
 
@@ -643,7 +853,9 @@ export const rpgSheetModule = {
 
         const lines = [];
         const speciesTag = pc.species ? `${pc.species} ` : '';
-        lines.push(`${pc.name} (Lv.${pc.level} ${speciesTag}${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}`);
+        const progRules = resolveProgressionRules(state, { ...ctx, schema: state.progressionRules ? null : schema });
+        const pcUnspent = unspentSummary(pc, progRules);
+        lines.push(`${pc.name} (Lv.${pc.level} ${speciesTag}${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}${pcUnspent ? ` | Unspent: ${pcUnspent}` : ''}`);
         const idParts = [
             pc.gender ? `Gender: ${String(pc.gender).slice(0, 40)}` : '',
             pc.appearance ? `Appearance: ${String(pc.appearance).slice(0, 180)}` : '',
@@ -682,6 +894,12 @@ export const rpgSheetModule = {
                 lines.push(`Spells: ${pc.cantrips?.length ? `Cantrips: ${pc.cantrips.map(nameOf).filter(Boolean).join(', ')} | ` : ''}${slots}`);
             }
         }
+        const lastGrowth = isProgressionActive(progRules) && pc.progression?.systemId === progRules.systemId
+            ? pc.progression.ledger?.[pc.progression.ledger.length - 1]
+            : null;
+        if (lastGrowth) {
+            lines.push(`Last growth (Lv.${lastGrowth.level}, chosen by player): ${describeLedgerEntry(lastGrowth, getPool(progRules, lastGrowth.pool))}`);
+        }
         if (sec.hitDice && pc.hitDice) {
             lines.push(`HD: ${pc.hitDice.die} (${pc.hitDice.cur}/${pc.hitDice.max})`);
         }
@@ -689,9 +907,10 @@ export const rpgSheetModule = {
             lines.push(`Status: ${pc.statuses.map(s => typeof s === 'string' ? s : `${s.name}${s.duration ? ` (${s.duration})` : ''}`).join(', ')}`);
         }
 
-        const partyLines = Object.values(state.party || {}).map(
-            m => `- Ally ${m.name} (${m.species ? `${m.species} ` : ''}${m.className}): HP ${m.hp}/${m.maxHp} | WP ${m.willpower}/${m.maxWillpower} | AC ${m.ac}`
-        );
+        const partyLines = Object.values(state.party || {}).map(m => {
+            const un = unspentSummary(m, progRules);
+            return `- Ally ${m.name} (${m.species ? `${m.species} ` : ''}${m.className}): HP ${m.hp}/${m.maxHp} | WP ${m.willpower}/${m.maxWillpower} | AC ${m.ac}${un ? ` | Unspent: ${un}` : ''}`;
+        });
         if (partyLines.length) lines.push('Party:', ...partyLines);
 
         const activeQuests = (state.quests || []).filter(q => q.status === 'active');

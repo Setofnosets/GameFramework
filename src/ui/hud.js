@@ -35,6 +35,8 @@ import { tipAttr } from './tooltip.js';
 import { normalizeRichEntry } from '../modules/rpg-sheet.js';
 import { computeActiveClassLoadout } from '../core/class-system/engine.js';
 import { isMobileLayout, onMobileLayoutChange } from './mobile.js';
+import { openPointAllocationModal, getSheetProgressionRules, unitUnspentPoints } from './point-allocation-modal.js';
+import { isProgressionActive } from '../core/rulesets/progression.js';
 
 const SHEET_SNAPS = ['peek', 'half', 'full'];
 
@@ -493,6 +495,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const party = Object.entries(state?.party || {});
             const benched = Object.entries(state?.benchedParty || {});
             const quests = state?.quests || [];
+            const progOn = isProgressionActive(getSheetProgressionRules(runtime));
+            const pcUnspent = progOn ? unitUnspentPoints(runtime, pc) : 0;
 
             container.innerHTML = `
                 <div class="gf-subtabs">
@@ -542,6 +546,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                         ${sec.hitDice && pc.hitDice ? `<div class="gf-kv"><span>Hit Dice</span><span>${esc(pc.hitDice.die)} (${pc.hitDice.cur}/${pc.hitDice.max})</span></div>` : ''}
                         <div class="gf-kv"><span>XP</span><span>${pc.xp ?? 0}/${pc.xpToNext ?? 100}</span></div>
                         ${pc.pendingLevelUp ? '<button type="button" class="gf-btn-xs gf-btn-primary gf-levelup-btn">★ Apply Level-Up</button>' : ''}
+                        ${progOn ? `<button type="button" class="gf-btn-xs ${pcUnspent ? 'gf-btn-primary' : ''} gf-alloc-open" data-k="pc">★ Allocate Points${pcUnspent ? ` <span class="gf-badge gf-alloc-badge">${pcUnspent} unspent</span>` : ''}</button>` : ''}
                     </div>
                     <div class="gf-stat-grid">
                         ${(schema.attributes || []).map(a => {
@@ -571,6 +576,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     const csState = runtime.store.getState('classSystem')?.state;
                     openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(pc, { includeBuildSnapshot: true, rulesetId: schema.id, classState: csState }), { hasBuildSnapshot: true });
                 });
+                sub.querySelector('.gf-alloc-open')?.addEventListener('click', () => openPointAllocationModal(runtime, { unitKey: 'pc' }));
                 sub.querySelector('.gf-levelup-btn')?.addEventListener('click', () => {
                     runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: {} }, summary: 'Applied Class Level-Up' });
                     if (cfg.modules?.classSystem) {
@@ -612,6 +618,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                                 <span>${esc(m.name)} (${m.species ? `${esc(m.species)} ` : ''}${esc(m.className)})</span>
                                 <div class="gf-chips" style="margin:0;">
                                     <button type="button" class="gf-btn-xs gf-party-save-lib" data-k="${k}">📚 Save</button>
+                                    ${progOn ? `<button type="button" class="gf-btn-xs gf-alloc-open" data-k="${k}">★ Points${unitUnspentPoints(runtime, m) ? ` (${unitUnspentPoints(runtime, m)})` : ''}</button>` : ''}
                                     <button type="button" class="gf-btn-xs gf-bench-btn" data-k="${k}">Bench</button>
                                 </div>
                             </div>
@@ -627,6 +634,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     const m = state?.party?.[b.dataset.k];
                     if (m) openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(m, { includeBuildSnapshot: true, rulesetId: schema.id }), { hasBuildSnapshot: true });
                 }));
+                sub.querySelectorAll('.gf-alloc-open').forEach(b => b.addEventListener('click', () => openPointAllocationModal(runtime, { unitKey: b.dataset.k })));
                 sub.querySelectorAll('.gf-bench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { benchKey: b.dataset.k }, summary: 'Benched party member' })));
                 sub.querySelectorAll('.gf-unbench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { unbenchKey: b.dataset.k }, summary: 'Unbenched party member' })));
             } else {

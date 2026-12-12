@@ -2,6 +2,7 @@
  * Character Creator Modal & Game Cartridge Export/Import Modal.
  */
 
+import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
 import {
     CREATOR_GENRES,
     generateCharacterWithAi,
@@ -474,6 +475,10 @@ export function openCartridgeModal(runtime = {}) {
         // 2. Auto-detect standalone Ruleset / GameSystem JSON
         if (!parsed.payload && Array.isArray(parsed.attributes)) {
             const schema = normalizeCustomRuleset(parsed);
+            if (!confirmProgressionSystemSwitch(runtime, schema.id)) {
+                statusEl.textContent = 'Import cancelled.';
+                return;
+            }
             updateScopedConfig('rpgCombat', charKey, t => {
                 t.rpg = { ...(t.rpg || {}), rulesetId: schema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [schema.id]: schema } };
             });
