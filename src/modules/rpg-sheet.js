@@ -292,6 +292,51 @@ export function resolveProgressionRules(state, ctx = {}) {
     return schema ? buildProgressionRules(schema) : null;
 }
 
+/**
+ * True when the sheet's stored progression rules no longer match the live schema (allocation turned
+ * on in another chat, pools edited, or the system switched from a dropdown). The host then records a
+ * fresh `applySchema` so the change is journaled from that point on instead of rewriting past grants.
+ */
+export function progressionSnapshotOutdated(state, schema) {
+    if (!state?.pc || !schema) return false;
+    const live = buildProgressionRules(schema);
+    const snap = state.progressionRules || null;
+    if (!isProgressionActive(live) && !isProgressionActive(snap)) return false;
+    return JSON.stringify(live) !== JSON.stringify(snap);
+}
+
+/**
+ * Applies an AI-sent skill list without losing player purchases: a skill with bought ranks keeps its
+ * bonus (the AI may still update its text), and is kept even if the AI's list leaves it out.
+ */
+export function protectBoughtSkillRanks(unit, incoming) {
+    const next = Array.isArray(incoming) ? deepClone(incoming) : [];
+    const ranks = unit?.progression?.ranks || {};
+    const nameOf = (s) => String(typeof s === 'string' ? s : s?.name || '');
+    for (const old of unit?.skills || []) {
+        const key = nameOf(old).toLowerCase();
+        if (!key || !(Number(ranks[key]) > 0)) continue;
+        const idx = next.findIndex(s => nameOf(s).toLowerCase() === key);
+        if (idx < 0) {
+            next.push(deepClone(old));
+        } else {
+            const merged = typeof next[idx] === 'string' ? { name: next[idx], statId: '' } : next[idx];
+            merged.bonus = typeof old === 'object' ? Number(old.bonus) || 0 : 0;
+            next[idx] = merged;
+        }
+    }
+    return next;
+}
+
+/** Units holding progress (unspent points or bought upgrades) that a system switch would clear. */
+export function unitsWithProgress(state, rules) {
+    if (!isProgressionActive(rules)) return [];
+    return sheetUnits(state || {})
+        .filter(([, u]) => u.progression?.systemId === rules.systemId
+            && ((u.progression.ledger || []).length || Object.values(u.progression.pools || {}).some(p => Number(p?.unspent) > 0)))
+        .map(([key, u]) => ({ key, name: u.name || key, unspent: unspentSummary(u, rules), upgrades: (u.progression.ledger || []).length }));
+}
+
 function sheetUnits(state) {
     return [['pc', state.pc], ...Object.entries(state.party || {})].filter(([, u]) => u);
 }
@@ -582,7 +627,14 @@ export const rpgSheetModule = {
             }
         }
 
+        // With point allocation on, base stats belong to the player: AI turns can't overwrite them,
+        // and an AI-sent skill list can't wipe ranks the player bought. (A story modifier layer for
+        // curses/transformations can be added on top later without touching base stats.)
+        const guardBaseStats = progActive && Boolean(ctx?.source) && ctx.source !== 'user';
         if (delta.pc && typeof delta.pc === 'object') {
+            if (guardBaseStats && delta.pc.attributes !== undefined) {
+                notes.push('Ignored AI change to base attributes (point allocation is on).');
+            }
             for (const f of [
                 'name', 'species', 'age', 'sex', 'gender', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait', 'libraryId',
                 'sections', 'customSections',
@@ -592,6 +644,12 @@ export const rpgSheetModule = {
                 'traits', 'abilities', 'cantrips', 'spellSlots', 'statuses', 'customPools',
             ]) {
                 if (delta.pc[f] !== undefined) {
+                    if (guardBaseStats && f === 'attributes') continue;
+                    if (guardBaseStats && f === 'skills') {
+                        state.pc.skills = protectBoughtSkillRanks(state.pc, delta.pc.skills);
+                        applied.push('PC.skills');
+                        continue;
+                    }
                     state.pc[f] = f === 'sections' || f === 'customSections'
                         ? normalizeCardSectionsData({ [f]: delta.pc[f] })[f]
                         : deepClone(delta.pc[f]);
@@ -670,7 +728,17 @@ export const rpgSheetModule = {
         if (delta.partyUpdate && delta.partyUpdate.key && state.party[delta.partyUpdate.key]) {
             const target = state.party[delta.partyUpdate.key];
             for (const [k, v] of Object.entries(delta.partyUpdate.patch || {})) {
-                if (v !== undefined) target[k] = deepClone(v);
+                if (v === undefined) continue;
+                if (guardBaseStats && k === 'progression') continue;
+                if (guardBaseStats && k === 'attributes') {
+                    notes.push(`Ignored AI change to ${target.name}'s base attributes (point allocation is on).`);
+                    continue;
+                }
+                if (guardBaseStats && k === 'skills') {
+                    target.skills = protectBoughtSkillRanks(target, v);
+                    continue;
+                }
+                target[k] = deepClone(v);
             }
             applied.push(`Updated Party ${target.name}`);
         }

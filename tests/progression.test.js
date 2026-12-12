@@ -295,3 +295,75 @@ describe('library round trip', () => {
         expect(fresh.pc.progression.ledger).toHaveLength(1);
     });
 });
+
+describe('pre-review hardening', () => {
+    const schema = customSchema({ enabled: true, pools: [ATTR_POOL, SKILL_POOL] });
+    const base = () => rpgSheetModule.apply(rpgSheetModule.empty(), { applySchema: schema }, { source: 'user' }).state;
+
+    it('ignores AI writes to base attributes while allocation is on, but allows user edits', () => {
+        let state = base();
+        let res = rpgSheetModule.apply(state, { pc: { attributes: { GRIT: 8 }, hp: 3 } }, { source: 'clerk' });
+        expect(res.state.pc.attributes.GRIT).toBe(5);
+        expect(res.state.pc.hp).toBe(3);
+        expect(res.notes.join(' ')).toMatch(/Ignored AI change to base attributes/);
+        res = rpgSheetModule.apply(state, { pc: { attributes: { ...state.pc.attributes, GRIT: 8 } } }, { source: 'user' });
+        expect(res.state.pc.attributes.GRIT).toBe(8);
+
+        const off = rpgSheetModule.apply(rpgSheetModule.empty(), { applySchema: customSchema({ enabled: false, pools: [ATTR_POOL] }) }, { source: 'user' }).state;
+        expect(rpgSheetModule.apply(off, { pc: { attributes: { GRIT: 8 } } }, { source: 'clerk' }).state.pc.attributes.GRIT).toBe(8);
+    });
+
+    it('keeps bought skill ranks when the AI replaces the skill list', () => {
+        let state = base();
+        state.pc.skills = [{ name: 'Barter', statId: '', bonus: 1 }, { name: 'Athletics', statId: '', bonus: 2 }];
+        state = rpgSheetModule.apply(state, { grantPoints: { pool: 'skill', amount: 3 } }, { source: 'user' }).state;
+        state = rpgSheetModule.apply(state, { spendPoints: { pool: 'skill', changes: { Barter: 1 } } }, { source: 'user' }).state;
+        const next = rpgSheetModule.apply(state, { pc: { skills: [{ name: 'Barter', bonus: 0, description: 'Haggling' }, { name: 'Lockpicking', bonus: 1 }] } }, { source: 'clerk' }).state;
+        const barter = next.pc.skills.find(s => s.name === 'Barter');
+        expect(barter.bonus).toBe(2);
+        expect(barter.description).toBe('Haggling');
+        expect(next.pc.skills.map(s => s.name)).toEqual(['Barter', 'Lockpicking']);
+
+        const dropped = rpgSheetModule.apply(state, { pc: { skills: [{ name: 'Lockpicking', bonus: 1 }] } }, { source: 'clerk' }).state;
+        expect(dropped.pc.skills.map(s => s.name)).toEqual(['Lockpicking', 'Barter']);
+    });
+
+    it('guards party members too', () => {
+        let state = rpgSheetModule.apply(base(), { partyAdd: [{ name: 'Rook', attributes: { GRIT: 4, WITS: 4 } }] }, { source: 'user' }).state;
+        state = rpgSheetModule.apply(state, { partyUpdate: { key: 'rook', patch: { attributes: { GRIT: 9 }, hp: 5 } } }, { source: 'clerk' }).state;
+        expect(state.party.rook.attributes.GRIT).toBe(4);
+        expect(state.party.rook.hp).toBe(5);
+    });
+
+    it('detects an outdated rules snapshot', async () => {
+        const { progressionSnapshotOutdated, unitsWithProgress } = await import('../src/modules/rpg-sheet.js');
+        const state = base();
+        expect(progressionSnapshotOutdated(state, schema)).toBe(false);
+        expect(progressionSnapshotOutdated(state, customSchema({ enabled: true, pools: [{ ...ATTR_POOL, perLevel: '3' }] }))).toBe(true);
+        expect(progressionSnapshotOutdated(rpgSheetModule.empty(), schema)).toBe(true);
+        expect(progressionSnapshotOutdated(rpgSheetModule.empty(), customSchema({ enabled: false, pools: [] }))).toBe(false);
+
+        expect(unitsWithProgress(state, state.progressionRules)).toEqual([]);
+        const withPts = rpgSheetModule.apply(state, { grantPoints: { pool: 'attr', amount: 2 } }, { source: 'user' }).state;
+        expect(unitsWithProgress(withPts, withPts.progressionRules)).toEqual([{ key: 'pc', name: 'Hero', unspent: '2 Attribute Points', upgrades: 0 }]);
+    });
+
+    it('validates formulas against the system stats', async () => {
+        const { validateProgressionFormula, validateProgressionConfig } = await import('../src/core/rulesets/progression.js');
+        const ids = ['GRIT', 'WITS'];
+        expect(validateProgressionFormula('max(1, 2 + mod.WITS)', ids)).toBe('');
+        expect(validateProgressionFormula('level + GRIT / 2', ids)).toBe('');
+        expect(validateProgressionFormula('2 + mod.INT', ids)).toMatch(/Unknown name "mod.INT"/);
+        expect(validateProgressionFormula('val + 1', ids)).toMatch(/only allowed in cost/);
+        expect(validateProgressionFormula('val + 1', ids, { allowVal: true })).toBe('');
+        expect(validateProgressionFormula('2 ^ 3', ids)).toMatch(/Unexpected character/);
+        expect(validateProgressionFormula('floor((level / 2)', ids)).toMatch(/parentheses/);
+        expect(validateProgressionFormula('sqrt(level)', ids)).toMatch(/Unknown function/);
+        expect(validateProgressionFormula('', ids, { required: false })).toBe('');
+        expect(validateProgressionConfig({ pools: [{ target: 'skills', perLevel: 'x', cost: '1', maxRank: '' }] }, ids)).toEqual({ '0.perLevel': 'Unknown name "x".' });
+        for (const id of Object.keys(RULESET_PACKS)) {
+            const preset = getProgressionPreset(id);
+            expect(validateProgressionConfig(preset, RULESET_PACKS[id].attributes.map(a => a.id))).toEqual({});
+        }
+    });
+});

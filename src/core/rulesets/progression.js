@@ -475,3 +475,63 @@ export function unspentSummary(unit, rules) {
         .map(x => `${x.n} ${x.pl.label}`)
         .join(', ');
 }
+
+// ── Formula Validation ──────────────────────────────────────────────────────
+
+const FORMULA_FNS = new Set(['min', 'max', 'floor', 'ceil', 'round', 'abs', 'clamp']);
+
+/**
+ * Checks a progression formula against the system's stats. Returns '' when valid, otherwise a short
+ * error. Catches characters the evaluator rejects and unknown names (which would silently count as 0).
+ */
+export function validateProgressionFormula(expr, attributeIds = [], { allowVal = false, required = true } = {}) {
+    const s = String(expr ?? '').trim();
+    if (!s) return required ? 'A formula is required.' : '';
+    const bad = s.match(/[^A-Za-z0-9_.\s+\-*/%(),]/);
+    if (bad) return `Unexpected character "${bad[0]}".`;
+    let depth = 0;
+    for (const ch of s) {
+        if (ch === '(') depth++;
+        if (ch === ')') depth--;
+        if (depth < 0) break;
+    }
+    if (depth !== 0) return 'Unbalanced parentheses.';
+    const ids = new Set(attributeIds.map(String));
+    const re = /[A-Za-z_][A-Za-z0-9_.]*/g;
+    let m;
+    while ((m = re.exec(s))) {
+        const name = m[0];
+        const after = s.slice(m.index + name.length).trimStart();
+        if (after.startsWith('(')) {
+            if (!FORMULA_FNS.has(name.toLowerCase())) return `Unknown function "${name}".`;
+            continue;
+        }
+        if (name === 'level') continue;
+        if ((name === 'val' || name === 'score' || name === 'rank') && allowVal) continue;
+        if (ids.has(name)) continue;
+        if (name.startsWith('mod.') && ids.has(name.slice(4))) continue;
+        const hint = (name === 'val' || name === 'score' || name === 'rank') ? ' (only allowed in cost)' : '';
+        return `Unknown name "${name}"${hint}.`;
+    }
+    try {
+        evaluateFormula(s, {});
+    } catch (err) {
+        return String(err?.message || 'Invalid formula.');
+    }
+    return '';
+}
+
+/** Validation errors for a whole progression block, keyed `${poolIndex}.${field}`. */
+export function validateProgressionConfig(progression, attributeIds = []) {
+    const errors = {};
+    (progression?.pools || []).forEach((pool, idx) => {
+        const check = (field, opts) => {
+            const err = validateProgressionFormula(pool[field], attributeIds, opts);
+            if (err) errors[`${idx}.${field}`] = err;
+        };
+        check('perLevel', {});
+        check('cost', { allowVal: true });
+        if (pool.target === 'skills') check('maxRank', { required: false });
+    });
+    return errors;
+}

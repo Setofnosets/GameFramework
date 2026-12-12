@@ -18,7 +18,7 @@ import {
     getPool,
     totalUnspent,
 } from '../core/rulesets/progression.js';
-import { resolveProgressionRules } from '../modules/rpg-sheet.js';
+import { resolveProgressionRules, unitsWithProgress } from '../modules/rpg-sheet.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -28,6 +28,20 @@ function esc(s) {
 export function getSheetProgressionRules(runtime) {
     const rpg = runtime.store.getState('rpgSheet');
     return resolveProgressionRules(rpg, { schema: runtime.getActiveSchema?.() });
+}
+
+/**
+ * Switching to another game system clears every character's unspent points and upgrade history
+ * (stats already raised stay). Asks first when there is something to lose. Returns true to proceed.
+ */
+export function confirmProgressionSystemSwitch(runtime, newSystemId) {
+    const rpg = runtime.store?.getState?.('rpgSheet');
+    const rules = getSheetProgressionRules(runtime);
+    if (!rules || !newSystemId || rules.systemId === newSystemId) return true;
+    const affected = unitsWithProgress(rpg, rules);
+    if (!affected.length) return true;
+    const lines = affected.map(a => `- ${a.name}: ${a.unspent ? `${a.unspent} unspent` : 'no unspent points'}, ${a.upgrades} upgrade(s) in history`);
+    return window.confirm(`Switching game system resets point allocation for:\n${lines.join('\n')}\n\nUnspent points and upgrade history are cleared (stats already raised stay). Continue?`);
 }
 
 /** Unspent point total for a sheet unit, or 0 when progression is off. */

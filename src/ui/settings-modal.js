@@ -4,6 +4,7 @@
  * Tabs: Blueprints & Modules, Workers & Connections, Trackers & World, NPC Registry, Writing & Rules, CYOA, Prompt & Token X-Ray, Appearance & Themes.
  */
 
+import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
 import {
     BLUEPRINTS,
     MODULE_CATALOG,
@@ -541,7 +542,13 @@ export function createSettingsModalController(runtime) {
                 </div>
             `;
             body.querySelector('#gf-dice-strict').addEventListener('change', e => mutate('rpgCombat', t => { t.diceStrictness = e.target.value; }));
-            body.querySelector('#gf-ruleset-sel').addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), rulesetId: e.target.value }; }));
+            body.querySelector('#gf-ruleset-sel').addEventListener('change', e => {
+                if (!confirmProgressionSystemSwitch(runtime, e.target.value)) {
+                    e.target.value = runtime.getActiveSchema?.()?.id || e.target.value;
+                    return;
+                }
+                mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), rulesetId: e.target.value }; });
+            });
             body.querySelector('#gf-combat-style').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), style: e.target.value }; }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));

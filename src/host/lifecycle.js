@@ -42,7 +42,7 @@ import { npcsModule } from '../modules/npcs.js';
 import { customTrackersModule } from '../modules/custom-trackers.js';
 import { chatterModule } from '../modules/chatter.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
-import { rpgSheetModule } from '../modules/rpg-sheet.js';
+import { rpgSheetModule, progressionSnapshotOutdated } from '../modules/rpg-sheet.js';
 import { economyModule } from '../modules/economy-module.js';
 import { factionsModule } from '../modules/factions.js';
 import { skillsModule } from '../modules/skills-module.js';
@@ -166,7 +166,27 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         journalDepth: 200,
     });
 
+    // Keeps each chat's stored point-allocation rules in step with the live game system (turned on
+    // in another chat, pools edited, or switched from a dropdown). Recorded as a journaled edit so
+    // earlier grants keep the rules they were made under.
+    let syncingProgression = false;
+    const syncProgressionSnapshot = () => {
+        if (syncingProgression) return;
+        const cfg = getConfig();
+        if (!cfg.modules?.rpgSheet) return;
+        const schema = getRuleset(cfg.rpg?.rulesetId, cfg.rpg?.customSchemas);
+        const rpg = store.getState('rpgSheet');
+        if (!progressionSnapshotOutdated(rpg, schema)) return;
+        syncingProgression = true;
+        try {
+            store.recordUserEdit('rpgSheet', { delta: { applySchema: schema }, summary: `Synced point allocation rules (${schema.name})` });
+        } finally {
+            syncingProgression = false;
+        }
+    };
+
     const refreshAllUi = () => {
+        try { syncProgressionSnapshot(); } catch (e) { console.warn('[GameFramework] Progression sync failed:', e); }
         try { uiCallbacks.onRefresh?.(); } catch (e) { console.error('[GameFramework] UI refresh error:', e); }
     };
 

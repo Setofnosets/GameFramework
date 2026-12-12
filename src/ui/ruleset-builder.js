@@ -12,7 +12,8 @@ import {
     createBlankCustomSchema,
     normalizeCustomRuleset,
 } from '../core/rulesets/rulesets.js';
-import { normalizeProgression, normalizeProgressionPool, getProgressionPreset, PROGRESSION_PRESETS } from '../core/rulesets/progression.js';
+import { normalizeProgression, normalizeProgressionPool, getProgressionPreset, PROGRESSION_PRESETS, validateProgressionConfig } from '../core/rulesets/progression.js';
+import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -33,9 +34,11 @@ export function openRulesetBuilder({ runtime, onApply }) {
 
     function progressionSectionHtml() {
         const p = prog();
+        const errs = validateProgressionConfig(p, (draft.attributes || []).map(a => a.id));
         const field = (idx, f, label, val, opts = {}) => `
             <div class="gf-form-row"><label>${label}</label>
-                <input class="gf-input rb-pool-f ${opts.code ? 'gf-code' : ''}" data-idx="${idx}" data-f="${f}" ${opts.type ? `type="${opts.type}"` : ''} value="${esc(val ?? '')}" placeholder="${esc(opts.ph || '')}" />
+                <input class="gf-input rb-pool-f ${opts.code ? 'gf-code' : ''}" data-idx="${idx}" data-f="${f}" ${opts.type ? `type="${opts.type}"` : ''} value="${esc(val ?? '')}" placeholder="${esc(opts.ph || '')}" ${errs[`${idx}.${f}`] ? 'style="border-color:var(--gf-danger);"' : ''} />
+                ${errs[`${idx}.${f}`] ? `<div class="gf-muted-sm" style="color:var(--gf-danger);">${esc(errs[`${idx}.${f}`])}</div>` : ''}
             </div>`;
         return `
             <div class="gf-section-label">Point Allocation (Level-Up Points)</div>
@@ -111,7 +114,7 @@ export function openRulesetBuilder({ runtime, onApply }) {
             if (f === 'allowedTargets') pool[f] = v.split(',').map(x => x.trim()).filter(Boolean);
             else if (['maxPerLevel', 'trainCost', 'maxRank'].includes(f)) pool[f] = v.trim() === '' ? null : v.trim();
             else pool[f] = v;
-            if (f === 'target') render();
+            if (f === 'target' || ['perLevel', 'cost', 'maxRank'].includes(f)) render();
         }));
     }
 
@@ -214,7 +217,13 @@ export function openRulesetBuilder({ runtime, onApply }) {
             inp.click();
         });
         backdrop.querySelector('.gf-rb-save').addEventListener('click', () => {
+            const errs = validateProgressionConfig(prog(), (draft.attributes || []).map(a => a.id));
+            if (Object.keys(errs).length) {
+                window.alert(`Fix the Point Allocation formulas first:\n${Object.values(errs).join('\n')}`);
+                return;
+            }
             const norm = normalizeCustomRuleset(draft);
+            if (!confirmProgressionSystemSwitch(runtime, norm.id)) return;
             onApply?.(norm);
             backdrop.remove();
         });
