@@ -26,10 +26,12 @@ import { listConnectionProfiles, getContext } from '../host/st.js';
 import {
     updateScopedConfig,
     getTabScope,
+    getTabTarget,
     setTabScope,
     clearAllUiGeometry,
 } from '../host/storage.js';
 import { THEMES } from './themes.js';
+import { openTabResetDialog } from './tab-reset-dialog.js';
 import { cardSectionsSettingsHtml, bindCardSectionsSettings, mutateCardSectionsConfig } from './card-sections-settings.js';
 
 const TABS = [
@@ -62,6 +64,10 @@ export function createSettingsModalController(runtime) {
         updateScopedConfig(tabId, runtime.getCharKey(), fn);
         runtime.refreshAllUi();
         if (backdropEl) renderTabBody();
+    }
+
+    function openReset(tabs, from = 'defaults') {
+        openTabResetDialog({ runtime, tabs, from, onChanged: renderTabBody });
     }
 
     function openBootstrapConfirmModal(preview) {
@@ -116,6 +122,13 @@ export function createSettingsModalController(runtime) {
         if (powerEl) powerEl.checked = Boolean(cfg.enabled);
         const scopeEl = backdropEl.querySelector('#gf-tab-scope');
         if (scopeEl) scopeEl.value = getTabScope(activeTab);
+        const label = TABS.find(t => t.id === activeTab)?.label || '';
+        const resetEl = backdropEl.querySelector('#gf-tab-reset');
+        if (resetEl) resetEl.title = `Restore the "${label}" settings to their defaults`;
+        const copyEl = backdropEl.querySelector('#gf-tab-copy-global');
+        if (copyEl) copyEl.style.display = getTabTarget(activeTab, runtime.getCharKey()) === 'character' ? '' : 'none';
+        const allEl = backdropEl.querySelector('#gf-reset-all-tabs');
+        if (allEl) allEl.style.display = activeTab === 'blueprints' ? '' : 'none';
     }
 
     function renderTabBody() {
@@ -805,6 +818,11 @@ export function createSettingsModalController(runtime) {
                     </div>
                     <div class="gf-settings-body"></div>
                 </div>
+                <div class="gf-modal-footer">
+                    <button type="button" id="gf-reset-all-tabs" class="gf-btn-xs" title="Restore the settings of every tab">↺ Restore All Tabs…</button>
+                    <button type="button" id="gf-tab-copy-global" class="gf-btn-xs" title="Make this character's settings in this tab match Global">⧉ Copy from Global…</button>
+                    <button type="button" id="gf-tab-reset" class="gf-btn-xs">↺ Restore Defaults…</button>
+                </div>
             </div>
         `;
 
@@ -820,6 +838,11 @@ export function createSettingsModalController(runtime) {
             runtime.refreshAllUi();
             renderTabBody();
         });
+
+        const currentTab = () => TABS.filter(t => t.id === activeTab);
+        backdropEl.querySelector('#gf-tab-reset').addEventListener('click', () => openReset(currentTab()));
+        backdropEl.querySelector('#gf-tab-copy-global').addEventListener('click', () => openReset(currentTab(), 'global'));
+        backdropEl.querySelector('#gf-reset-all-tabs').addEventListener('click', () => openReset(TABS));
 
         backdropEl.querySelector('#gf-analyze-btn').addEventListener('click', async (e) => {
             const btn = e.currentTarget;
