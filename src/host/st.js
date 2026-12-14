@@ -43,9 +43,15 @@ export * as worldInfoModule from '../../../../../world-info.js';
 import { extension_settings, getContext } from '../../../../../extensions.js';
 import { getRequestHeaders } from '../../../../../../script.js';
 
-let _internalLlmCallActive = false;
-export function isInternalLlmCallActive() {
-    return _internalLlmCallActive;
+let _internalPromptPending = false;
+/**
+ * True once for the prompt of a worker's own generateRaw call, which raises ST's prompt event too.
+ * Only that prompt is claimed: the player's next turn may be sent while the worker is still running.
+ */
+export function claimInternalPrompt() {
+    const pending = _internalPromptPending;
+    _internalPromptPending = false;
+    return pending;
 }
 
 export function listConnectionProfiles() {
@@ -86,7 +92,6 @@ export async function sendLlmRequest({ profileId = '', messages = [], maxTokens 
     const ctx = getContext();
     const targetProfileId = profileId || getActiveConnectionProfileId();
 
-    _internalLlmCallActive = true;
     try {
         if (targetProfileId && typeof ctx?.ConnectionManagerRequestService?.sendRequest === 'function') {
             let res = await ctx.ConnectionManagerRequestService.sendRequest(
@@ -110,13 +115,14 @@ export async function sendLlmRequest({ profileId = '', messages = [], maxTokens 
         if (typeof ctx?.generateRaw === 'function') {
             const sys = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
             const usr = messages.filter(m => m.role !== 'system').map(m => m.content).join('\n\n');
+            _internalPromptPending = true;
             const out = await ctx.generateRaw({ prompt: usr, systemPrompt: sys });
             return String(out || '');
         }
 
         throw new Error('No SillyTavern Connection Manager profile or generateRaw API available.');
     } finally {
-        _internalLlmCallActive = false;
+        _internalPromptPending = false;
     }
 }
 

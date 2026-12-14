@@ -21,7 +21,7 @@ export async function draftScriptWithAi({
         `Draft a clean, valid GameFramework .script.json object for language="${language}".`,
         'Return ONLY a single valid JSON object with fields: name, icon, language, commandPrefix, stripCommand, toolEnabled, actions, schema, formulas, eventPacks, hudLayout, trackerTag, gmPrompt, code.',
         'Each action is { name, description, params: [{ name, type, required, enum, description }] }; params are what the narrator fills in when it calls the script.',
-        'hudLayout = { title, tabs: [{ id, label, widgets }] }. Widgets: section, stat, badge, meter, list, pills, spoiler_list, divider, button, buttons, input_action, and repeat ({ path, title: "{name}", subtitle, widgets }) for one card per entry of an array or object.',
+        'hudLayout = { title, tabs: [{ id, label, widgets }] }. Widgets: section, stat, badge, meter, list, pills, spoiler_list, divider, button, buttons, input_action, and repeat ({ path, title: "{name}", subtitle, widgets }) for one card per entry of an array or object; add inline: true when each entry is just one button, so they share a row.',
         'Optional: set trackerTag and define renderMemo(state, ctx) (Python: render_memo) returning the compact text the narrator reads instead of the raw state JSON.',
         language === 'javascript'
             ? 'For JavaScript, define pure functions initState(ctx), onBeforeGenerate(state, ctx), and onToolCall(state, call, ctx). Do NOT use fetch/DOM.'

@@ -199,6 +199,16 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                 effect: w.tooltip.effect || '',
             }) : '';
 
+            if (w.type === 'repeat' && w.inline && (w.items.length || !w.empty)) {
+                // Short items such as single buttons share wrapped rows instead of a card each.
+                if (!w.items.length) continue;
+                if (w.label) parent.appendChild(textEl('div', 'gf-section-label', w.label));
+                const row = document.createElement('div');
+                row.className = 'gf-chips gf-hud-inline';
+                for (const item of w.items) renderWidgets(item.widgets, row);
+                parent.appendChild(row);
+                continue;
+            }
             if (w.type === 'repeat') {
                 if (w.label) parent.appendChild(textEl('div', 'gf-section-label', w.label));
                 if (!w.items.length && w.empty) parent.appendChild(textEl('div', 'gf-muted-sm', w.empty));

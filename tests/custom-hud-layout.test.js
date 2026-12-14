@@ -30,4 +30,12 @@ describe('Declarative Custom Card HUD Layout & URL Sanitization', () => {
         expect(high.tabs[0].widgets.length).toBe(2);
         expect(high.tabs[0].widgets[1].value).toBe('Revealed');
     });
+
+    it('marks repeats whose short items should share a row', () => {
+        const button = { type: 'button', label: '{name}', command: '!use {name}' };
+        const widgets = [{ type: 'repeat', path: 'items', inline: true, widgets: [button] }, { type: 'repeat', path: 'items', widgets: [button] }];
+        const [inline, cards] = resolveHudLayout({ widgets }, { items: [{ name: 'Rope' }] }).tabs[0].widgets;
+        expect(inline).toMatchObject({ inline: true, items: [{ widgets: [{ label: 'Rope', command: '!use Rope' }] }] });
+        expect(cards.inline).toBe(false);
+    });
 });
