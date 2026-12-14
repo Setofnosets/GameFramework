@@ -11,18 +11,53 @@ import {
     applyComputedFormulas,
     evaluateEventPacks,
 } from './declarative-engine.js';
-import { parseCommandInvocation, sanitizePortraitUrl } from './script-schema.js';
+import { getScriptTrackers, parseCommandInvocation, sanitizePortraitUrl, sanitizeTrackerTag } from './script-schema.js';
 import { runJsHook } from './runner-js.js';
 import { runPythonHook } from './runner-python.js';
+
+function hostCtx({ character = '', user = '' } = {}) {
+    return { character: { name: character }, characterName: character, user: { name: user } };
+}
 
 async function invokeTier2(script, hookName, payload, opts = {}) {
     if (script.language === 'javascript' && script.code?.trim()) {
         return await runJsHook({ code: script.code, hookName, payload, timeoutMs: opts.timeoutMs || 1500 });
     }
     if (script.language === 'python' && script.code?.trim()) {
-        return await runPythonHook({ code: script.code, hookName, payload, pyodideBaseUrl: opts.pyodideBaseUrl });
+        return await (opts.runPythonHook || runPythonHook)({ code: script.code, hookName, payload, pyodideBaseUrl: opts.pyodideBaseUrl });
     }
     return { ok: true, missing: true, result: null, logs: [] };
+}
+
+/**
+ * Bodies of the tracker cards a script owns, keyed by tag. A hook may return `memoBlock` or
+ * `memoBlocks` itself; otherwise `renderMemo(state, ctx)` supplies a string, `{ memoBlock }`,
+ * `{ memoBlocks }` or a `{ [TAG]: body }` map. Tags the script doesn't declare are ignored.
+ */
+async function resolveMemoBlocks(script, hookResult, { data, previous = {}, ctx = {}, logs }, opts) {
+    const tags = getScriptTrackers(script).map(t => t.tag);
+    if (!tags.length) return { memoBlocks: {}, error: null };
+
+    const collect = (res) => {
+        if (typeof res === 'string') return { [tags[0]]: res };
+        if (!res || typeof res !== 'object') return {};
+        const out = {};
+        for (const [key, body] of Object.entries(res.memoBlocks || {})) {
+            const tag = sanitizeTrackerTag(key);
+            if (tags.includes(tag)) out[tag] = String(body ?? '');
+        }
+        if (typeof res.memoBlock === 'string') out[tags[0]] = res.memoBlock;
+        return out;
+    };
+
+    const explicit = collect(hookResult);
+    if (Object.keys(explicit).length) return { memoBlocks: { ...previous, ...explicit }, error: null };
+
+    const res = await invokeTier2(script, 'renderMemo', { state: data, ctx }, opts);
+    logs.push(...(res.logs || []));
+    if (!res.ok) return { memoBlocks: previous, error: res.error };
+    const wrapped = res.result && typeof res.result === 'object' && ('memoBlocks' in res.result || 'memoBlock' in res.result);
+    return { memoBlocks: { ...previous, ...collect(wrapped || typeof res.result === 'string' ? res.result : { memoBlocks: res.result }) }, error: null };
 }
 
 export async function initializeScriptState(script, ctx = {}, opts = {}) {
@@ -40,7 +75,9 @@ export async function initializeScriptState(script, ctx = {}, opts = {}) {
     }
 
     data = applyComputedFormulas(script.formulas, data);
-    return { data, firedEvents: [], portraitUrl: script.portraitUrl || '', logs, error };
+    // A failed init must not run renderMemo on a state the script never produced.
+    const memo = error ? { memoBlocks: {} } : await resolveMemoBlocks(script, null, { data, ctx, logs }, opts);
+    return { data, memoBlocks: memo.memoBlocks, firedEvents: [], portraitUrl: script.portraitUrl || '', logs, error: error || memo.error || null };
 }
 
 export async function runScriptBeforeGenerate({
@@ -52,6 +89,7 @@ export async function runScriptBeforeGenerate({
     dayChanged = false,
     otherScripts = {},
     ledger = null,
+    names = {},
     opts = {},
 }) {
     let data = deepClone(scriptState?.data || validateStatData(script.schema, {}));
@@ -59,6 +97,7 @@ export async function runScriptBeforeGenerate({
     let portraitUrl = scriptState?.portraitUrl || script.portraitUrl || '';
     const logs = [];
     const injections = [];
+    let hookResult = null;
     let appendMarkdown = '';
     let stripCommand = false;
     let error = null;
@@ -69,7 +108,9 @@ export async function runScriptBeforeGenerate({
     }
 
     const ctx = {
+        ...hostCtx(names),
         userText,
+        userMessage: userText,
         command,
         worldTime,
         elapsedHours,
@@ -77,6 +118,7 @@ export async function runScriptBeforeGenerate({
             deltaMinutes: Math.max(0, Math.round((Number(elapsedHours) || 0) * 60)),
             dayChanged: Boolean(dayChanged),
             worldTime,
+            current: worldTime,
         },
         otherScripts,
     };
@@ -88,6 +130,7 @@ export async function runScriptBeforeGenerate({
         if (!res.ok) {
             error = res.error;
         } else if (res.result && typeof res.result === 'object') {
+            hookResult = res.result;
             if (res.result.state && typeof res.result.state === 'object') data = res.result.state;
             if (res.result.promptInjection) injections.push(String(res.result.promptInjection));
             if (res.result.stripCommand) stripCommand = true;
@@ -109,8 +152,11 @@ export async function runScriptBeforeGenerate({
 
     if (command && script.stripCommand) stripCommand = true;
 
+    const memo = await resolveMemoBlocks(script, hookResult, { data, previous: scriptState?.memoBlocks, ctx, logs }, opts);
+    error = error || memo.error;
+
     return {
-        state: { data, firedEvents, portraitUrl, lastError: error, updatedAt: Date.now() },
+        state: { data, memoBlocks: memo.memoBlocks, firedEvents, portraitUrl, lastError: error, updatedAt: Date.now() },
         command,
         stripCommand,
         promptInjection: injections.join('\n'),
@@ -128,6 +174,7 @@ export async function runScriptToolCall({
     worldTime = '',
     otherScripts = {},
     ledger = null,
+    names = {},
     opts = {},
 }) {
     if (ledger) {
@@ -148,11 +195,12 @@ export async function runScriptToolCall({
     let firedEvents = [...(scriptState?.firedEvents || [])];
     let portraitUrl = scriptState?.portraitUrl || script.portraitUrl || '';
     const logs = [];
+    let hookResult = null;
     let toolResult = { ok: true };
     let appendMarkdown = '';
     let error = null;
 
-    const ctx = { worldTime, otherScripts };
+    const ctx = { ...hostCtx(names), worldTime, time: { worldTime, current: worldTime }, otherScripts };
     if (script.language !== 'declarative' && script.code?.trim()) {
         const res = await invokeTier2(script, 'onToolCall', { state: data, call: { action, args }, ctx }, opts);
         logs.push(...(res.logs || []));
@@ -160,6 +208,7 @@ export async function runScriptToolCall({
             error = res.error;
             toolResult = { ok: false, error };
         } else if (res.result && typeof res.result === 'object') {
+            hookResult = res.result;
             if (res.result.state && typeof res.result.state === 'object') data = res.result.state;
             if (res.result.toolResult !== undefined) toolResult = res.result.toolResult;
             if (res.result.appendMarkdown) {
@@ -175,10 +224,16 @@ export async function runScriptToolCall({
     const ep = evaluateEventPacks(script.eventPacks, data, firedEvents, ctx);
     data = ep.data;
     firedEvents = ep.firedEventIds;
+    // EventPacks set off by a tool call reach the narrator through its result.
+    if (ep.injections.length && toolResult && typeof toolResult === 'object' && !Array.isArray(toolResult)) {
+        toolResult = { ...toolResult, events: ep.injections };
+    }
+    const memo = await resolveMemoBlocks(script, hookResult, { data, previous: scriptState?.memoBlocks, ctx, logs }, opts);
+    error = error || memo.error;
 
     return {
         skipped: false,
-        state: { data, firedEvents, portraitUrl, lastError: error, updatedAt: Date.now() },
+        state: { data, memoBlocks: memo.memoBlocks, firedEvents, portraitUrl, lastError: error, updatedAt: Date.now() },
         toolResult,
         appendMarkdown,
         logs,
@@ -186,38 +241,57 @@ export async function runScriptToolCall({
     };
 }
 
+/** Lets the host skip the sandbox (and Pyodide) after every reply for scripts without the hook. */
+export function hasAfterGenerateHook(script) {
+    return script?.language !== 'declarative' && /\b(onAfterGenerate|on_after_generate)\b/.test(script?.code || '');
+}
+
 export async function runScriptAfterGenerate({
     script,
     scriptState,
     assistantText = '',
+    worldTime = '',
+    otherScripts = {},
     ledger = null,
+    names = {},
     opts = {},
 }) {
     let data = deepClone(scriptState?.data || {});
     let portraitUrl = scriptState?.portraitUrl || script.portraitUrl || '';
+    let memoBlocks = scriptState?.memoBlocks || {};
     let appendMarkdown = '';
     const logs = [];
     let error = null;
 
-    if (script.language !== 'declarative' && script.code?.trim()) {
-        const res = await invokeTier2(script, 'onAfterGenerate', {
-            state: data,
-            ctx: { assistantText, handledEarlier: Boolean(ledger?.hasHandledAnything()) },
-        }, opts);
+    if (hasAfterGenerateHook(script)) {
+        const ctx = {
+            ...hostCtx(names),
+            assistantText,
+            handledEarlier: Boolean(ledger?.hasHandledAnything()),
+            worldTime,
+            time: { worldTime, current: worldTime },
+            otherScripts,
+        };
+        const res = await invokeTier2(script, 'onAfterGenerate', { state: data, ctx }, opts);
         logs.push(...(res.logs || []));
         if (!res.ok) error = res.error;
         else if (res.result && typeof res.result === 'object') {
-            if (res.result.state && typeof res.result.state === 'object') data = res.result.state;
+            if (res.result.state && typeof res.result.state === 'object') {
+                data = applyComputedFormulas(script.formulas, validateStatData(script.schema, res.result.state));
+            }
             if (res.result.portraitUrl) portraitUrl = sanitizePortraitUrl(res.result.portraitUrl);
             if (res.result.appendMarkdown) {
                 appendMarkdown = String(res.result.appendMarkdown);
                 ledger?.addAppendMarkdown(appendMarkdown);
             }
+            const memo = await resolveMemoBlocks(script, res.result, { data, previous: memoBlocks, ctx, logs }, opts);
+            memoBlocks = memo.memoBlocks;
+            error = memo.error;
         }
     }
 
     return {
-        state: { ...(scriptState || {}), data, portraitUrl, lastError: error, updatedAt: Date.now() },
+        state: { ...(scriptState || {}), data, memoBlocks, portraitUrl, lastError: error, updatedAt: Date.now() },
         appendMarkdown,
         logs,
         error,

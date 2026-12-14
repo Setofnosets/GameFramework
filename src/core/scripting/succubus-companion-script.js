@@ -485,7 +485,9 @@ function onToolCall(state, call) {
 function onAfterGenerate(state) {
     const s = ensureState(state);
     const prog = evaluateProgression(s);
-    return { state: s, portraitUrl: prog.portraitUrl };
+    const out = { state: s, portraitUrl: prog.portraitUrl };
+    if (prog.appendMarkdown) out.appendMarkdown = prog.appendMarkdown;
+    return out;
 }
 `.trim();
 

@@ -10,6 +10,7 @@ import {
     getActiveCharacterIdentity,
     isInternalLlmCallActive,
     name1,
+    saveChat,
 } from './st.js';
 import { invalidateChatCommitGuards } from './pass-affinity.js';
 import {
@@ -75,20 +76,28 @@ import { createVisualsController } from './visuals.js';
 import { createCompanionController } from './companion.js';
 import { diffTimeHours } from '../core/time/clock.js';
 import { createTurnLedger } from '../core/scripting/turn-ledger.js';
+import { createReplyTracker, createScriptTurns, isToolContinuation } from '../core/scripting/script-turns.js';
 import {
+    hasAfterGenerateHook,
     initializeScriptState,
+    runScriptAfterGenerate,
     runScriptBeforeGenerate,
     runScriptToolCall,
-    runScriptAfterGenerate,
 } from '../core/scripting/script-engine.js';
 import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-importer.js';
 import { draftScriptWithAi } from './script-wizard.js';
-import { filterActiveScripts } from '../core/scripting/script-schema.js';
+import { filterActiveScripts, parseCommandInvocation } from '../core/scripting/script-schema.js';
 import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
 import { createLewdEncounter } from '../core/combat/lewd-combat.js';
 import { syncNativeTools } from './tools.js';
 import { createLorebookAgentController } from './lorebook-agent.js';
 import { createWorldProgressionRunner } from './world-progression-runner.js';
+
+function scriptStateChanged(before, after) {
+    const { updatedAt: _a, ...prev } = before || {};
+    const { updatedAt: _b, ...next } = after || {};
+    return JSON.stringify(prev) !== JSON.stringify(next);
+}
 
 export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     const modules = {
@@ -164,6 +173,15 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             classSystem: classSystemModule,
         },
         journalDepth: 200,
+    });
+
+    const scriptTurns = createScriptTurns({ store, getChat: () => getContext()?.chat || [] });
+    /** Settles when the latest after-reply pass is done; anything that reads script state waits for it. */
+    let afterReplyPass = Promise.resolve();
+    const replyTracker = createReplyTracker((uid) => {
+        afterReplyPass = afterReplyPass
+            .then(() => runScriptsAfterReply(uid))
+            .catch(err => console.error('[GameFramework] After-reply script pass failed:', err));
     });
 
     // Keeps each chat's stored point-allocation rules in step with the live game system (turned on
@@ -248,6 +266,22 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return filterActiveScripts(lib, charName);
     }
 
+    /** Inputs every script hook shares; `otherScripts` is a read-only view of the other scripts' data. */
+    function scriptHookInputs(script, states = store.getState('scripts')?.states || {}) {
+        const others = Object.entries(states).filter(([id]) => id !== script.id);
+        return {
+            script,
+            scriptState: states[script.id],
+            worldTime: store.getState('world')?.time || '',
+            otherScripts: Object.fromEntries(others.map(([id, st]) => [id, st?.data || {}])),
+            names: {
+                character: getContext()?.characters?.[getContext()?.characterId]?.name || '',
+                user: name1 || getContext()?.name1 || '',
+            },
+            opts: { pyodideBaseUrl: getConfig().scripts?.pyodideBaseUrl },
+        };
+    }
+
     async function ensureActiveScriptsInitialized() {
         const cfg = getConfig();
         if (!cfg.enabled || !cfg.modules?.scripting) return;
@@ -271,6 +305,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 );
                 batchStates[script.id] = {
                     data: res.data,
+                    memoBlocks: res.memoBlocks || {},
                     firedEvents: res.firedEvents || [],
                     portraitUrl: res.portraitUrl || script.portraitUrl || '',
                     lastError: res.error || null,
@@ -289,23 +324,13 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         }
     }
 
-    async function runScriptCommand(scriptId, cmdText) {
+    /** Runs a !command from a HUD button. The narrator hears about it with the next message. */
+    async function runScriptDirectCommand(scriptId, cmdText) {
+        await afterReplyPass;
         const script = getActiveScripts().find(s => s.id === scriptId);
         if (!script) return null;
-        const allStates = store.getState('scripts')?.states || {};
-        const res = await runScriptBeforeGenerate({
-            script,
-            scriptState: allStates[script.id],
-            userText: cmdText,
-            worldTime: store.getState('world')?.time || '',
-            ledger: activeTurnLedger,
-            opts: { pyodideBaseUrl: getConfig().scripts?.pyodideBaseUrl },
-        });
-        store.recordUserEdit('scripts', {
-            delta: { setScriptState: { scriptId: script.id, scriptState: res.state } },
-            summary: `Script ${script.name}: ${cmdText}`,
-        });
-        if (res.promptInjection) pendingScriptEvents.push(res.promptInjection);
+        const res = await runScriptBeforeGenerate({ ...scriptHookInputs(script), userText: cmdText });
+        scriptTurns.recordHud({ [script.id]: res.state }, `HUD action: ${cmdText}`, res.promptInjection, [res.appendMarkdown]);
         refreshAllUi();
         return res;
     }
@@ -313,24 +338,126 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     async function invokeScriptTool(scriptId, action, args = {}) {
         const script = getActiveScripts().find(s => s.id === scriptId);
         if (!script) return { toolResult: { ok: false, error: 'Script not active' } };
-        const allStates = store.getState('scripts')?.states || {};
         const res = await runScriptToolCall({
-            script,
-            scriptState: allStates[script.id],
+            ...scriptHookInputs(script),
             action,
             args,
-            worldTime: store.getState('world')?.time || '',
             ledger: activeTurnLedger,
-            opts: { pyodideBaseUrl: getConfig().scripts?.pyodideBaseUrl },
         });
         if (!res.skipped) {
-            store.recordUserEdit('scripts', {
-                delta: { setScriptState: { scriptId: script.id, scriptState: res.state } },
-                summary: `Tool ${script.name}.${action}`,
-            });
+            scriptTurns.recordTool({ [script.id]: res.state }, `Tool ${script.name}.${action}`, [res.appendMarkdown]);
             refreshAllUi();
         }
         return res;
+    }
+
+    /**
+     * Pre-turn script pass: !commands, elapsed world time and EventPacks. Swipes, regenerations and
+     * tool-call continuations of the same user message reuse the first run instead of repeating it.
+     */
+    async function runScriptsPreTurn(outgoingChat, type) {
+        const liveChat = getContext()?.chat || [];
+        const active = getActiveScripts();
+        const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+        const commands = new Map(active.map(s => [s.id, parseCommandInvocation(userText, s.commandPrefix)]));
+
+        const turn = scriptTurns.begin(userText);
+        if (!isToolContinuation(liveChat, type)) {
+            activeTurnLedger = createTurnLedger();
+            if (!turn.fresh) {
+                for (const [id, cmd] of commands) {
+                    if (cmd) activeTurnLedger.recordPreTurn(id, cmd.action, { argsText: cmd.argsText });
+                }
+            }
+        }
+        pendingScriptEvents = [...turn.events];
+
+        if (turn.fresh) {
+            const curWorldTime = store.getState('world')?.time || '';
+            let elapsedHours = 0;
+            let dayChanged = false;
+            if (curWorldTime && lastScriptWorldTime && curWorldTime !== lastScriptWorldTime) {
+                const diff = diffTimeHours(lastScriptWorldTime, curWorldTime);
+                if (diff !== null && diff > 0) elapsedHours = diff;
+                const d1 = String(lastScriptWorldTime).match(/day\s*(\d+)/i)?.[1];
+                const d2 = String(curWorldTime).match(/day\s*(\d+)/i)?.[1];
+                if (d1 && d2 && d1 !== d2) dayChanged = true;
+            }
+            if (curWorldTime) {
+                lastScriptWorldTime = curWorldTime;
+                saveChatRuntimeSlot('lastScriptWorldTime', curWorldTime);
+            }
+            const states = { ...turn.states };
+            const changedStates = {};
+            const events = [];
+            const markdown = [];
+            for (const script of active) {
+                const before = states[script.id];
+                const res = await runScriptBeforeGenerate({
+                    ...scriptHookInputs(script, states),
+                    userText,
+                    elapsedHours,
+                    dayChanged,
+                    ledger: activeTurnLedger,
+                });
+                states[script.id] = res.state;
+                // A plain message leaves most scripts untouched: don't journal a full copy of them.
+                if (scriptStateChanged(before, res.state)) changedStates[script.id] = res.state;
+                if (res.promptInjection) events.push(res.promptInjection);
+                if (res.appendMarkdown) markdown.push(res.appendMarkdown);
+            }
+            scriptTurns.commitPreTurn(turn.userIndex, { states: changedStates, text: userText, events, markdown });
+            pendingScriptEvents.push(...events);
+        }
+
+        const strip = active.find(s => s.stripCommand && commands.get(s.id));
+        const outIdx = Array.isArray(outgoingChat) ? outgoingChat.findLastIndex(m => m?.is_user) : -1;
+        if (strip && outIdx >= 0) {
+            const rest = parseCommandInvocation(outgoingChat[outIdx].mes, strip.commandPrefix)?.strippedMessage;
+            // A message that is only the command stays: the prompt still needs a user message.
+            if (rest) outgoingChat[outIdx] = { ...outgoingChat[outIdx], mes: rest };
+        }
+    }
+
+    /** A narrator reply is complete: run onAfterGenerate on it and show the markdown scripts returned. */
+    async function runScriptsAfterReply(uid) {
+        const active = getActiveScripts();
+        if (!getConfig().enabled || !active.length) return;
+        const chat = getContext()?.chat || [];
+        const idx = chat.findLastIndex(m => m?.extra?.gf_uid === uid);
+        const msg = chat[idx];
+        const original = msg?.mes;
+        const swipe = msg?.swipe_id;
+        const reply = scriptTurns.beginReply(idx);
+        if (!reply) return;
+
+        if (reply.runHooks && reply.text.trim()) {
+            const states = { ...(store.getState('scripts')?.states || {}) };
+            const changedStates = {};
+            const markdown = [];
+            for (const script of active.filter(hasAfterGenerateHook)) {
+                const before = states[script.id];
+                const res = await runScriptAfterGenerate({
+                    ...scriptHookInputs(script, states),
+                    assistantText: reply.text,
+                    ledger: activeTurnLedger,
+                });
+                states[script.id] = res.state;
+                if (scriptStateChanged(before, res.state)) changedStates[script.id] = res.state;
+                if (res.appendMarkdown) markdown.push(res.appendMarkdown);
+            }
+            // Swiped, deleted or switched chat while the scripts ran: the result has no reply to belong to.
+            if (getContext()?.chat?.[idx] !== msg || msg.swipe_id !== swipe) return;
+            if (Object.keys(changedStates).length || markdown.length) scriptTurns.recordAfter(idx, changedStates, markdown);
+        }
+
+        scriptTurns.showMarkdown(idx, reply.shown);
+        if (msg.mes !== original) {
+            getContext().updateMessageBlock?.(idx, msg);
+            await eventSource.emit(event_types.MESSAGE_UPDATED, idx);
+            await saveChat();
+        }
+        refreshAllUi();
     }
 
     function importActiveMvuCard() {
@@ -588,7 +715,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         // Arm automatic post-turn Clerk once the user actively triggers a turn in this chat
         clerkArmedForChat = true;
 
-        // 1. Send Guard: wait for any in-flight Clerk update before prompt assembly
+        // 1. Send Guard: wait for any in-flight script pass and Clerk update before prompt assembly
+        await afterReplyPass;
         await clerk.waitForPendingClerk(config.workers?.sendGuardTimeoutMs ?? 30000);
 
         // 2. Reconcile swipe/delete state & check deterministic quest deadlines
@@ -607,44 +735,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         }
         // Phase 3: Run active Card Scripts pre-turn (!commands + EventPacks)
         if (config.modules?.scripting && type !== 'continue') {
-            activeTurnLedger = createTurnLedger();
-            pendingScriptEvents = [];
-            const active = getActiveScripts();
-            const lastUser = Array.isArray(chat) ? [...chat].reverse().find(m => m?.is_user) : null;
-            const userText = String(lastUser?.mes || '');
-            const allStates = store.getState('scripts')?.states || {};
-            const batchStates = {};
-            const curWorldTime = store.getState('world')?.time || '';
-            let elapsedHours = 0;
-            let dayChanged = false;
-            if (curWorldTime && lastScriptWorldTime && curWorldTime !== lastScriptWorldTime) {
-                const diff = diffTimeHours(lastScriptWorldTime, curWorldTime);
-                if (diff !== null && diff > 0) elapsedHours = diff;
-                const d1 = String(lastScriptWorldTime).match(/day\s*(\d+)/i)?.[1];
-                const d2 = String(curWorldTime).match(/day\s*(\d+)/i)?.[1];
-                if (d1 && d2 && d1 !== d2) dayChanged = true;
-            }
-            if (curWorldTime) {
-                lastScriptWorldTime = curWorldTime;
-                saveChatRuntimeSlot('lastScriptWorldTime', curWorldTime);
-            }
-            for (const script of active) {
-                const res = await runScriptBeforeGenerate({
-                    script,
-                    scriptState: allStates[script.id],
-                    userText,
-                    worldTime: curWorldTime,
-                    elapsedHours,
-                    dayChanged,
-                    ledger: activeTurnLedger,
-                    opts: { pyodideBaseUrl: config.scripts?.pyodideBaseUrl },
-                });
-                batchStates[script.id] = res.state;
-                if (res.promptInjection) pendingScriptEvents.push(res.promptInjection);
-            }
-            if (Object.keys(batchStates).length) {
-                store.recordUserEdit('scripts', { delta: { batchStates }, summary: 'Pre-turn script tick' });
-            }
+            await runScriptsPreTurn(chat, type);
         }
 
         // 3. Strip old inline CYOA <choices> beyond T-4 from outgoing chat copy (non-mutating)
@@ -712,7 +803,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     }
 
     // ── Post-Turn Handler ───────────────────────────────────────────────────
-    function onMessageReceived(msgIndex) {
+    function onMessageReceived(msgIndex, type) {
         const config = getConfig();
         if (!config.enabled) return;
         const chat = getContext()?.chat || [];
@@ -721,6 +812,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (!msg || msg.is_user) return;
 
         store.stamp(msg);
+        scriptTurns.settleReply(idx);
+        replyTracker.received(msg.extra.gf_uid, type);
         uiCallbacks.onDecorateMessage?.(idx);
 
         // Hybrid Class Event Capture: optional inline *(Class ...)* narrator annotations
@@ -768,6 +861,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             });
         }
         eventSource.on(event_types.MESSAGE_RECEIVED, onMessageReceived);
+        eventSource.on(event_types.GENERATION_STARTED, (type, _options, dryRun) => replyTracker.started(type, dryRun));
+        eventSource.on(event_types.GENERATION_ENDED, () => replyTracker.ended());
 
         eventSource.on(event_types.MESSAGE_SWIPED, (msgIndex) => {
             store.invalidateCache();
@@ -814,6 +909,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         eventSource.on(event_types.CHAT_CHANGED, () => {
             clerkArmedForChat = false;
             turnCounter = 0;
+            replyTracker.reset();
             initializingScriptIds.clear();
             clerk.stopAll('Chat switched');
             invalidateChatCommitGuards();
@@ -919,27 +1015,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         finishLewdCombat,
         getActiveScripts,
         ensureActiveScriptsInitialized,
-        runScriptCommand,
-        runScriptDirectCommand: async (scriptId, commandText) => {
-            const cfg = getConfig();
-            const script = getActiveScripts().find(s => s.id === scriptId);
-            if (!script) return null;
-            const curState = store.getState('scripts')?.states?.[script.id];
-            const res = await runScriptBeforeGenerate({
-                script,
-                scriptState: curState,
-                userText: commandText,
-                worldTime: store.getState('world')?.time || '',
-                opts: { pyodideBaseUrl: cfg.scripts?.pyodideBaseUrl },
-            });
-            store.recordUserEdit('scripts', {
-                delta: { batchStates: { [script.id]: res.state } },
-                summary: `HUD action: ${commandText}`,
-            });
-            if (res.promptInjection) pendingScriptEvents.push(res.promptInjection);
-            refreshAllUi();
-            return res;
-        },
+        runScriptDirectCommand,
         invokeScriptTool,
         importActiveMvuCard,
         draftScriptWithAi: (opts) => draftScriptWithAi({

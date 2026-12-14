@@ -267,6 +267,13 @@
 /* Phase 3: Script Studio & Custom Card HUDs */
 .gf-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
 .gf-custom-hud-portrait { width: 100%; max-height: 150px; object-fit: cover; border-radius: 8px; margin-bottom: 6px; }
+.gf-hud-item { margin: 6px 0; }
+.gf-hud-pills { align-items: center; margin: 3px 0; }
+.gf-memo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 0 10px; }
+.gf-memo-line { font-size: 12px; padding: 2px 0; }
+.gf-tone-good { color: var(--gf-good); }
+.gf-tone-warn { color: var(--gf-warn); }
+.gf-tone-bad { color: var(--gf-danger); }
 .gf-hud-cmd-btn { margin: 4px 4px 2px 0; }
 .gf-divider { border: none; border-top: 1px solid var(--gf-border); margin: 6px 0; }
 .gf-iframe-wrap { width: 100%; height: 220px; border: 1px solid var(--gf-border); border-radius: 8px; overflow: hidden; }
