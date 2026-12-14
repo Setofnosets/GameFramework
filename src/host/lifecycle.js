@@ -8,7 +8,7 @@ import {
     event_types,
     getContext,
     getActiveCharacterIdentity,
-    isInternalLlmCallActive,
+    claimInternalPrompt,
     name1,
     saveChat,
 } from './st.js';
@@ -708,7 +708,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
     // ── Pre-Turn Generation Interceptor ─────────────────────────────────────
     async function interceptor(chat, _contextSize, _abort, type) {
-        if (type === 'quiet' || isInternalLlmCallActive()) return;
+        if (type === 'quiet') return;
         const config = getConfig();
         if (!config.enabled) return;
 
@@ -752,7 +752,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     // ── Two-Zone Prompt Injection ───────────────────────────────────────────
     function onPromptReady(eventData) {
         if (!eventData || !Array.isArray(eventData.chat)) return;
-        if (isInternalLlmCallActive()) return;
+        if (!eventData.dryRun && claimInternalPrompt()) return;
         const config = getConfig();
         if (!config.enabled) return;
 
@@ -923,6 +923,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             lastXray = null;
             lastSentBondKeys = [];
             setTimeout(() => {
+                // Settings and scripts can belong to one character, so the tools on offer change with the chat.
+                syncNativeTools(runtimeApi);
                 uiCallbacks.onDecorateAll?.();
                 refreshAllUi();
                 ensureActiveScriptsInitialized().catch(() => {});

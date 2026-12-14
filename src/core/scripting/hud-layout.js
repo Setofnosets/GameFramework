@@ -76,6 +76,7 @@ function resolveRepeat(w, data, ctx) {
         type: 'repeat',
         label: String(w.label || ''),
         empty: String(w.empty || ''),
+        inline: Boolean(w.inline),
         items: items.map(it => ({
             title: fillTemplate(w.title, it),
             subtitle: fillTemplate(w.subtitle, it),

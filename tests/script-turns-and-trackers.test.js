@@ -103,6 +103,21 @@ describe('script changes follow the message that caused them', () => {
         expect(preTurn('later').events).toEqual([]);
     });
 
+    it('keeps the last state when the narrator chains several tool calls in one turn', () => {
+        const chat = [reply('greeting'), user('hello')];
+        const { store, turns, day, st, preTurn } = setup(chat);
+        preTurn('hello');
+        for (const d of [5, 6, 7]) {
+            turns.recordTool(st(d), `call ${d}`);
+            chat.push(toolMsg());
+            preTurn('hello');
+        }
+        chat.push(reply());
+        store.stampAll();
+        turns.settleReply(chat.length - 1);
+        expect(day()).toBe(7);
+    });
+
     it('keeps tool changes when the reply after a tool message is swiped', () => {
         const chat = [reply('greeting'), user('hello')];
         const { store, turns, day, st, preTurn } = setup(chat);
