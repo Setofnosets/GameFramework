@@ -20,6 +20,7 @@ import {
     resolveEffectiveConfig,
     TAB_CONFIG_KEYS,
 } from '../core/config/blueprints.js';
+import { buildTabPatch } from '../core/config/reset.js';
 import { deepClone } from '../core/store/json-patch.js';
 
 const SETTINGS_KEY = 'game_framework';
@@ -96,6 +97,56 @@ export function setTabScope(tabId, scope, charKey) {
 export function getTabScope(tabId) {
     const root = ensureSettingsRoot();
     return root.tabScopes[tabId] || 'global';
+}
+
+/** Where edits to a tab really land: 'character' only when a character is open and the tab is scoped to it. */
+export function getTabTarget(tabId, charKey) {
+    return getTabScope(tabId) === 'character' && charKey && charKey !== 'default' ? 'character' : 'global';
+}
+
+/**
+ * Current and replacement config for a tab. `from` is 'defaults' (factory values for the blueprint in use)
+ * or 'global' (the Global config).
+ */
+export function getTabResetSources(tabId, charKey, from = 'defaults') {
+    const root = ensureSettingsRoot();
+    const useChar = getTabTarget(tabId, charKey) === 'character';
+    const target = (useChar && root.charConfigs[charKey]) || root.globalConfig;
+    const blueprintId = useChar ? getEffectiveConfig(charKey).blueprintId : root.globalConfig.blueprintId;
+    return { target, source: from === 'global' ? root.globalConfig : createDefaultConfig(blueprintId) };
+}
+
+/**
+ * Restores tabs from factory defaults or from Global, each in its own scope.
+ * Returns a function that puts the previous values back.
+ */
+export function resetTabs(tabIds, charKey, { from = 'defaults', ...opts } = {}) {
+    const root = ensureSettingsRoot();
+    const before = { global: {}, character: {} };
+    for (const tabId of tabIds) {
+        const where = getTabTarget(tabId, charKey);
+        if (from === 'global' && where === 'global') continue;
+        const { target, source } = getTabResetSources(tabId, charKey, from);
+        const patch = buildTabPatch(target, source, [tabId], opts);
+        updateScopedConfig(tabId, charKey, (t) => {
+            for (const [k, v] of Object.entries(patch)) {
+                // Two tabs can own the same key; the first snapshot is the original value.
+                if (!(k in before[where])) before[where][k] = deepClone(t[k]);
+                t[k] = v;
+            }
+        });
+    }
+    return () => {
+        const restore = (t, saved) => {
+            for (const [k, v] of Object.entries(saved)) {
+                if (v === undefined) delete t[k];
+                else t[k] = v;
+            }
+        };
+        restore(root.globalConfig, before.global);
+        if (root.charConfigs[charKey]) restore(root.charConfigs[charKey], before.character);
+        saveSettingsDebounced();
+    };
 }
 
 export function createStoreAdapter(getConfigFn, getSentBondKeysFn) {

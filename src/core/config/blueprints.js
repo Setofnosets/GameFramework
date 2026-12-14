@@ -152,12 +152,21 @@ export const TAB_CONFIG_KEYS = {
     appearance: ['ui'],
 };
 
+/** Full on/off map for a blueprint: modules it doesn't mention are off. */
+export function blueprintModules(blueprintId) {
+    const bp = BLUEPRINTS[blueprintId] || BLUEPRINTS.lite_rp;
+    return {
+        ...Object.fromEntries(Object.keys(MODULE_CATALOG).map(id => [id, false])),
+        ...bp.modules,
+    };
+}
+
 export function createDefaultConfig(blueprintId = 'lite_rp') {
     const bp = BLUEPRINTS[blueprintId] || BLUEPRINTS.lite_rp;
     return {
         enabled: true,
         blueprintId: bp.id,
-        modules: { ...bp.modules },
+        modules: blueprintModules(bp.id),
         diceStrictness: bp.diceStrictness,
         tokenBudget: bp.tokenBudget,
         workers: {
@@ -327,7 +336,7 @@ export function applyBlueprintToConfig(config, blueprintId) {
     if (!bp) return deepClone(config);
     const next = deepClone(config);
     next.blueprintId = bp.id;
-    next.modules = { ...next.modules, ...bp.modules };
+    next.modules = blueprintModules(bp.id);
     next.tokenBudget = bp.tokenBudget;
     next.diceStrictness = bp.diceStrictness;
     return next;
