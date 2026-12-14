@@ -11,6 +11,37 @@ export function sanitizePortraitUrl(url) {
     return '';
 }
 
+export function sanitizeTrackerTag(raw) {
+    return String(raw ?? '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+/** Accepts `{ tag, label, icon }` objects, "TAG:Label:Icon" strings, or a comma-separated string of those. */
+export function normalizeExtraTrackerTags(raw, primaryTag = '') {
+    const items = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(',') : []);
+    const seen = new Set([sanitizeTrackerTag(primaryTag), '']);
+    const out = [];
+    for (const item of items) {
+        const src = typeof item === 'string'
+            ? (([tag, label, ...icon]) => ({ tag, label, icon: icon.join(':') }))(item.split(':'))
+            : (item || {});
+        const tag = sanitizeTrackerTag(src.tag ?? src.trackerTag);
+        if (seen.has(tag)) continue;
+        seen.add(tag);
+        out.push({ tag, label: String(src.label ?? '').trim(), icon: String(src.icon ?? '').trim() });
+    }
+    return out;
+}
+
+/** Every tracker card a script owns, primary first, with display label and icon resolved. */
+export function getScriptTrackers(script) {
+    const primary = sanitizeTrackerTag(script?.trackerTag);
+    const extras = normalizeExtraTrackerTags(script?.extraTrackerTags, primary);
+    return [
+        ...(primary ? [{ tag: primary, label: script.trackerLabel || script.name || primary, icon: script.icon || '' }] : []),
+        ...extras.map(t => ({ tag: t.tag, label: t.label || t.tag, icon: t.icon || script.icon || '' })),
+    ];
+}
+
 export function normalizeScriptDef(raw = {}) {
     const name = String(raw.name || 'Untitled Script').trim() || 'Untitled Script';
     const id = String(raw.id || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'script');
@@ -39,6 +70,9 @@ export function normalizeScriptDef(raw = {}) {
         toolName: String(raw.toolName || `Script_${safeToolSuffix}`),
         toolDescription: String(raw.toolDescription || ''),
         actions: Array.isArray(raw.actions) ? raw.actions : (Array.isArray(raw.toolActions) ? raw.toolActions : []),
+        trackerTag: sanitizeTrackerTag(raw.trackerTag),
+        trackerLabel: String(raw.trackerLabel || '').trim(),
+        extraTrackerTags: normalizeExtraTrackerTags(raw.extraTrackerTags, raw.trackerTag),
         gmPrompt: String(raw.gmPrompt || ''),
         portraitUrl: sanitizePortraitUrl(raw.portraitUrl),
         // Tier 1 Declarative
@@ -92,13 +126,14 @@ export function importScriptJson(raw) {
 /**
  * Parses `!prefix <action>[:] [rest]` from a user message.
  * Returns both GameFramework (`action`, `argsText`) and Combat-Multihog (`subcommand`, `rawArgs`) aliases.
+ * For a bare `!prefix`, `action` is "status" while `subcommand` stays empty, as Multihog scripts expect.
  */
 export function parseCommandInvocation(userText, commandPrefix) {
     const prefix = String(commandPrefix || '').trim();
     if (!prefix) return null;
     const lines = String(userText || '').split('\n');
     const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`^\\s*${escaped}(?:\\s+([^\\s:]+):?)?(?:\\s+(.*))?$`, 'i');
+    const re = new RegExp(`^\\s*${escaped}(?:\\s+([^\\s:]+)(?::\\s*|\\s+|$)(.*))?\\s*$`, 'i');
 
     for (let i = 0; i < lines.length; i++) {
         const m = lines[i].match(re);
@@ -111,8 +146,11 @@ export function parseCommandInvocation(userText, commandPrefix) {
                 prefix,
                 action,
                 argsText,
-                subcommand: action,
+                subcommand: m[1] ? action : '',
                 rawArgs: argsText,
+                fullMatch: lines[i],
+                line: lines[i],
+                strippedMessage: [...lines.slice(0, i), ...lines.slice(i + 1)].join('\n').replace(/\n{3,}/g, '\n\n').trim(),
             };
         }
     }
@@ -120,26 +158,60 @@ export function parseCommandInvocation(userText, commandPrefix) {
 }
 
 export function buildToolSchemaFromActions(scriptDef) {
-    const actionNames = (scriptDef.actions || []).map(a => a.name).filter(Boolean);
+    const actions = (scriptDef.actions || []).filter(a => a?.name);
+    const actionNames = actions.map(a => a.name);
+
+    // Declared parameters become real top-level properties, merged across actions.
+    const params = {};
+    for (const p of actions.flatMap(a => (Array.isArray(a.params) ? a.params : []))) {
+        if (!p?.name || p.name === 'action' || p.name === 'args') continue;
+        const prop = params[p.name] ??= { type: p.type || 'string', description: p.description || p.name };
+        if (Array.isArray(p.enum) && p.enum.length) prop.enum = [...new Set([...(prop.enum || []), ...p.enum])];
+    }
+
     return {
         type: 'object',
         properties: {
             action: actionNames.length
                 ? { type: 'string', enum: actionNames, description: 'Action to execute' }
                 : { type: 'string', description: 'Action name' },
-            args: { type: 'object', description: 'Optional action arguments' },
+            ...(Object.keys(params).length ? params : { args: { type: 'object', description: 'Optional action arguments' } }),
         },
         required: ['action'],
     };
+}
+
+/** Tool description for the narrator: what the script does plus each action and its parameters. */
+export function buildToolDescription(scriptDef) {
+    const base = scriptDef.toolDescription || scriptDef.description || `Execute a deterministic action of "${scriptDef.name}".`;
+    const notes = (scriptDef.actions || []).filter(a => a?.name).map(a => {
+        const params = (a.params || []).filter(p => p?.name).map(p => (p.required ? `${p.name} (required)` : p.name));
+        return `${a.name}: ${a.description || ''}${params.length ? ` [${params.join(', ')}]` : ''}`.trim();
+    });
+    return notes.length ? `${base} Actions: ${notes.join('; ')}` : base;
+}
+
+/** Flattens tool-call input: arguments may arrive at the top level, nested in `args`, or both. */
+export function extractToolArgs(input) {
+    const { action: _action, args, ...rest } = input || {};
+    return { ...(args && typeof args === 'object' ? args : {}), ...rest };
 }
 
 export function detectScriptCollisions(scripts = []) {
     const warnings = [];
     const seenPrefix = new Map();
     const seenTool = new Map();
+    const seenTag = new Map();
 
     for (const s of scripts) {
         if (!s || !s.enabled) continue;
+        for (const { tag } of getScriptTrackers(s)) {
+            if (seenTag.has(tag)) {
+                warnings.push(`Duplicate tracker tag "[${tag}]" between "${seenTag.get(tag)}" and "${s.name}"`);
+            } else {
+                seenTag.set(tag, s.name);
+            }
+        }
         if (s.commandPrefix) {
             const p = s.commandPrefix.toLowerCase();
             if (seenPrefix.has(p)) {

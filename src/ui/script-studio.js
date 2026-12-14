@@ -6,10 +6,10 @@
  * 4. Live Simulator (!command + elapsed hours + live Custom HUD preview)
  */
 
-import { normalizeScriptDef, exportScriptJson, importScriptJson } from '../core/scripting/script-schema.js';
+import { normalizeScriptDef, normalizeExtraTrackerTags, sanitizeTrackerTag, exportScriptJson, importScriptJson } from '../core/scripting/script-schema.js';
 import { SCRIPT_TEMPLATES } from '../core/scripting/script-templates.js';
 import { initializeScriptState, runScriptBeforeGenerate } from '../core/scripting/script-engine.js';
-import { renderCustomCardHud } from './custom-hud-renderer.js';
+import { renderCustomCardHud, renderMemoCards } from './custom-hud-renderer.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -24,6 +24,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
     let activeTab = 'setup';
     let simState = null;
     let simOutput = '';
+    const sandboxOpts = { pyodideBaseUrl: runtime?.getConfig?.().scripts?.pyodideBaseUrl };
 
     const backdrop = document.createElement('div');
     backdrop.id = 'gf-script-studio';
@@ -109,6 +110,9 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                     </div>
                     <div class="gf-form-row"><label>Command Prefix (e.g. !comp)</label><input id="st-prefix" class="gf-input" value="${esc(draft.commandPrefix)}" /></div>
                     <div class="gf-form-row" style="grid-column:1 / -1;"><label>Bound Characters (comma-separated, for Character-Bound scope)</label><input id="st-bound" class="gf-input" value="${esc((draft.boundCharacters || []).join(', '))}" placeholder="e.g. My Succubus Companion" /></div>
+                    <div class="gf-form-row"><label>Tracker Tag (for scripts with a renderMemo hook)</label><input id="st-tag" class="gf-input" value="${esc(draft.trackerTag)}" placeholder="e.g. FARM_LEDGER" /></div>
+                    <div class="gf-form-row"><label>Tracker Card Label</label><input id="st-tag-label" class="gf-input" value="${esc(draft.trackerLabel)}" placeholder="Defaults to the script name" /></div>
+                    <div class="gf-form-row" style="grid-column:1 / -1;"><label>Extra Tracker Cards (comma-separated TAG:Label:Icon)</label><input id="st-extra-tags" class="gf-input" value="${esc(draft.extraTrackerTags.map(t => [t.tag, t.label, t.icon].join(':').replace(/:+$/, '')).join(', '))}" placeholder="e.g. FARM_RELATIONSHIPS:Farm Relationships:💞" /></div>
                 </div>
                 <label class="gf-toggle-row"><input id="st-enabled" type="checkbox" ${draft.enabled !== false ? 'checked' : ''} /><span>Enabled (uncheck to keep the script saved but inactive)</span></label>
                 <label class="gf-toggle-row"><input id="st-strip" type="checkbox" ${draft.stripCommand ? 'checked' : ''} /><span>Strip raw !command line from prompt</span></label>
@@ -122,6 +126,9 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
             body.querySelector('#st-bound')?.addEventListener('change', e => {
                 draft.boundCharacters = e.target.value.split(',').map(x => x.trim()).filter(Boolean);
             });
+            body.querySelector('#st-tag').addEventListener('change', e => { draft.trackerTag = sanitizeTrackerTag(e.target.value); });
+            body.querySelector('#st-tag-label').addEventListener('change', e => { draft.trackerLabel = e.target.value.trim(); });
+            body.querySelector('#st-extra-tags').addEventListener('change', e => { draft.extraTrackerTags = normalizeExtraTrackerTags(e.target.value, draft.trackerTag); });
             body.querySelector('#st-enabled').addEventListener('change', e => { draft.enabled = e.target.checked; });
             body.querySelector('#st-strip').addEventListener('change', e => { draft.stripCommand = e.target.checked; });
             body.querySelector('#st-tool').addEventListener('change', e => { draft.toolEnabled = e.target.checked; });
@@ -183,7 +190,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                 draft.code = body.querySelector('#st-code').value;
                 const outEl = body.querySelector('#st-val-out');
                 outEl.textContent = 'Running in sandbox...';
-                const res = await initializeScriptState(draft, {});
+                const res = await initializeScriptState(draft, {}, sandboxOpts);
                 outEl.textContent = res.error
                     ? `❌ Error: ${res.error}\nLogs: ${(res.logs || []).join('\n')}`
                     : `✓ Sandbox OK!\nInitial State:\n${JSON.stringify(res.data, null, 2)}${res.logs?.length ? `\nLogs:\n${res.logs.join('\n')}` : ''}`;
@@ -214,13 +221,15 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                 <pre id="st-sim-out" class="gf-pre">${esc(simOutput || 'Click "Run Simulated Turn" to test.')}</pre>
             `;
             const hudMount = body.querySelector('#st-sim-hud');
-            if (simState?.data) {
+            if (!draft.hudLayout && Object.values(simState?.memoBlocks || {}).some(Boolean)) {
+                hudMount.appendChild(renderMemoCards({ script: draft, memoBlocks: simState.memoBlocks, portraitUrl: simState.portraitUrl }));
+            } else if (simState?.data) {
                 hudMount.appendChild(renderCustomCardHud({ script: draft, stateData: simState.data }));
             }
             body.querySelector('#st-sim-run').addEventListener('click', async () => {
                 const userText = body.querySelector('#st-sim-cmd').value;
-                if (!simState) simState = await initializeScriptState(draft, {});
-                const res = await runScriptBeforeGenerate({ script: draft, scriptState: simState, userText });
+                if (!simState) simState = await initializeScriptState(draft, {}, sandboxOpts);
+                const res = await runScriptBeforeGenerate({ script: draft, scriptState: simState, userText, opts: sandboxOpts });
                 simState = res.state;
                 simOutput = [
                     res.error ? `Error: ${res.error}` : '✓ Turn OK',

@@ -197,6 +197,20 @@ export function createStateStore({
         return { state, applied: [], notes: [] };
     }
 
+    /** State of a module as it was just before everything recorded at `seq` or later. */
+    function getStateBefore(moduleId, seq) {
+        const mod = registry[moduleId];
+        const r = root();
+        if (!mod || !r) return mod ? mod.empty() : null;
+        const present = presentMessages();
+        let state = r.checkpoint?.modules?.[moduleId] ? deepClone(r.checkpoint.modules[moduleId]) : mod.empty();
+        for (const e of activeEntries(moduleId)) {
+            if (e.seq >= seq) continue;
+            state = applyEntryToState(moduleId, state, e, present).state;
+        }
+        return state;
+    }
+
     function getState(moduleId) {
         const mod = registry[moduleId];
         if (!mod) return null;
@@ -324,6 +338,62 @@ export function createStateStore({
         e.disabled = typeof disabled === 'boolean' ? disabled : !e.disabled;
         changed({ event: { type: 'toggle', entryId, disabled: e.disabled } });
         return true;
+    }
+
+    /** Active journal entries of a module, in replay order. */
+    function getActiveEntries(moduleId) {
+        return activeEntries(moduleId);
+    }
+
+    /** Removes the entries of a module that match `predicate`. Returns how many were removed. */
+    function dropEntries(moduleId, predicate) {
+        const r = root();
+        if (!r) return 0;
+        const next = r.journal.filter(e => !(e.module === moduleId && predicate(e)));
+        const dropped = r.journal.length - next.length;
+        if (dropped) {
+            r.journal = next;
+            changed({ event: { type: 'drop', module: moduleId, dropped } });
+        }
+        return dropped;
+    }
+
+    /** Re-attaches matching entries of a module to another message (and its current swipe). */
+    function moveEntries(moduleId, predicate, msgIndex) {
+        const r = root();
+        const msg = chat()[msgIndex];
+        if (!r || !msg) return 0;
+        const hits = r.journal.filter(e => e.module === moduleId && predicate(e));
+        if (!hits.length) return 0;
+        const s = stamp(msg);
+        for (const e of hits) {
+            e.uid = s.uid;
+            e.seq = s.seq;
+            e.swipe = currentSwipe(msg);
+        }
+        sortJournal(r);
+        changed({ chat: s.dirty, event: { type: 'move', module: moduleId, moved: hits.length } });
+        return hits.length;
+    }
+
+    /**
+     * Pulls message-independent edits of a module back to `seq`, so an entry recorded next on a
+     * message with that seq is replayed after them instead of being hidden underneath.
+     */
+    function settleUserEdits(moduleId, seq) {
+        const r = root();
+        if (!r) return;
+        let touched = false;
+        for (const e of r.journal) {
+            if (e.module === moduleId && e.source === 'user' && e.seq > seq) {
+                e.seq = seq;
+                touched = true;
+            }
+        }
+        if (touched) {
+            sortJournal(r);
+            memo.clear();
+        }
     }
 
     function getMessageEntries(uid, swipe) {
@@ -463,7 +533,12 @@ export function createStateStore({
         stamp,
         stampAll,
         getState,
+        getStateBefore,
         getAllState,
+        getActiveEntries,
+        dropEntries,
+        moveEntries,
+        settleUserEdits,
         recordEntry,
         recordUserEdit,
         toggleEntryDisabled,

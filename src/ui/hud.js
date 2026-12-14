@@ -13,7 +13,7 @@ import { whoIs } from '../core/entities/names.js';
 import { loadUiGeometry, saveUiGeometry } from '../host/storage.js';
 import { computeEquipmentBonuses } from '../core/economy/economy.js';
 import { resolveCommittedRoll } from '../core/dice/dice.js';
-import { renderCustomCardHud } from './custom-hud-renderer.js';
+import { renderCustomCardHud, renderMemoCards } from './custom-hud-renderer.js';
 import { renderSpatialMap } from './map-viewer.js';
 import { createSampleDungeonSite } from '../modules/maps-module.js';
 import { computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
@@ -851,6 +851,14 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             }
             for (const script of active) {
                 const stObj = scriptStates[script.id] || {};
+                if (!script.hudLayout && Object.values(stObj.memoBlocks || {}).some(Boolean)) {
+                    container.appendChild(renderMemoCards({
+                        script,
+                        memoBlocks: stObj.memoBlocks,
+                        portraitUrl: stObj.portraitUrl || script.portraitUrl || '',
+                    }));
+                    continue;
+                }
                 const card = renderCustomCardHud({
                     script,
                     stateData: stObj.data || {},

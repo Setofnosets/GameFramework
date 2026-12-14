@@ -6,6 +6,8 @@
  */
 
 import { deepClone } from '../core/store/json-patch.js';
+import { getScriptTrackers } from '../core/scripting/script-schema.js';
+import { memoToPlainText } from '../core/scripting/memo-cards.js';
 
 export const scriptsModule = {
     id: 'scripts',
@@ -13,7 +15,7 @@ export const scriptsModule = {
 
     empty() {
         return {
-            states: {}, // scriptId -> { data, firedEvents, portraitUrl, lastError, updatedAt }
+            states: {}, // scriptId -> { data, memoBlocks, firedEvents, portraitUrl, lastError, updatedAt }
         };
     },
 
@@ -43,15 +45,29 @@ export const scriptsModule = {
         const activeScripts = ctx.activeScripts || [];
         if (!activeScripts.length) return null;
         const blocks = [];
+        const compact = [];
         for (const s of activeScripts) {
-            const st = state?.states?.[s.id]?.data;
+            const entry = state?.states?.[s.id];
+            // Scripts that render their own tracker blocks decide what the narrator reads.
+            const memos = getScriptTrackers(s)
+                .map(t => ({ tag: t.tag, text: memoToPlainText(entry?.memoBlocks?.[t.tag]) }))
+                .filter(m => m.text)
+                .map(m => `[${m.tag}]\n${m.text}\n[/${m.tag}]`);
+            if (memos.length) {
+                blocks.push(...memos);
+                compact.push(memos[0]);
+                continue;
+            }
+            const st = entry?.data;
             if (!st || !Object.keys(st).length) continue;
-            blocks.push(`[${s.name}]: ${JSON.stringify(st)}`);
+            const json = `[${s.name}]: ${JSON.stringify(st)}`;
+            blocks.push(json);
+            compact.push(json.slice(0, 600));
         }
         if (!blocks.length) return null;
         return {
             fullText: `<Script_State>\n${blocks.join('\n')}\n</Script_State>`,
-            compactText: `<Script_State>${blocks.join(' | ').slice(0, 600)}</Script_State>`,
+            compactText: `<Script_State>\n${compact.join('\n')}\n</Script_State>`,
         };
     },
 };

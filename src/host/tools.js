@@ -5,7 +5,7 @@
 
 import { ToolManager } from './st.js';
 import { resolveCommittedRoll } from '../core/dice/dice.js';
-import { buildToolSchemaFromActions } from '../core/scripting/script-schema.js';
+import { buildToolDescription, buildToolSchemaFromActions, extractToolArgs } from '../core/scripting/script-schema.js';
 import { hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 
@@ -162,10 +162,10 @@ export function syncNativeTools(runtime) {
             ToolManager.registerFunctionTool({
                 name: script.toolName,
                 displayName: `${script.icon || '⚙'} ${script.name}`,
-                description: `Execute deterministic action on GameFramework script "${script.name}".`,
+                description: buildToolDescription(script),
                 parameters: buildToolSchemaFromActions(script),
                 action: async (args) => {
-                    const out = await runtime.invokeScriptTool(script.id, args?.action, args?.args || {});
+                    const out = await runtime.invokeScriptTool(script.id, args?.action, extractToolArgs(args));
                     return JSON.stringify(out?.toolResult ?? { ok: true });
                 },
             });

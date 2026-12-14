@@ -6,6 +6,8 @@
  */
 
 import { resolveHudLayout } from '../core/scripting/hud-layout.js';
+import { getScriptTrackers } from '../core/scripting/script-schema.js';
+import { parseMemoBlock } from '../core/scripting/memo-cards.js';
 import { tipAttr } from './tooltip.js';
 
 const METER_COLORS = {
@@ -23,6 +25,72 @@ function esc(s) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+}
+
+function textEl(tag, className, text) {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    return el;
+}
+
+function pillRow(label, items) {
+    const row = document.createElement('div');
+    row.className = 'gf-chips gf-hud-pills';
+    if (label) row.appendChild(textEl('span', 'gf-muted-sm', label));
+    for (const item of items) row.appendChild(textEl('span', 'gf-badge', item));
+    return row;
+}
+
+/** One HUD card per tracker block, for scripts that render memo text instead of a HUD layout. */
+export function renderMemoCards({ script, memoBlocks = {}, portraitUrl = '' }) {
+    const frag = document.createDocumentFragment();
+    getScriptTrackers(script).forEach((tracker, idx) => {
+        const rows = parseMemoBlock(memoBlocks[tracker.tag]);
+        if (!rows.length) return;
+        const card = document.createElement('div');
+        card.className = 'gf-custom-hud gf-card';
+        card.appendChild(textEl('div', 'gf-card-title', `${tracker.icon || '⚙'} ${tracker.label}`));
+        if (idx === 0 && portraitUrl) {
+            const img = document.createElement('img');
+            img.src = portraitUrl;
+            img.alt = tracker.label;
+            img.className = 'gf-custom-hud-portrait';
+            card.appendChild(img);
+        }
+        for (const segments of rows) {
+            const line = document.createElement('div');
+            line.className = segments.length > 1 ? 'gf-memo-row' : '';
+            for (const seg of segments) line.appendChild(renderMemoSegment(seg));
+            card.appendChild(line);
+        }
+        frag.appendChild(card);
+    });
+    return frag;
+}
+
+function renderMemoSegment(seg) {
+    if (seg.type === 'heading') return textEl('div', 'gf-section-label', seg.text);
+    if (seg.type === 'pills') return pillRow(seg.label, seg.items);
+    if (seg.type === 'meter') return meterRow(seg);
+    const el = document.createElement('div');
+    el.className = `gf-memo-line${seg.tone ? ` gf-tone-${seg.tone}` : ''}`;
+    if (seg.label) el.appendChild(textEl('span', 'gf-muted-sm', `${seg.label}: `));
+    el.appendChild(textEl('span', '', seg.text));
+    return el;
+}
+
+function meterRow(w) {
+    const val = Number(w.value ?? 0);
+    const pct = Math.min(100, Math.max(0, (val / Math.max(1, w.max)) * 100));
+    const bg = METER_COLORS[w.color] || w.color || '';
+    const row = document.createElement('div');
+    row.className = 'gf-meter-row';
+    row.innerHTML = `
+        <div class="gf-meter-label"><span>${esc(w.label)}</span><span>${val}/${w.max}</span></div>
+        <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${pct}%;${bg ? `background:${esc(bg)};` : ''}"></div></div>
+    `;
+    return row;
 }
 
 const hudViewPrefs = new Map();
@@ -119,7 +187,11 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
         }
 
         const tab = resolved.tabs[activeTabIdx] || resolved.tabs[0];
-        for (const w of tab.widgets) {
+        renderWidgets(tab.widgets, wrap);
+    }
+
+    function renderWidgets(widgets, parent) {
+        for (const w of widgets) {
             const tip = w.tooltip ? tipAttr({
                 title: w.tooltip.title || w.label,
                 badge: w.tooltip.badge || '',
@@ -127,31 +199,42 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                 effect: w.tooltip.effect || '',
             }) : '';
 
+            if (w.type === 'repeat') {
+                if (w.label) parent.appendChild(textEl('div', 'gf-section-label', w.label));
+                if (!w.items.length && w.empty) parent.appendChild(textEl('div', 'gf-muted-sm', w.empty));
+                for (const item of w.items) {
+                    const card = document.createElement('div');
+                    card.className = 'gf-card gf-hud-item';
+                    if (item.title) card.appendChild(textEl('div', 'gf-card-title', item.title));
+                    if (item.subtitle) card.appendChild(textEl('div', 'gf-muted-sm', item.subtitle));
+                    renderWidgets(item.widgets, card);
+                    parent.appendChild(card);
+                }
+                continue;
+            }
+            if (w.type === 'pills') {
+                const items = Array.isArray(w.value) ? w.value : [];
+                if (items.length) parent.appendChild(pillRow(w.label, items));
+                continue;
+            }
             if (w.type === 'divider') {
                 const hr = document.createElement('hr');
                 hr.className = 'gf-divider';
-                wrap.appendChild(hr);
+                parent.appendChild(hr);
                 continue;
             }
             if (w.type === 'section') {
                 const sec = document.createElement('div');
                 sec.className = 'gf-section-label';
                 sec.textContent = w.label;
-                wrap.appendChild(sec);
+                parent.appendChild(sec);
                 continue;
             }
             if (w.type === 'meter') {
-                const val = Number(w.value ?? 0);
-                const pct = Math.min(100, Math.max(0, (val / Math.max(1, w.max)) * 100));
-                const bg = METER_COLORS[w.color] || w.color || '';
-                const row = document.createElement('div');
-                row.className = `gf-meter-row ${tip ? 'gf-has-tip' : ''}`;
+                const row = meterRow(w);
+                if (tip) row.classList.add('gf-has-tip');
                 if (w.tooltip) row.setAttribute('data-gf-tip', JSON.stringify({ t: w.tooltip.title || w.label, b: w.tooltip.badge || '', d: w.tooltip.description || '', e: w.tooltip.effect || '' }));
-                row.innerHTML = `
-                    <div class="gf-meter-label"><span>${esc(w.label)}</span><span>${val}/${w.max}</span></div>
-                    <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${pct}%;${bg ? `background:${bg};` : ''}"></div></div>
-                `;
-                wrap.appendChild(row);
+                parent.appendChild(row);
                 continue;
             }
             if (w.type === 'button') {
@@ -162,7 +245,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                 btn.title = w.direct ? 'Runs immediately on state' : 'Click to insert into chat; Shift+Click to run immediately';
                 if (w.tooltip) btn.setAttribute('data-gf-tip', JSON.stringify({ t: w.tooltip.title || w.label, b: w.tooltip.badge || '', d: w.tooltip.description || '', e: w.tooltip.effect || '' }));
                 btn.addEventListener('click', (e) => fireCmd(w.command || w.label, w.direct, e));
-                wrap.appendChild(btn);
+                parent.appendChild(btn);
                 continue;
             }
             if (w.type === 'buttons') {
@@ -171,7 +254,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                     lbl.className = 'gf-muted-sm';
                     lbl.style.marginTop = '4px';
                     lbl.textContent = w.label;
-                    wrap.appendChild(lbl);
+                    parent.appendChild(lbl);
                 }
                 const row = document.createElement('div');
                 row.className = 'gf-chips';
@@ -185,7 +268,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                     btn.addEventListener('click', (e) => fireCmd(bDef.command, Boolean(bDef.direct ?? w.direct), e));
                     row.appendChild(btn);
                 }
-                wrap.appendChild(row);
+                parent.appendChild(row);
                 continue;
             }
             if (w.type === 'input_action') {
@@ -203,7 +286,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                     fireCmd(cmd, w.direct, e);
                     row.querySelector('.gf-hud-inp').value = '';
                 });
-                wrap.appendChild(row);
+                parent.appendChild(row);
                 continue;
             }
             if (w.type === 'spoiler_list') {
@@ -216,7 +299,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                     <div class="gf-spoiler" style="margin-top:3px;">${arr.length ? arr.map(x => `<div>• ${esc(x)}</div>`).join('') : '<span class="gf-muted-sm">—</span>'}</div>
                 `;
                 box.querySelector('.gf-spoiler').addEventListener('click', (e) => e.currentTarget.classList.toggle('revealed'));
-                wrap.appendChild(box);
+                parent.appendChild(box);
                 continue;
             }
             if (w.type === 'badge') {
@@ -225,7 +308,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                 if (w.tooltip) row.setAttribute('data-gf-tip', JSON.stringify({ t: w.tooltip.title || w.label, b: w.tooltip.badge || '', d: w.tooltip.description || '', e: w.tooltip.effect || '' }));
                 row.innerHTML = `<span>${esc(w.label)}</span><span class="gf-badge ${w.spoiler ? 'gf-spoiler' : ''}">${esc(w.value ?? '—')}</span>`;
                 if (w.spoiler) row.querySelector('.gf-spoiler')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('revealed'));
-                wrap.appendChild(row);
+                parent.appendChild(row);
                 continue;
             }
             if (w.type === 'list') {
@@ -233,7 +316,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
                 const row = document.createElement('div');
                 row.className = 'gf-kv';
                 row.innerHTML = `<span>${esc(w.label)}</span><span>${esc(arr.join(', ') || '—')}</span>`;
-                wrap.appendChild(row);
+                parent.appendChild(row);
                 continue;
             }
             // stat / text
@@ -242,7 +325,7 @@ export function renderCustomCardHud({ script, stateData = {}, portraitUrl = '', 
             if (w.tooltip) row.setAttribute('data-gf-tip', JSON.stringify({ t: w.tooltip.title || w.label, b: w.tooltip.badge || '', d: w.tooltip.description || '', e: w.tooltip.effect || '' }));
             row.innerHTML = `<span>${esc(w.label)}</span><strong class="${w.spoiler ? 'gf-spoiler' : ''}">${esc(w.value ?? '—')}</strong>`;
             if (w.spoiler) row.querySelector('.gf-spoiler')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('revealed'));
-            wrap.appendChild(row);
+            parent.appendChild(row);
         }
     }
 
