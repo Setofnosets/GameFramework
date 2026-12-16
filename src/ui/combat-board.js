@@ -48,12 +48,16 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         }
     }
 
-    function runEnemyTurns(board) {
+    async function runEnemyTurns(board) {
+        const cfg = runtime.getConfig?.() || {};
+        const useAgent = Boolean(cfg.decisions?.enabled && cfg.decisions?.tasks?.combatAi?.enabled && typeof runtime.chooseAiTurnWithAgent === 'function');
         let cur = board;
         for (const u of cur.units) {
             if (cur.finished) break;
             if (u.side === 'enemy' && !u.defeated && !u.actedThisRound) {
-                const act = chooseLocalAiAction(cur, u.id);
+                const act = useAgent
+                    ? (await runtime.chooseAiTurnWithAgent({ board: cur, unitId: u.id }).catch(() => null)) || chooseLocalAiAction(cur, u.id)
+                    : chooseLocalAiAction(cur, u.id);
                 if (act) cur = executeAction(cur, act).board;
             }
         }
@@ -251,7 +255,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         });
 
         overlayEl.querySelectorAll('[data-act]').forEach(btn => {
-            btn.addEventListener('click', () => {
+            btn.addEventListener('click', async () => {
                 const act = btn.dataset.act;
                 if (act === 'defend') {
                     const next = executeAction(board, { actorId: pc.id, type: 'defend' }).board;
@@ -259,7 +263,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     return;
                 }
                 if (act === 'end_round') {
-                    runtime.setActiveCombat(runEnemyTurns(board));
+                    runtime.setActiveCombat(await runEnemyTurns(board));
                     return;
                 }
                 selectedAction = { type: act, skillId: null };

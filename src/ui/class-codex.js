@@ -175,10 +175,32 @@ export function showNarrativeToasts(toasts = []) {
     }
     for (const t of toasts.slice(0, 3)) {
         const el = document.createElement('div');
-        el.className = `gf-toast gf-toast-${t.level || 'info'}`;
-        el.textContent = t.text || '';
+        const hasAction = Boolean(t.actionLabel && typeof t.onAction === 'function');
+        el.className = `gf-toast gf-toast-${t.level || 'info'}${hasAction ? ' gf-toast-action' : ''}`;
+        const span = document.createElement('span');
+        span.textContent = t.text || '';
+        el.appendChild(span);
+        if (hasAction) {
+            const btnWrap = document.createElement('span');
+            const actBtn = document.createElement('button');
+            actBtn.type = 'button';
+            actBtn.className = 'gf-btn-xs gf-btn-primary';
+            actBtn.textContent = t.actionLabel;
+            actBtn.addEventListener('click', () => {
+                el.remove();
+                t.onAction();
+            });
+            const dimBtn = document.createElement('button');
+            dimBtn.type = 'button';
+            dimBtn.className = 'gf-icon-btn';
+            dimBtn.title = 'Dismiss';
+            dimBtn.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+            dimBtn.addEventListener('click', () => el.remove());
+            btnWrap.append(actBtn, dimBtn);
+            el.appendChild(btnWrap);
+        }
         stack.appendChild(el);
-        setTimeout(() => el.remove(), 5000);
+        setTimeout(() => el.remove(), hasAction ? 15000 : 5000);
     }
 }
 

@@ -10,15 +10,26 @@ export const CYOA_SLOT_TYPES = [
     { id: 'PREFIX', label: 'Custom Prefix' },
 ];
 
-export function buildCyoaDirective(cyoaConfig = {}) {
-    const slots = Array.isArray(cyoaConfig.slots) && cyoaConfig.slots.length
-        ? cyoaConfig.slots
-        : [
-            { type: 'NORMAL', label: 'Direct Action' },
-            { type: 'NORMAL', label: 'Dialogue / Social' },
-            { type: 'NARRATIVE', label: 'Cautious / Investigative' },
-            { type: 'NARRATIVE', label: 'Bold / Unexpected' },
-        ];
+export const STARTER_CYOA_CONTEXT_SLOTS = [
+    { type: 'NORMAL', label: 'Tactical / Combat Maneuver', mode: 'decision', trigger: 'Combat, ambush, physical danger, or tense standoff where positioning or force matters' },
+    { type: 'NARRATIVE', label: 'Stealth / Subterfuge', mode: 'decision', trigger: 'Infiltration, lying, sneaking, pickpocketing, or concealing intentions' },
+    { type: 'TRAIT', label: 'Use Class or Racial Ability', mode: 'decision', trigger: 'A challenge where a class feature, spell, skill, or racial trait gives a decisive edge' },
+    { type: 'NARRATIVE', label: 'Intimate / Romantic Escalation', mode: 'decision', trigger: 'Romantic tension, flirting, emotional vulnerability, or intimate closeness' },
+    { type: 'NORMAL', label: 'Probe Secret / Investigate Clue', mode: 'decision', trigger: 'Hidden motives, mystery, locked doors, suspicious behavior, or lore clues' },
+    { type: 'NORMAL', label: 'De-escalate / Parley', mode: 'decision', trigger: 'Heated argument, negotiation, surrender, or persuading hostile or reluctant NPCs' },
+];
+
+export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null) {
+    const slots = Array.isArray(activeSlotsOverride) && activeSlotsOverride.length
+        ? activeSlotsOverride
+        : (Array.isArray(cyoaConfig.slots) && cyoaConfig.slots.length
+            ? cyoaConfig.slots
+            : [
+                { type: 'NORMAL', label: 'Direct Action' },
+                { type: 'NORMAL', label: 'Dialogue / Social' },
+                { type: 'NARRATIVE', label: 'Cautious / Investigative' },
+                { type: 'NARRATIVE', label: 'Bold / Unexpected' },
+            ]);
 
     const slotLines = slots.map((s, i) => {
         const tag = s.type === 'PREFIX' && s.prefix ? `Start with "${s.prefix}"` : s.label || s.type;

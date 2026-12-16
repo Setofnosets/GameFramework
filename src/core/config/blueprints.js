@@ -4,6 +4,7 @@
  */
 
 import { deepClone } from '../store/json-patch.js';
+import { createDefaultDecisionsConfig } from '../decisions/decisions.js';
 
 export const MODULE_CATALOG = {
     world: { id: 'world', label: 'World State & Outfits', phase: 1, category: 'trackers', defaultEnabled: true },
@@ -140,7 +141,7 @@ export const BLUEPRINTS = {
 
 export const TAB_CONFIG_KEYS = {
     blueprints: ['blueprintId', 'modules', 'diceStrictness'],
-    workers: ['workers'],
+    workers: ['workers', 'decisions'],
     trackers: ['world', 'bonds', 'notebook', 'customTrackers', 'chatter'],
     npcs: ['npcs'],
     writing: ['writingCraft'],
@@ -184,6 +185,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
                 offscreenLife: '',
             },
         },
+        decisions: createDefaultDecisionsConfig(),
         world: {
             timeFormat: 'day_12h',
             staleAfterTurns: 8,
@@ -282,6 +284,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         },
         cyoa: {
             keepLastTurns: 4,
+            targetCount: 4,
             slots: [
                 { type: 'NORMAL', label: 'Direct Action' },
                 { type: 'NORMAL', label: 'Dialogue / Social' },

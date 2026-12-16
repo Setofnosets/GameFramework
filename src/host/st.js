@@ -127,6 +127,103 @@ export async function sendLlmRequest({ profileId = '', messages = [], maxTokens 
 }
 
 /**
+ * Calls a System One `/api/v1/decisions` (or compatible `/v1/decisions`) endpoint.
+ */
+export async function sendDecisionsRequest({
+    endpointUrl = 'https://openrouter.ai/api/v1/decisions',
+    apiKey = '',
+    model = 'liquid/d1.2',
+    state = '',
+    questions = {},
+    sessionId = '',
+    signal = null,
+    timeoutMs = 8000,
+} = {}) {
+    if (signal?.aborted) {
+        throw new DOMException('GameFramework decisions job aborted.', 'AbortError');
+    }
+    const url = String(endpointUrl || 'https://openrouter.ai/api/v1/decisions').trim();
+    const headers = { 'Content-Type': 'application/json' };
+    if (String(apiKey || '').trim()) {
+        headers.Authorization = `Bearer ${String(apiKey).trim()}`;
+    }
+
+    const abort = new AbortController();
+    let timer = null;
+    const onParentAbort = () => abort.abort(signal.reason);
+    if (signal) signal.addEventListener('abort', onParentAbort, { once: true });
+    if (timeoutMs > 0) {
+        timer = setTimeout(() => abort.abort(new Error(`Decisions API timed out after ${timeoutMs}ms`)), Math.max(500, Number(timeoutMs)));
+    }
+
+    try {
+        const body = {
+            model: String(model || 'liquid/d1.2').trim() || 'liquid/d1.2',
+            state: state === undefined || state === null ? '' : state,
+            questions: questions && typeof questions === 'object' ? questions : {},
+        };
+        if (sessionId) body.session_id = String(sessionId).slice(0, 256);
+
+        const res = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: abort.signal,
+        });
+        if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            const err = new Error(`Decisions API error (${res.status}): ${errText.slice(0, 300) || res.statusText}`);
+            err.status = res.status;
+            throw err;
+        }
+        return await res.json();
+    } finally {
+        if (timer) clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onParentAbort);
+    }
+}
+
+/**
+ * Discovers available System One Decisions models from the configured endpoint's /models route.
+ */
+export async function discoverDecisionModels({
+    endpointUrl = 'https://openrouter.ai/api/v1/decisions',
+    apiKey = '',
+    timeoutMs = 8000,
+} = {}) {
+    try {
+        const rawUrl = String(endpointUrl || 'https://openrouter.ai/api/v1/decisions').trim();
+        const modelsUrl = /\/decisions\/?$/i.test(rawUrl)
+            ? rawUrl.replace(/\/decisions\/?$/i, '/models?output_modalities=decisions')
+            : `${rawUrl.replace(/\/+$/, '')}/models?output_modalities=decisions`;
+        const headers = {};
+        if (String(apiKey || '').trim()) {
+            headers.Authorization = `Bearer ${String(apiKey).trim()}`;
+        }
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), Math.max(1000, Number(timeoutMs) || 8000));
+        try {
+            const res = await fetch(modelsUrl, { method: 'GET', headers, signal: abort.signal });
+            if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, models: [] };
+            const json = await res.json();
+            const list = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
+            const models = list
+                .filter(m => m && (m.id || m.slug))
+                .map(m => ({
+                    id: String(m.id || m.slug),
+                    name: String(m.name || m.id || m.slug),
+                    description: String(m.description || '').slice(0, 140),
+                }));
+            return { ok: true, models };
+        } finally {
+            clearTimeout(timer);
+        }
+    } catch (err) {
+        return { ok: false, error: String(err?.message || err), models: [] };
+    }
+}
+
+/**
  * Lists SillyTavern character cards (preserving exact avatar filename for lazy hydration).
  */
 export function listCharacterCards() {

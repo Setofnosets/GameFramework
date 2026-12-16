@@ -11,7 +11,7 @@ import {
     applyBlueprintToConfig,
 } from '../core/config/blueprints.js';
 import { TIME_FORMATS } from '../core/time/clock.js';
-import { CYOA_SLOT_TYPES } from '../core/prompt/cyoa.js';
+import { CYOA_SLOT_TYPES, STARTER_CYOA_CONTEXT_SLOTS } from '../core/prompt/cyoa.js';
 import { STORY_CONFIG_PRESETS, STORY_CONFIG_FIELDS, WRITING_STYLES, scanChatSlop, addCustomBannedPhrase, removeCustomBannedPhrase } from '../modules/writing-craft.js';
 import { RULESET_PACKS } from '../core/rulesets/rulesets.js';
 import { detectScriptCollisions, importScriptJson, exportScriptJson, setScriptEnabled } from '../core/scripting/script-schema.js';
@@ -22,7 +22,17 @@ import { openPromptLogModal, openWorldStateEditor, openBondsEditor, openNotebook
 import { openCharacterCreatorModal, openCartridgeModal } from './character-creator-modal.js';
 import { openCharacterLibraryModal } from './character-library-modal.js';
 import { listSelectableCharacterCards } from '../host/class-grounding.js';
-import { listConnectionProfiles, getContext } from '../host/st.js';
+import { listConnectionProfiles, discoverDecisionModels, getContext } from '../host/st.js';
+import {
+    BUILT_IN_DECISIONS,
+    BRANCH_TONE_PRESETS,
+    BRANCH_CONSEQUENCE_FOCUSES,
+    applyBranchTonePreset,
+    mergeDecisionsConfig,
+    normalizeCustomDecisionWatcher,
+    isCyoaSlotPinned,
+} from '../core/decisions/decisions.js';
+import { resolveAllTrackers } from '../modules/custom-trackers.js';
 import {
     updateScopedConfig,
     getTabScope,
@@ -187,6 +197,152 @@ export function createSettingsModalController(runtime) {
                 `<option value="${esc(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${esc(p.name)} (${esc(p.api || 'auto')})</option>`
             ).join('');
             const ov = cfg.workers?.overrides || {};
+            const dCfg = mergeDecisionsConfig(cfg.decisions);
+            const dt = dCfg.tasks;
+            const customList = (dCfg.customList || []).map((w, i) => normalizeCustomDecisionWatcher(w, i));
+            const allTrackers = resolveAllTrackers(runtime.store?.getState?.('customTrackers') || {}, cfg);
+            const telemetry = runtime.decisions?.getLastTelemetry?.() || {};
+
+            const policyThreshold = (taskId, label, extraHtml = '') => {
+                const def = BUILT_IN_DECISIONS[taskId];
+                const t = dt[taskId] || {};
+                const hasThresh = typeof t.threshold === 'number' || taskId === 'scriptTriggers';
+                const threshVal = taskId === 'scriptTriggers' ? (t.defaultThreshold ?? 0.65) : (t.threshold ?? 0.6);
+                const threshKey = taskId === 'scriptTriggers' ? 'defaultThreshold' : 'threshold';
+                return `
+                    <div class="gf-card" style="padding:8px 10px;margin-bottom:6px;">
+                        <div class="gf-card-title" style="gap:8px;flex-wrap:wrap;">
+                            <label class="gf-toggle-row" style="margin:0;flex:1;">
+                                <input type="checkbox" class="gf-dec-task-en" data-task="${taskId}" ${t.enabled !== false ? 'checked' : ''} />
+                                <strong>${esc(label || def?.label || taskId)}</strong>
+                                <span class="gf-badge">${esc(def?.phase || '')}</span>
+                            </label>
+                            ${hasThresh ? `
+                                <label class="gf-muted-sm" style="display:flex;align-items:center;gap:4px;">
+                                    Threshold
+                                    <input type="number" class="gf-input gf-dec-task-prop" data-task="${taskId}" data-prop="${threshKey}" min="0.05" max="0.99" step="0.05" value="${threshVal}" style="width:70px;" />
+                                </label>
+                            ` : ''}
+                        </div>
+                        <div class="gf-muted-sm" style="margin:2px 0 6px;">${esc(def?.description || '')}</div>
+                        ${extraHtml}
+                        ${typeof t.instructions === 'string' ? `
+                            <details class="gf-details" style="margin-top:4px;">
+                                <summary class="gf-muted-sm">Edit Decision Prompt Instructions</summary>
+                                <textarea class="gf-input gf-dec-task-prop" data-task="${taskId}" data-prop="instructions" rows="2" style="margin-top:4px;width:100%;">${esc(t.instructions)}</textarea>
+                            </details>
+                        ` : ''}
+                    </div>
+                `;
+            };
+
+            const activePreset = dt.branchResolution.tonePreset || 'grounded';
+            const branchExtra = `
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Tone &amp; Pacing Preset</label>
+                    <div class="gf-chips" style="flex-wrap:wrap;gap:4px;">
+                        ${Object.values(BRANCH_TONE_PRESETS).map(p => `<button type="button" class="gf-btn-xs gf-dec-branch-preset ${activePreset === p.id ? 'gf-btn-primary' : ''}" data-branch-preset="${p.id}" title="${esc(p.description)}">${esc(p.label)}</button>`).join('')}
+                    </div>
+                    <div class="gf-muted-sm" style="margin-top:3px;">${esc(BRANCH_TONE_PRESETS[activePreset]?.description || 'Custom manual tuning')}</div>
+                </div>
+                <div class="gf-form-grid" style="margin-top:6px;">
+                    <div class="gf-form-row">
+                        <label>Branch Resolution Style</label>
+                        <select class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="resolutionStyle">
+                            <option value="weighted_roll" ${dt.branchResolution.resolutionStyle === 'weighted_roll' ? 'selected' : ''}>Calibrated Probability Roll (Weighted RNG)</option>
+                            <option value="argmax" ${dt.branchResolution.resolutionStyle === 'argmax' ? 'selected' : ''}>Strict Most-Plausible (Argmax)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Tool Coexistence</label>
+                        <select class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="engineCoexistence">
+                            <option value="hybrid" ${dt.branchResolution.engineCoexistence === 'hybrid' ? 'selected' : ''}>Hybrid (RollTheDice + ResolveNarrativeBranch)</option>
+                            <option value="decisions_only" ${dt.branchResolution.engineCoexistence === 'decisions_only' ? 'selected' : ''}>Decisions Only (ResolveNarrativeBranch)</option>
+                            <option value="dice_only" ${dt.branchResolution.engineCoexistence === 'dice_only' ? 'selected' : ''}>Dice Only (RollTheDice)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Trigger Frequency</label>
+                        <select class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="triggerFrequency">
+                            <option value="inherit" ${(dt.branchResolution.triggerFrequency || 'inherit') === 'inherit' ? 'selected' : ''}>Inherit from Dice Strictness (Decisions-Only defaults to Dramatic)</option>
+                            <option value="dramatic" ${dt.branchResolution.triggerFrequency === 'dramatic' ? 'selected' : ''}>Dramatic Moments Only (even if Dice is Off)</option>
+                            <option value="full" ${dt.branchResolution.triggerFrequency === 'full' ? 'selected' : ''}>Full Resolution / All Uncertain Actions (even if Dice is Off)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Target Branch Count (2-5)</label>
+                        <input type="number" class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="targetBranchCount" min="2" max="5" step="1" value="${dt.branchResolution.targetBranchCount ?? 3}" />
+                    </div>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Difficulty / Drama Bias (<span id="gf-dec-bias-val">${dt.branchResolution.bias ?? 0}</span>: -2 Heroic ← 0 Neutral → +2 Gritty/Dramatic)</label>
+                    <input id="gf-dec-branch-bias" type="range" min="-2" max="2" step="0.25" value="${dt.branchResolution.bias ?? 0}" />
+                </div>
+                <div class="gf-form-row" style="margin-top:4px;">
+                    <label>Randomness / Temperature (<span id="gf-dec-temp-val">${dt.branchResolution.temperature ?? 1.0}</span>: 0.4 Deterministic ← 1.0 Calibrated → 2.0 Chaotic)</label>
+                    <input id="gf-dec-branch-temp" type="range" min="0.4" max="2.0" step="0.05" value="${dt.branchResolution.temperature ?? 1.0}" />
+                    ${dt.branchResolution.resolutionStyle === 'argmax' ? `<div class="gf-muted-sm">Argmax ignores Temperature — switch to Weighted RNG to use upsets</div>` : ''}
+                </div>
+                <div class="gf-form-row" style="margin-top:4px;">
+                    <label>Fail-Forward Boost (<span id="gf-dec-ff-val">${dt.branchResolution.failForwardBoost ?? 0}</span>: boosts Mixed / Complication over dead-end Failure)</label>
+                    <input id="gf-dec-branch-ff" type="range" min="0" max="1" step="0.05" value="${dt.branchResolution.failForwardBoost ?? 0}" />
+                </div>
+                <div class="gf-form-grid" style="margin-top:6px;">
+                    <label class="gf-toggle-row" style="margin:0;"><input type="checkbox" class="gf-dec-task-bool" data-task="branchResolution" data-prop="enforceTierSpread" ${dt.branchResolution.enforceTierSpread !== false ? 'checked' : ''} /><span>Enforce Tier Spread Guardrail</span></label>
+                    <label class="gf-toggle-row" style="margin:0;"><input id="gf-dec-branch-momentum" type="checkbox" ${dt.branchResolution.pacingMomentum ? 'checked' : ''} /><span>Pacing Momentum (Streak Balancer)</span></label>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Consequence Focus (Narrator Proposals)</label>
+                    <div class="gf-chips" style="flex-wrap:wrap;gap:8px;">
+                        ${Object.values(BRANCH_CONSEQUENCE_FOCUSES).map(f => `
+                            <label class="gf-toggle-row" style="margin:0;" title="${esc(f.promptHint)}">
+                                <input type="checkbox" class="gf-dec-branch-focus" value="${f.id}" ${(dt.branchResolution.consequenceFocuses || []).includes(f.id) ? 'checked' : ''} />
+                                <span>${esc(f.label)}</span>
+                            </label>
+                        `).join('')}
+                    </div>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Proposal Guidance (Narrator)</label>
+                    <textarea class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="proposalGuidance" rows="2" placeholder="Optional guidance for how the Narrator frames outcome branches...">${esc(dt.branchResolution.proposalGuidance || '')}</textarea>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>House Rules / Steering Notes (Decision Engine)</label>
+                    <textarea class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="steeringNotes" rows="2" placeholder="Optional house rules or weighting notes for the Decision model...">${esc(dt.branchResolution.steeringNotes || '')}</textarea>
+                </div>
+            `;
+
+            const combatDetExtra = `
+                <div class="gf-form-grid" style="margin-top:4px;">
+                    <div class="gf-form-row">
+                        <label>Post-Turn Board Action</label>
+                        <select class="gf-input gf-dec-task-prop" data-task="combatDetection" data-prop="postTurnAction">
+                            <option value="auto_launch" ${dt.combatDetection.postTurnAction === 'auto_launch' ? 'selected' : ''}>Auto-Launch Combat Board</option>
+                            <option value="confirm_toast" ${dt.combatDetection.postTurnAction === 'confirm_toast' ? 'selected' : ''}>Show 1-Click Confirm Toast</option>
+                            <option value="off" ${dt.combatDetection.postTurnAction === 'off' ? 'selected' : ''}>Off (Post-Turn Disabled)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row" style="display:flex;flex-direction:column;gap:4px;justify-content:center;">
+                        <label class="gf-toggle-row" style="margin:0;"><input type="checkbox" class="gf-dec-task-bool" data-task="combatDetection" data-prop="preTurnNudge" ${dt.combatDetection.preTurnNudge !== false ? 'checked' : ''} /><span>Pre-Turn Prompt Nudge</span></label>
+                        <label class="gf-toggle-row" style="margin:0;"><input type="checkbox" class="gf-dec-task-bool" data-task="combatDetection" data-prop="midTurnGate" ${dt.combatDetection.midTurnGate !== false ? 'checked' : ''} /><span>Mid-Turn Tool-Call Gate</span></label>
+                    </div>
+                </div>
+            `;
+
+            const loreExtra = `
+                <div class="gf-form-row" style="margin-top:4px;">
+                    <label>Max Lorebook Candidates Scored Per Turn</label>
+                    <input type="number" class="gf-input gf-dec-task-prop" data-task="lorebookActivation" data-prop="maxCandidates" min="4" max="60" value="${dt.lorebookActivation.maxCandidates ?? 24}" />
+                </div>
+            `;
+
+            const castExtra = `
+                <div class="gf-form-row" style="margin-top:4px;">
+                    <label>Max Auto-Cast NPC Candidates Scored Per Turn</label>
+                    <input type="number" class="gf-input gf-dec-task-prop" data-task="npcCasting" data-prop="maxCandidates" min="4" max="40" value="${dt.npcCasting.maxCandidates ?? 20}" />
+                </div>
+            `;
+
             body.innerHTML = `
                 <div class="gf-form-row">
                     <label>Default Fast Clerk Connection Profile</label>
@@ -219,7 +375,136 @@ export function createSettingsModalController(runtime) {
                     <input id="gf-clerk-autorun" type="checkbox" ${cfg.workers?.autoRunClerk !== false ? 'checked' : ''} />
                     <span>Automatically run batched Clerk after every assistant reply</span>
                 </label>
+
+                <hr style="border:none;border-top:1px solid var(--gf-border);margin:14px 0;" />
+                <div class="gf-section-label">Decisions Connection (<code>POST /api/v1/decisions</code>)</div>
+                <label class="gf-toggle-row">
+                    <input id="gf-dec-enable" type="checkbox" ${dCfg.enabled ? 'checked' : ''} />
+                    <span><strong>Enable Decisions API Engine</strong> (fast single-pass typed judgments, probabilities &amp; gating)</span>
+                </label>
+                ${telemetry.lastTransport ? `<div class="gf-muted-sm" style="margin-bottom:6px;">Last call: ${esc(telemetry.lastTransport)} (${telemetry.lastLatencyMs || 0}ms)${telemetry.lastError ? ` · Last error: ${esc(telemetry.lastError)}` : ''}</div>` : ''}
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Connection Transport Mode</label>
+                        <select id="gf-dec-mode" class="gf-input">
+                            <option value="hybrid" ${dCfg.mode === 'hybrid' ? 'selected' : ''}>Hybrid: Direct /v1/decisions + ST Profile Fallback</option>
+                            <option value="direct" ${dCfg.mode === 'direct' ? 'selected' : ''}>Direct /v1/decisions Endpoint Only</option>
+                            <option value="profile" ${dCfg.mode === 'profile' ? 'selected' : ''}>ST Connection Profile Emulation Only</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Fallback ST Connection Profile</label>
+                        <select id="gf-dec-fb-profile" class="gf-input">${makeOpts(dCfg.fallbackProfileId || '')}</select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Decisions Endpoint URL</label>
+                        <input id="gf-dec-url" class="gf-input" placeholder="https://openrouter.ai/api/v1/decisions" value="${esc(dCfg.endpointUrl || '')}" />
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Bearer API Key (optional for local SGLang/vLLM)</label>
+                        <input id="gf-dec-key" type="password" class="gf-input" placeholder="sk-or-..." value="${esc(dCfg.apiKey || '')}" />
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Decisions Model Slug</label>
+                        <input id="gf-dec-model" class="gf-input" list="gf-dec-model-list" placeholder="liquid/d1.2" value="${esc(dCfg.model || 'liquid/d1.2')}" />
+                        <datalist id="gf-dec-model-list">
+                            <option value="liquid/d1.2"></option>
+                            <option value="typesafe/jev-1.14"></option>
+                            <option value="cloudflare/clef-flash"></option>
+                            <option value="inception/mercury-decide"></option>
+                            <option value="google/gemini-decision-2"></option>
+                        </datalist>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Request Timeout (ms)</label>
+                        <input id="gf-dec-timeout" type="number" class="gf-input" min="1000" max="30000" value="${dCfg.timeoutMs || 8000}" />
+                    </div>
+                </div>
+                <div class="gf-chips" style="margin-bottom:10px;">
+                    <button type="button" id="gf-dec-test" class="gf-btn-xs gf-btn-primary"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Test Decisions Connection</button>
+                    <button type="button" id="gf-dec-discover" class="gf-btn-xs"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Discover Models</button>
+                    <span id="gf-dec-test-out" class="gf-muted-sm"></span>
+                </div>
+
+                <div class="gf-section-label">Built-In Decisions Policy Table</div>
+                <div id="gf-dec-policy-list">
+                    ${policyThreshold('branchResolution', BUILT_IN_DECISIONS.branchResolution.label, branchExtra)}
+                    ${policyThreshold('lorebookActivation', BUILT_IN_DECISIONS.lorebookActivation.label, loreExtra)}
+                    ${policyThreshold('lorebookChronicleGate', BUILT_IN_DECISIONS.lorebookChronicleGate.label)}
+                    ${policyThreshold('cyoaTuning', BUILT_IN_DECISIONS.cyoaTuning.label)}
+                    ${policyThreshold('combatDetection', BUILT_IN_DECISIONS.combatDetection.label, combatDetExtra)}
+                    ${policyThreshold('npcCasting', BUILT_IN_DECISIONS.npcCasting.label, castExtra)}
+                    ${policyThreshold('clerkGatekeeper', BUILT_IN_DECISIONS.clerkGatekeeper.label)}
+                    ${policyThreshold('combatAi', BUILT_IN_DECISIONS.combatAi.label)}
+                    ${policyThreshold('scriptTriggers', BUILT_IN_DECISIONS.scriptTriggers.label)}
+                </div>
+
+                <div class="gf-section-label">Custom Decisions List (${customList.length})</div>
+                <div class="gf-muted-sm" style="margin-bottom:6px;">Define custom predicates or classifiers evaluated each turn to inject prompt directives, update Custom Trackers, or expose signals to Card Scripts (<code>hostState.decisions</code>).</div>
+                <div id="gf-dec-custom-list">
+                    ${customList.map((w, idx) => `
+                        <div class="gf-card" style="padding:8px 10px;margin-bottom:6px;" data-cidx="${idx}">
+                            <div class="gf-form-inline" style="margin-bottom:6px;">
+                                <input type="checkbox" class="gf-dec-cw-en" data-cidx="${idx}" ${w.enabled ? 'checked' : ''} title="Enable watcher" />
+                                <input class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="name" placeholder="Watcher Name" value="${esc(w.name)}" style="flex:1;min-width:120px;" />
+                                <select class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="phase" style="width:110px;">
+                                    <option value="pre_turn" ${w.phase === 'pre_turn' ? 'selected' : ''}>Pre-Turn</option>
+                                    <option value="post_turn" ${w.phase === 'post_turn' ? 'selected' : ''}>Post-Turn</option>
+                                </select>
+                                <select class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="type" style="width:90px;">
+                                    <option value="noul" ${w.type === 'noul' ? 'selected' : ''}>noul</option>
+                                    <option value="choice" ${w.type === 'choice' ? 'selected' : ''}>choice</option>
+                                    <option value="score" ${w.type === 'score' ? 'selected' : ''}>score</option>
+                                </select>
+                                <input type="number" class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="threshold" min="0.05" max="0.99" step="0.05" value="${w.threshold}" title="Threshold" style="width:68px;" />
+                                <button type="button" class="gf-btn-xs gf-dec-cw-del" data-cidx="${idx}" title="Delete watcher"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                            </div>
+                            <div class="gf-form-row" style="margin-bottom:6px;">
+                                <textarea class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="instructions" rows="2" placeholder="Decision question (e.g. Did the PC break their sacred oath or reveal their secret identity?)">${esc(w.instructions)}</textarea>
+                            </div>
+                            <div class="gf-form-grid">
+                                <div class="gf-form-row">
+                                    <label>When Triggered Effect</label>
+                                    <select class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="effectType">
+                                        <option value="prompt_directive" ${w.effectType === 'prompt_directive' ? 'selected' : ''}>Inject Prompt Directive</option>
+                                        <option value="tracker_update" ${w.effectType === 'tracker_update' ? 'selected' : ''}>Update Custom Tracker</option>
+                                        <option value="script_only" ${w.effectType === 'script_only' ? 'selected' : ''}>Script / EventPack Signal Only (id: ${esc(w.id)})</option>
+                                    </select>
+                                </div>
+                                ${w.effectType === 'prompt_directive' ? `
+                                    <div class="gf-form-row">
+                                        <label>Prompt Directive Text</label>
+                                        <input class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="directiveText" placeholder="Instruction injected into Dynamic Zone..." value="${esc(w.directiveText || '')}" />
+                                    </div>
+                                ` : w.effectType === 'tracker_update' ? `
+                                    <div class="gf-form-row">
+                                        <label>Target Tracker / Field / Op / Value</label>
+                                        <div class="gf-form-inline">
+                                            <select class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="trackerId">
+                                                <option value="">(Select Tracker)</option>
+                                                ${allTrackers.map(tr => `<option value="${esc(tr.id)}" ${w.trackerId === tr.id ? 'selected' : ''}>${esc(tr.name)} (${esc(tr.id)})</option>`).join('')}
+                                            </select>
+                                            <input class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="trackerField" placeholder="fieldId" value="${esc(w.trackerField || '')}" style="width:90px;" />
+                                            <select class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="trackerOp" style="width:72px;">
+                                                <option value="set" ${w.trackerOp === 'set' ? 'selected' : ''}>Set</option>
+                                                <option value="add" ${w.trackerOp === 'add' ? 'selected' : ''}>Add</option>
+                                            </select>
+                                            <input class="gf-input gf-dec-cw-prop" data-cidx="${idx}" data-prop="trackerValue" placeholder="value" value="${esc(w.trackerValue || '')}" style="width:80px;" />
+                                        </div>
+                                    </div>
+                                ` : `<div class="gf-form-row"><label>Script Key</label><input class="gf-input" readonly value="hostState.decisions.${esc(w.id)}" /></div>`}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+                <button type="button" id="gf-dec-add-custom" class="gf-btn">+ Add Decision Watcher</button>
             `;
+
+            const mutateDec = (fn) => mutate('workers', t => {
+                t.decisions = mergeDecisionsConfig(t.decisions);
+                fn(t.decisions);
+            });
+
             body.querySelector('#gf-clerk-profile').addEventListener('change', (e) => mutate('workers', t => { t.workers.defaultClerkProfileId = e.target.value; }));
             body.querySelectorAll('.gf-w-ov').forEach(sel => sel.addEventListener('change', () => mutate('workers', t => {
                 t.workers.overrides = { ...(t.workers.overrides || {}), [sel.dataset.k]: sel.value };
@@ -228,12 +513,116 @@ export function createSettingsModalController(runtime) {
                 const out = body.querySelector('#gf-test-worker-out');
                 out.textContent = 'Testing...';
                 const res = await runtime.clerk.testWorkerConnection(cfg.workers?.defaultClerkProfileId || '');
-                out.textContent = res.ok ? `✓ Connected (${res.latencyMs || 0}ms)` : `✗ ${res.error || 'Failed'}`;
+                out.textContent = res.ok ? `✓ ${res.message || `Connected (${res.ms || 0}ms)`}` : `✗ ${res.message || res.error || 'Failed'}`;
             });
             body.querySelector('#gf-open-plog').addEventListener('click', () => openPromptLogModal(runtime));
             body.querySelector('#gf-clerk-maxtok').addEventListener('change', (e) => mutate('workers', t => { t.workers.maxTokens = Number(e.target.value) || 4000; }));
             body.querySelector('#gf-clerk-timeout').addEventListener('change', (e) => mutate('workers', t => { t.workers.sendGuardTimeoutMs = Number(e.target.value) || 30000; }));
             body.querySelector('#gf-clerk-autorun').addEventListener('change', (e) => mutate('workers', t => { t.workers.autoRunClerk = e.target.checked; }));
+
+            // Decisions Connection bindings
+            body.querySelector('#gf-dec-enable')?.addEventListener('change', (e) => mutateDec(d => { d.enabled = e.target.checked; }));
+            body.querySelector('#gf-dec-mode')?.addEventListener('change', (e) => mutateDec(d => { d.mode = e.target.value; }));
+            body.querySelector('#gf-dec-fb-profile')?.addEventListener('change', (e) => mutateDec(d => { d.fallbackProfileId = e.target.value; }));
+            body.querySelector('#gf-dec-url')?.addEventListener('change', (e) => mutateDec(d => { d.endpointUrl = e.target.value.trim(); }));
+            body.querySelector('#gf-dec-key')?.addEventListener('change', (e) => mutateDec(d => { d.apiKey = e.target.value.trim(); }));
+            body.querySelector('#gf-dec-model')?.addEventListener('change', (e) => mutateDec(d => { d.model = e.target.value.trim() || 'liquid/d1.2'; }));
+            body.querySelector('#gf-dec-timeout')?.addEventListener('change', (e) => mutateDec(d => { d.timeoutMs = Number(e.target.value) || 8000; }));
+
+            body.querySelector('#gf-dec-test')?.addEventListener('click', async () => {
+                const out = body.querySelector('#gf-dec-test-out');
+                out.textContent = 'Testing...';
+                const res = await runtime.decisions.testDecisionsConnection(runtime.getConfig().decisions);
+                out.textContent = res.ok ? `✓ ${res.message}` : `✗ ${res.message || 'Failed'}`;
+            });
+
+            body.querySelector('#gf-dec-discover')?.addEventListener('click', async () => {
+                const out = body.querySelector('#gf-dec-test-out');
+                const cur = mergeDecisionsConfig(runtime.getConfig().decisions);
+                out.textContent = 'Discovering decision models...';
+                const res = await discoverDecisionModels({ endpointUrl: cur.endpointUrl, apiKey: cur.apiKey, timeoutMs: cur.timeoutMs });
+                if (!res.ok || !res.models.length) {
+                    out.textContent = `✗ ${res.error || 'No models returned'}`;
+                    return;
+                }
+                const dl = body.querySelector('#gf-dec-model-list');
+                if (dl) {
+                    dl.innerHTML = res.models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+                }
+                out.textContent = `✓ Found ${res.models.length} decision model(s) in dropdown list`;
+            });
+
+            // Built-in Policy Table bindings
+            body.querySelectorAll('.gf-dec-task-en').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
+                d.tasks[cb.dataset.task].enabled = cb.checked;
+            })));
+            body.querySelectorAll('.gf-dec-task-bool').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
+                d.tasks[cb.dataset.task][cb.dataset.prop] = cb.checked;
+            })));
+            body.querySelectorAll('.gf-dec-task-prop').forEach(el => el.addEventListener('change', () => mutateDec(d => {
+                const rawVal = el.type === 'number' ? Number(el.value) : el.value;
+                d.tasks[el.dataset.task][el.dataset.prop] = rawVal;
+            })));
+            body.querySelectorAll('.gf-dec-branch-preset').forEach(btn => btn.addEventListener('click', () => mutateDec(d => {
+                d.tasks.branchResolution = applyBranchTonePreset(d.tasks.branchResolution, btn.dataset.branchPreset);
+            })));
+            body.querySelector('#gf-dec-branch-bias')?.addEventListener('input', (e) => {
+                const v = Number(e.target.value) || 0;
+                const lbl = body.querySelector('#gf-dec-bias-val');
+                if (lbl) lbl.textContent = String(v);
+            });
+            body.querySelector('#gf-dec-branch-bias')?.addEventListener('change', (e) => mutateDec(d => {
+                d.tasks.branchResolution.bias = Number(e.target.value) || 0;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelector('#gf-dec-branch-temp')?.addEventListener('input', (e) => {
+                const n = Number(e.target.value);
+                const v = Number.isFinite(n) ? n : 1.0;
+                const lbl = body.querySelector('#gf-dec-temp-val');
+                if (lbl) lbl.textContent = String(v);
+            });
+            body.querySelector('#gf-dec-branch-temp')?.addEventListener('change', (e) => mutateDec(d => {
+                const n = Number(e.target.value);
+                d.tasks.branchResolution.temperature = Number.isFinite(n) ? n : 1.0;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelector('#gf-dec-branch-ff')?.addEventListener('input', (e) => {
+                const v = Number(e.target.value) || 0;
+                const lbl = body.querySelector('#gf-dec-ff-val');
+                if (lbl) lbl.textContent = String(v);
+            });
+            body.querySelector('#gf-dec-branch-ff')?.addEventListener('change', (e) => mutateDec(d => {
+                d.tasks.branchResolution.failForwardBoost = Number(e.target.value) || 0;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelector('#gf-dec-branch-momentum')?.addEventListener('change', (e) => mutateDec(d => {
+                d.tasks.branchResolution.pacingMomentum = e.target.checked;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelectorAll('.gf-dec-branch-focus').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
+                d.tasks.branchResolution.consequenceFocuses = Array.from(body.querySelectorAll('.gf-dec-branch-focus:checked')).map(el => el.value);
+            })));
+
+            // Custom Decisions List bindings
+            body.querySelector('#gf-dec-add-custom')?.addEventListener('click', () => mutateDec(d => {
+                const idx = (d.customList || []).length + 1;
+                d.customList = [...(d.customList || []), normalizeCustomDecisionWatcher({ name: `Custom Watcher ${idx}` }, idx - 1)];
+            }));
+            body.querySelectorAll('.gf-dec-cw-del').forEach(btn => btn.addEventListener('click', () => mutateDec(d => {
+                d.customList.splice(Number(btn.dataset.cidx), 1);
+            })));
+            body.querySelectorAll('.gf-dec-cw-en').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
+                const i = Number(cb.dataset.cidx);
+                d.customList[i] = normalizeCustomDecisionWatcher({ ...d.customList[i], enabled: cb.checked }, i);
+            })));
+            body.querySelectorAll('.gf-dec-cw-prop').forEach(el => el.addEventListener('change', () => mutateDec(d => {
+                const i = Number(el.dataset.cidx);
+                const prop = el.dataset.prop;
+                const val = el.type === 'number' ? Number(el.value) : el.value;
+                const next = { ...d.customList[i], [prop]: val };
+                if (prop === 'name') delete next.id;
+                d.customList[i] = normalizeCustomDecisionWatcher(next, i);
+            })));
             return;
         }
 
@@ -458,30 +847,78 @@ export function createSettingsModalController(runtime) {
         // ── 6. CYOA ─────────────────────────────────────────────────────────
         if (activeTab === 'cyoa') {
             const slots = cfg.cyoa?.slots || [];
+            const dCfg = mergeDecisionsConfig(cfg.decisions);
+            const targetCount = cfg.cyoa?.targetCount ?? dCfg.tasks?.cyoaTuning?.targetCount ?? 4;
             body.innerHTML = `
-                <div class="gf-form-row">
-                    <label>Keep inline &lt;choices&gt; in prompt history for last N turns</label>
-                    <input id="gf-cyoa-keep" type="number" class="gf-input" min="0" max="20" value="${cfg.cyoa?.keepLastTurns ?? 4}" />
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Keep inline &lt;choices&gt; in prompt history for last N turns</label>
+                        <input id="gf-cyoa-keep" type="number" class="gf-input" min="0" max="20" value="${cfg.cyoa?.keepLastTurns ?? 4}" />
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Target Active Choices Per Turn (Pinned + Decision-Triggered)</label>
+                        <input id="gf-cyoa-target" type="number" class="gf-input" min="1" max="10" value="${targetCount}" />
+                    </div>
                 </div>
-                <div class="gf-section-label">Choice Slots (${slots.length})</div>
+                <div class="gf-muted-sm" style="margin-bottom:8px;">
+                    ${dCfg.enabled && dCfg.tasks?.cyoaTuning?.enabled
+                        ? 'Decisions CYOA Tuning is ON: <strong>Always Pinned</strong> slots always appear; remaining slots up to Target Active Choices are filled by the highest-scoring <strong>Decision-Triggered</strong> slots.'
+                        : 'Enable Decisions API Engine &amp; Context-Aware CYOA Tuning in <em>Workers &amp; Connections</em> to dynamically filter Decision-Triggered slots per turn.'}
+                </div>
+                <div class="gf-section-label">Choice Slot Pool (${slots.length})</div>
                 <div id="gf-cyoa-slots">
-                    ${slots.map((s, i) => `
-                        <div class="gf-form-inline">
-                            <select class="gf-input" data-slot-type="${i}">
-                                ${CYOA_SLOT_TYPES.map(t => `<option value="${t.id}" ${s.type === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
-                            </select>
-                            <input class="gf-input" data-slot-label="${i}" value="${esc(s.label || '')}" />
-                            <button type="button" class="gf-btn-xs" data-slot-del="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-                        </div>
-                    `).join('')}
+                    ${slots.map((s, i) => {
+                        const pinned = isCyoaSlotPinned(s);
+                        return `
+                            <div class="gf-card" style="padding:6px 8px;margin-bottom:6px;">
+                                <div class="gf-form-inline">
+                                    <select class="gf-input" data-slot-type="${i}">
+                                        ${CYOA_SLOT_TYPES.map(t => `<option value="${t.id}" ${s.type === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
+                                    </select>
+                                    <input class="gf-input" data-slot-label="${i}" value="${esc(s.label || '')}" style="flex:1;min-width:120px;" />
+                                    <select class="gf-input" data-slot-mode="${i}" style="width:155px;" title="Whether this slot always appears or is activated by the Decision model">
+                                        <option value="pinned" ${pinned ? 'selected' : ''}>Always Pinned</option>
+                                        <option value="decision" ${!pinned ? 'selected' : ''}>Decision-Triggered</option>
+                                    </select>
+                                    <button type="button" class="gf-btn-xs" data-slot-del="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                                </div>
+                                ${!pinned ? `
+                                    <div style="margin-top:4px;">
+                                        <input class="gf-input" data-slot-trigger="${i}" placeholder="Decision condition (e.g. Stealth, lying, combat danger, romance...)" value="${esc(s.trigger || '')}" style="width:100%;" />
+                                    </div>
+                                ` : ''}
+                            </div>
+                        `;
+                    }).join('')}
                 </div>
-                <button type="button" id="gf-cyoa-add" class="gf-btn">+ Add Choice Slot</button>
+                <div class="gf-chips">
+                    <button type="button" id="gf-cyoa-add" class="gf-btn">+ Add Choice Slot</button>
+                    <button type="button" id="gf-cyoa-add-starter" class="gf-btn">+ Add Context-Triggered Starter Slots</button>
+                </div>
             `;
             body.querySelector('#gf-cyoa-keep').addEventListener('change', e => mutate('cyoa', t => { t.cyoa.keepLastTurns = Number(e.target.value) || 4; }));
+            body.querySelector('#gf-cyoa-target').addEventListener('change', e => mutate('cyoa', t => { t.cyoa.targetCount = Math.max(1, Math.min(10, Number(e.target.value) || 4)); }));
             body.querySelectorAll('[data-slot-type]').forEach(sel => sel.addEventListener('change', () => mutate('cyoa', t => { t.cyoa.slots[Number(sel.dataset.slotType)].type = sel.value; })));
             body.querySelectorAll('[data-slot-label]').forEach(inp => inp.addEventListener('change', () => mutate('cyoa', t => { t.cyoa.slots[Number(inp.dataset.slotLabel)].label = inp.value; })));
+            body.querySelectorAll('[data-slot-mode]').forEach(sel => sel.addEventListener('change', () => mutate('cyoa', t => {
+                const idx = Number(sel.dataset.slotMode);
+                const slot = t.cyoa.slots[idx];
+                slot.mode = sel.value;
+                slot.pinned = sel.value !== 'decision';
+            })));
+            body.querySelectorAll('[data-slot-trigger]').forEach(inp => inp.addEventListener('change', () => mutate('cyoa', t => {
+                t.cyoa.slots[Number(inp.dataset.slotTrigger)].trigger = inp.value;
+            })));
             body.querySelectorAll('[data-slot-del]').forEach(btn => btn.addEventListener('click', () => mutate('cyoa', t => { t.cyoa.slots.splice(Number(btn.dataset.slotDel), 1); })));
-            body.querySelector('#gf-cyoa-add').addEventListener('click', () => mutate('cyoa', t => { t.cyoa.slots.push({ type: 'NORMAL', label: 'New Option' }); }));
+            body.querySelector('#gf-cyoa-add').addEventListener('click', () => mutate('cyoa', t => { t.cyoa.slots.push({ type: 'NORMAL', label: 'New Option', mode: 'pinned' }); }));
+            body.querySelector('#gf-cyoa-add-starter').addEventListener('click', () => mutate('cyoa', t => {
+                const existing = new Set((t.cyoa.slots || []).map(x => String(x.label || '').toLowerCase()));
+                for (const st of STARTER_CYOA_CONTEXT_SLOTS) {
+                    if (!existing.has(st.label.toLowerCase())) {
+                        t.cyoa.slots.push({ ...st });
+                    }
+                }
+            }));
             return;
         }
 

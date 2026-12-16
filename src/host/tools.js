@@ -5,6 +5,7 @@
 
 import { ToolManager } from './st.js';
 import { resolveCommittedRoll } from '../core/dice/dice.js';
+import { resolveEffectiveBranchConfig } from '../core/decisions/decisions.js';
 import { buildToolDescription, buildToolSchemaFromActions, extractToolArgs } from '../core/scripting/script-schema.js';
 import { hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
@@ -12,6 +13,7 @@ import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 const MANAGED_TOOLS = [
     'RollTheDice',
     'RollTheDiceD100',
+    'ResolveNarrativeBranch',
     'StartTacticalCombat',
     'StartTraditionalCombat',
     'StartLewdCombat',
@@ -34,8 +36,12 @@ export function syncNativeTools(runtime) {
     registeredScriptTools = [];
     if (!cfg.enabled) return;
 
-    // 1. Commitment-Protocol Dice Tools (registered when diceStrictness != 'off' and no board active)
-    if (cfg.diceStrictness && cfg.diceStrictness !== 'off' && !boardActive) {
+    const effBranch = resolveEffectiveBranchConfig(cfg);
+    const registerDice = !boardActive && effBranch.diceActive;
+    const registerBranches = !boardActive && effBranch.branchesActive && Boolean(runtime.decisions);
+
+    // 1a. Commitment-Protocol Dice Tools (decoupled from ResolveNarrativeBranch)
+    if (registerDice) {
         ToolManager.registerFunctionTool({
             name: 'RollTheDice',
             displayName: 'RollTheDice (GameFramework)',
@@ -89,10 +95,66 @@ export function syncNativeTools(runtime) {
         });
     }
 
+    // 1b. Narrative Branch Resolution Tool (Decisions Engine)
+    if (registerBranches) {
+        const brCfg = effBranch.branchConfig || {};
+        const targetCount = Math.max(2, Math.min(5, Math.round(Number(brCfg.targetBranchCount) || 3)));
+        const tierSpreadNote = brCfg.enforceTierSpread !== false
+            ? ' Branches must span multiple distinct tiers, including at least one setback/costly tier (mixed, complication, or failure) alongside any positive tier.'
+            : '';
+
+        ToolManager.registerFunctionTool({
+            name: 'ResolveNarrativeBranch',
+            displayName: 'Resolve Narrative Branch (Decisions)',
+            description: `Propose ${targetCount} possible outcome paths forward (2-5 accepted) with situational context; the Decision Engine weighs their plausibility and selects the canonical outcome.${tierSpreadNote}`,
+            parameters: {
+                type: 'object',
+                properties: {
+                    who: { type: 'string', description: 'Character attempting the action' },
+                    forAction: { type: 'string', description: 'Action or dilemma being resolved' },
+                    context: { type: 'string', description: 'Relevant situational leverage, hazards, stakes, or advantages' },
+                    branches: {
+                        type: 'array',
+                        description: `${targetCount} distinct candidate outcome paths forward (2 to 5 allowed).${tierSpreadNote}`,
+                        items: {
+                            type: 'object',
+                            properties: {
+                                id: { type: 'string' },
+                                label: { type: 'string' },
+                                tier: { type: 'string', enum: ['triumph', 'success', 'mixed', 'complication', 'failure'] },
+                                description: { type: 'string' },
+                            },
+                            required: ['label', 'tier', 'description'],
+                        },
+                    },
+                },
+                required: ['who', 'forAction', 'branches'],
+            },
+            action: async (args) => {
+                const res = await runtime.decisions.resolveNarrativeBranch({
+                    who: args?.who || 'PC',
+                    forAction: args?.forAction || 'Action',
+                    context: args?.context || '',
+                    branches: args?.branches || [],
+                });
+                return res.ok ? res.formatted : `Error: ${res.error}`;
+            },
+            formatMessage: (args) => `⚖️ Evaluating ${Array.isArray(args?.branches) ? args.branches.length : 0} outcome path(s) for ${args?.who || 'PC'} (${args?.forAction || 'action'})...`,
+        });
+    }
+
     // 2. Combat Board Launch Tools (PR #35: suppressed during defeat aftermath when !hasFightingPlayer)
     const fightingAlive = !cfg.modules?.rpgSheet || hasFightingPlayer(runtime.store.getState('rpgSheet'));
     if (cfg.modules?.combat && !boardActive && fightingAlive) {
         const style = cfg.combat?.style || 'tactical';
+        const recentScene = runtime.getRecentText?.(4) || '';
+        const runCombatGate = async (kind, participants) => {
+            if (!cfg.decisions?.enabled || !cfg.decisions?.tasks?.combatDetection?.enabled || !cfg.decisions?.tasks?.combatDetection?.midTurnGate || !runtime.decisions) {
+                return { allowed: true };
+            }
+            return await runtime.decisions.verifyCombatToolCall({ kind, participants, recentText: recentScene });
+        };
+
         if (style === 'tactical') {
             ToolManager.registerFunctionTool({
                 name: 'StartTacticalCombat',
@@ -105,7 +167,12 @@ export function syncNativeTools(runtime) {
                     },
                 },
                 action: async (args) => {
-                    runtime.startCombat({ mode: 'tactical', enemyNames: args?.enemies || ['Bandit'] });
+                    const enemies = args?.enemies || ['Bandit'];
+                    const gate = await runCombatGate('combat', enemies);
+                    if (!gate.allowed) {
+                        return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): concrete hostilities have not yet begun. Continue narrating the tension.`;
+                    }
+                    runtime.startCombat({ mode: 'tactical', enemyNames: enemies });
                     return 'Tactical Combat Board opened. Wait for the player to complete combat.';
                 },
             });
@@ -121,7 +188,12 @@ export function syncNativeTools(runtime) {
                     },
                 },
                 action: async (args) => {
-                    runtime.startCombat({ mode: 'traditional', enemyNames: args?.enemies || ['Bandit'] });
+                    const enemies = args?.enemies || ['Bandit'];
+                    const gate = await runCombatGate('combat', enemies);
+                    if (!gate.allowed) {
+                        return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): concrete hostilities have not yet begun. Continue narrating the tension.`;
+                    }
+                    runtime.startCombat({ mode: 'traditional', enemyNames: enemies });
                     return 'Traditional Combat Board opened. Wait for the player to complete combat.';
                 },
             });
@@ -148,7 +220,12 @@ export function syncNativeTools(runtime) {
                     if (!check.allowed) {
                         return `Blocked: ${check.reason}`;
                     }
-                    runtime.startLewdCombat({ partnerNames: args?.partners || ['Partner'] });
+                    const partners = args?.partners || ['Partner'];
+                    const gate = await runCombatGate('lewd', partners);
+                    if (!gate.allowed) {
+                        return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): intimate contest has not yet begun.`;
+                    }
+                    runtime.startLewdCombat({ partnerNames: partners });
                     return 'Lewd Combat Board opened.';
                 },
             });

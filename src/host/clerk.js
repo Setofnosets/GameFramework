@@ -65,7 +65,7 @@ function estimateTokens(messages) {
     return Math.ceil(chars / 4);
 }
 
-export function createClerkController({ store, getConfig, onStateChanged }) {
+export function createClerkController({ store, getConfig, onStateChanged, preparePostTurn = null }) {
     let queueTail = Promise.resolve();
     let activeAbort = null;
     let pendingCount = 0;
@@ -156,6 +156,24 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
                     ? swipe
                     : (typeof msg.swipe_id === 'number' ? msg.swipe_id : 0);
 
+                let allowedModules = null;
+                if (typeof preparePostTurn === 'function' && reason === 'message_received') {
+                    const prep = await preparePostTurn({
+                        msgIndex,
+                        latestAssistantText: visibleProse,
+                        recentMessages: chat.slice(Math.max(0, msgIndex - 4), msgIndex),
+                        signal: abort.signal,
+                    });
+                    chatCommitResult(canCommit, true);
+                    if (prep?.shouldSkipClerk) {
+                        setStatus({ state: 'idle', message: 'Clerk skipped (Decisions: no changes)', lastRunAt: Date.now(), lastError: null });
+                        return { ok: true, skipped: true, summary: 'Clerk skipped (Decisions: no changes)', recorded: [] };
+                    }
+                    if (Array.isArray(prep?.triggeredClerkModules)) {
+                        allowedModules = prep.triggeredClerkModules;
+                    }
+                }
+
                 setStatus({ state: 'running', message: 'Clerk updating state...', lastError: null });
 
                 const messages = buildClerkMessages({
@@ -164,6 +182,7 @@ export function createClerkController({ store, getConfig, onStateChanged }) {
                     recentMessages: chat.slice(Math.max(0, msgIndex - 4), msgIndex),
                     latestAssistantText: visibleProse,
                     userName: name1 || getContext()?.name1 || 'User',
+                    allowedModules,
                 });
                 logPrompt(`clerk_turn (#${msgIndex})`, messages);
 

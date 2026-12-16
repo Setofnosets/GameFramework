@@ -41,13 +41,16 @@ export function buildClerkMessages({
     latestAssistantText = '',
     userName = 'User',
     lorebookContext = '',
+    allowedModules = null,
 }) {
     const enabled = config?.modules || {};
+    const allowSet = Array.isArray(allowedModules) ? new Set(allowedModules) : null;
+    const isModOn = (mid) => Boolean(enabled[mid === 'maps' ? 'dungeonMaps' : mid]) && (!allowSet || allowSet.has(mid));
     const schemaParts = [];
-    const progRules = enabled.rpgSheet ? resolveProgressionRules(state.rpgSheet, { config }) : null;
+    const progRules = isModOn('rpgSheet') ? resolveProgressionRules(state.rpgSheet, { config }) : null;
     const aiPointAwards = Boolean(isProgressionActive(progRules) && progRules.aiBonusAwards);
 
-    if (enabled.world) {
+    if (isModOn('world')) {
         schemaParts.push(`"world": {
   "time": "string (only if changed; format: ${config.world?.timeFormat || 'day_12h'})",
   "location": "string (only if changed)",
@@ -66,14 +69,14 @@ export function buildClerkMessages({
 }`);
     }
 
-    if (enabled.bonds) {
+    if (isModOn('bonds')) {
         const fields = resolveBondFields(config.bonds).map(f => `${f.id} (${f.type === 'meter' ? `delta number, max ±${config.bonds?.maxDeltaPerTurn ?? 15}` : 'string'})`).join(', ');
         schemaParts.push(`"bonds": {
   "updates": [{ "name": "NPC Name", "changes": { ${fields} }, "reason": "short reason" }]
 }`);
     }
 
-    if (enabled.notebook) {
+    if (isModOn('notebook')) {
         schemaParts.push(`"notebook": {
   "addTruths": [{ "truth": "string", "hiddenFrom": ["PC"], "when": "reveal trigger", "changes": "stakes" }],
   "addClues": [{ "truthId": "T1", "text": "exact clue planted in the reply" }],
@@ -81,8 +84,8 @@ export function buildClerkMessages({
 }`);
     }
 
-    const npcAi = enabled.npcs ? npcAiSchema(config) : null;
-    if (enabled.npcs) {
+    const npcAi = isModOn('npcs') ? npcAiSchema(config) : null;
+    if (isModOn('npcs')) {
         schemaParts.push(`"npcs": {
   "create": [{ ${npcAi.createTemplate} }],
   "update": [{ "name": "Existing NPC Name", "field": "${npcAi.updateFields}", "op": "~|+|-", "value": "string" }],
@@ -91,7 +94,7 @@ export function buildClerkMessages({
 }`);
     }
 
-    if (enabled.customTrackers) {
+    if (isModOn('customTrackers')) {
         const allTrackers = resolveAllTrackers(state.customTrackers, config);
         const activeTrackers = allTrackers.filter(t => t.status !== 'archived');
         const dynEnabled = Boolean(config.customTrackers?.dynamicEnabled);
@@ -114,11 +117,11 @@ export function buildClerkMessages({
         }
     }
 
-    if (enabled.chatter) {
+    if (isModOn('chatter')) {
         schemaParts.push(`"chatter": { "speaker": "NPC Name", "text": "private thought <= ${config.chatter?.maxWords || 30} words" }`);
     }
 
-    if (enabled.rpgSheet && !config._combatBoardActive) {
+    if (isModOn('rpgSheet') && !config._combatBoardActive) {
         schemaParts.push(`"rpgSheet": {
   "pc": {
     "hp": 25,
@@ -134,20 +137,20 @@ export function buildClerkMessages({
 }`);
     }
 
-    if (enabled.economy && !config._combatBoardActive) {
+    if (isModOn('economy') && !config._combatBoardActive) {
         schemaParts.push(`"economy": {
   "addItems": [{ "name": "string", "category": "weapon|armor|consumable|gear|key", "rarity": "Common|Uncommon|Rare", "qty": 1, "value": 10 }],
   "currencyDelta": { "gold": 0 }
 }`);
     }
 
-    if (enabled.factions) {
+    if (isModOn('factions')) {
         schemaParts.push(`"factions": {
   "upsert": [{ "name": "Faction Name", "reputationDelta": 0, "heatDelta": 0, "territory": "string", "goals": "string" }]
 }`);
     }
 
-    if (enabled.classSystem) {
+    if (isModOn('classSystem')) {
         const cs = config.classSystem || {};
         const extraTypes = [
             'ambition_hook', 'ambition_hook_closed', 'class_reclaimed',
@@ -160,7 +163,7 @@ export function buildClerkMessages({
 }`);
     }
 
-    if (enabled.dungeonMaps) {
+    if (isModOn('maps')) {
         schemaParts.push(`"maps": {
   "transactions": [{ "op": "create_node|move_pc|connect_nodes|discover_node|set_note", "id": "string", "label": "string", "from": "string", "to": "string", "note": "string" }]
 }`);
@@ -176,7 +179,7 @@ export function buildClerkMessages({
         '- 3-Gate NPC Creation Test: Only create a new NPC dossier when a character passes ALL THREE gates — (1) Named (distinct proper name), (2) Voiced (spoke or acted with agency), and (3) Staked (has an ongoing hook/role in the story) — and is not already in Known NPCs.',
         '- 3-Tier Secrets Guidance: Distinguish minor personal quirks/habits (omit from Secrets), active hidden agendas/white lies (World secret or NPC secrets), and major plot-altering truths (Author\'s Notebook).',
         '- Never invent bond changes for characters absent from the turn.',
-        ...(enabled.npcs ? [
+        ...(isModOn('npcs') ? [
             '- NPC Current State: the authored dossier is the baseline. Record visible, story-relevant changes as npcs.current entries (changed outfit, injury, new ability, alignment/allegiance shift, new agenda). "temporary" = will pass (bruise, disguise, rage; set "turns" if it clearly lasts N turns); "permanent" = lasting (lost eye, new power, defection). Remove entries (op "remove" with their id from npcState) when they resolve. Never re-add an entry that already exists.',
             '- NPC vitals: "sex" = biological sex, "gender" = gender identity (woman, man, non-binary, ...); infer gender from pronouns and how the story refers to them.',
             '- NPC card sections (the keys after canonLock in npcs.create) hold short entries. Fill them on create only from what the story shows; update them with "+" / "-" only when the story reveals something new.',
@@ -184,7 +187,7 @@ export function buildClerkMessages({
             '- npcCardGaps lists on-screen NPCs whose card sections are still empty. When the latest turn (or what you already know of them) shows one of those things (a goal, like, dislike, strength, flaw, fear, ability, preference ...), fill it with npcs.update { "field": "<section key>", "op": "+" }.',
             '- NPC Form Swaps: emit npcs.swapForm ONLY when the latest reply clearly shows one of the listed npcState.possibleSwaps triggers actually happening. Never swap on hints, threats or foreshadowing.',
         ] : []),
-        ...(enabled.rpgSheet && !config._combatBoardActive ? [
+        ...(isModOn('rpgSheet') && !config._combatBoardActive ? [
             '- rpgSheet.pc.abilities replaces the whole list: only send it when the PC gains or loses a NAMED ability, and include every ability they keep. Each entry is a real ability with a short Title Case name, a description and mechanics where they matter. Never put descriptions, knowledge or personality notes in abilities.',
             ...(isProgressionActive(progRules) ? [
                 '- Point allocation is on: the player spends their own points on attributes and skills. Never raise rpgSheet.pc.attributes or skill bonuses yourself for growth; level-ups grant points automatically.',
@@ -193,10 +196,10 @@ export function buildClerkMessages({
                 `- rpgSheet.awardPoints: rare bonus points (1-2) only for an exceptional story milestone (a mentor's training, a hard-won breakthrough). Pools: ${progRules.pools.map(p => `${p.id} = ${p.label}`).join(', ')}. Use "unit": "pc" or a party member key. Never award on routine scenes.`,
             ] : []),
         ] : []),
-        ...(enabled.classSystem ? [
+        ...(isModOn('classSystem') ? [
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
         ] : []),
-        ...(enabled.customTrackers && config.customTrackers?.dynamicEnabled ? [
+        ...(isModOn('customTrackers') && config.customTrackers?.dynamicEnabled ? [
             '- Dynamic Trackers Rubric (Significant Arc/Mechanic Only): Spawn a temporary tracker ONLY for a distinct multi-turn arc/pressure (e.g. heist alarm, ritual clock, investigation) and retire it once resolved. Spawn a permanent tracker ONLY for a lasting campaign-wide system (e.g. curse, base/ship). NEVER duplicate World State, Bonds, Quests, Factions, or Class Mastery.',
         ] : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',
@@ -206,10 +209,10 @@ export function buildClerkMessages({
     ].join('\n');
 
     const snapshot = {};
-    if (enabled.world && state.world) snapshot.world = state.world;
-    if (enabled.bonds && state.bonds) snapshot.bonds = state.bonds;
-    if (enabled.notebook && state.notebook) snapshot.notebook = state.notebook;
-    if (enabled.npcs && state.npcs) {
+    if (isModOn('world') && state.world) snapshot.world = state.world;
+    if (isModOn('bonds') && state.bonds) snapshot.bonds = state.bonds;
+    if (isModOn('notebook') && state.notebook) snapshot.notebook = state.notebook;
+    if (isModOn('npcs') && state.npcs) {
         snapshot.knownNpcs = Object.values(state.npcs.records || {}).map(r => r.name);
         const npcState = Object.values(state.npcs.records || {})
             .map(r => clerkNpcStateView(r))
@@ -219,14 +222,14 @@ export function buildClerkMessages({
         const gaps = npcCardGaps(config, state.npcs, state.world);
         if (gaps.length) snapshot.npcCardGaps = gaps;
     }
-    if (enabled.rpgSheet && state.rpgSheet) {
+    if (isModOn('rpgSheet') && state.rpgSheet) {
         const pcSnap = state.rpgSheet.pc
             ? { ...state.rpgSheet.pc, name: (state.rpgSheet.pc.name === 'Hero' && userName && userName !== 'User') ? userName : state.rpgSheet.pc.name }
             : state.rpgSheet.pc;
         snapshot.rpgSheet = { pc: pcSnap, quests: state.rpgSheet.quests };
     }
-    if (enabled.factions && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
-    if (enabled.customTrackers && state.customTrackers) {
+    if (isModOn('factions') && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
+    if (isModOn('customTrackers') && state.customTrackers) {
         const active = resolveAllTrackers(state.customTrackers, config).filter(t => t.status !== 'archived');
         if (active.length) {
             snapshot.customTrackers = active.map(t => ({

@@ -17,6 +17,7 @@ import { projectLoreForPrompt } from '../../modules/lorebook-protocol.js';
 import { buildClassSystemContext } from '../class-system/prompts.js';
 import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
 import { buildThinkingCapNudge } from '../../modules/writing-craft.js';
+import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
 /**
  * @param {{
@@ -40,6 +41,8 @@ export function composePromptZones({
     pendingCombatOutcome = null,
     activeScripts = [],
     pendingScriptEvents = [],
+    activeCyoaSlots = null,
+    pendingDecisionDirectives = [],
 }) {
     const enabled = config?.modules || {};
     const staticParts = [];
@@ -65,11 +68,16 @@ export function composePromptZones({
     }
 
     // Phase 2 Static Zone: Dice Strictness, Active Ruleset, Combat Mode
+    const effBranch = resolveEffectiveBranchConfig(config);
+    const branchRubric = effBranch.branchesActive ? buildNarrativeBranchRubric(effBranch.branchConfig) : '';
     const diceDirs = buildDiceDirectives({
-        strictness: config?.diceStrictness || 'off',
+        strictness: effBranch.diceActive ? effBranch.diceStrictness : 'off',
+        branchStrictness: effBranch.branchStrictness,
         useQueue: config?.combat?.style === 'narration' && enabled.combat,
         queueText: (config?.combat?.style === 'narration' && enabled.combat) ? generateRngQueue() : '',
         boardActive: combatBoardActive,
+        decisionsBranchMode: effBranch.decisionsBranchMode,
+        branchRubric,
     });
     if (diceDirs.staticText) {
         staticParts.push({ id: 'dice_rules', label: 'Dice & Resolution Rules', text: diceDirs.staticText });
@@ -273,8 +281,18 @@ export function composePromptZones({
         });
     }
 
+    if (Array.isArray(pendingDecisionDirectives) && pendingDecisionDirectives.length) {
+        dynamicCandidates.push({
+            id: 'decision_directives',
+            label: 'Decision Directives',
+            priority: 10,
+            required: true,
+            fullText: pendingDecisionDirectives.join('\n'),
+        });
+    }
+
     if (enabled.cyoa) {
-        const cyoaText = buildCyoaDirective(config.cyoa);
+        const cyoaText = buildCyoaDirective(config.cyoa, activeCyoaSlots);
         if (cyoaText) {
             dynamicCandidates.push({
                 id: 'cyoa',

@@ -209,9 +209,20 @@ export function applyComputedFormulas(formulas = {}, rawData = {}) {
 
 export function evaluateCondition(cond, data = {}, ctx = {}) {
     if (!cond || typeof cond !== 'object') return true;
-    const actual = cond.path?.startsWith('$ctx.')
-        ? getPathValue(ctx, cond.path.slice(5))
-        : getPathValue(data, cond.path);
+    if (cond.decision) {
+        const dec = ctx?.hostState?.decisions?.[String(cond.decision)];
+        if (!dec) return false;
+        if (cond.value === undefined) return Boolean(dec.triggered);
+        if (typeof cond.value === 'number' && dec.probability !== undefined) {
+            return Number(dec.probability) >= cond.value;
+        }
+        return (dec.choice ?? dec.triggered) == cond.value;
+    }
+    const actual = cond.path?.startsWith('$decisions.')
+        ? getPathValue(ctx?.hostState?.decisions, cond.path.slice(11))
+        : (cond.path?.startsWith('$ctx.')
+            ? getPathValue(ctx, cond.path.slice(5))
+            : getPathValue(data, cond.path));
     const expected = cond.value;
     switch (cond.op || '==') {
         case '==': return actual == expected;
@@ -241,6 +252,12 @@ export function evaluateEventPacks(eventPacks = [], rawData = {}, firedEventIds 
         if (!rule || rule.disabled) continue;
         const id = String(rule.id || rule.name || 'evt');
         if (rule.once && fired.has(id)) continue;
+
+        if (rule.decision && typeof rule.decision === 'object') {
+            const decId = String(rule.decision.id || rule.id || rule.name || 'rule');
+            const dec = ctx?.hostState?.decisions?.[decId];
+            if (!dec || !dec.triggered) continue;
+        }
 
         const conds = Array.isArray(rule.when) ? rule.when : [];
         const allPass = conds.every(c => evaluateCondition(c, data, ctx));
