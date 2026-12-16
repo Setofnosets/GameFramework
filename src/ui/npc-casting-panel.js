@@ -79,7 +79,7 @@ export function bindNpcCastingControls(root, runtime, key, reopen, recordEdit) {
     root.querySelector('.gf-ctx-recast')?.addEventListener('click', async (e) => {
         const status = root.querySelector('.gf-ctx-status');
         e.target.disabled = true;
-        e.target.textContent = 'Casting…';
+        e.target.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Casting…';
         try {
             const res = await runtime.casting?.maybeRun({ force: true });
             if (res?.ok) {

@@ -58,6 +58,47 @@ function initialsOf(name) {
         .join('') || '?';
 }
 
+/**
+ * Value snapshot of a rendered HUD tab, keyed by row label (plus occurrence, since labels like
+ * "Outfit" repeat), so a re-render can briefly highlight the rows whose values changed.
+ */
+const FLASH_TARGETS = [
+    ['.gf-kv', el => el.firstElementChild?.textContent],
+    ['.gf-stat-box', el => el.querySelector('.gf-muted-sm')?.textContent],
+    ['.gf-meter-row', el => el.querySelector('.gf-meter-label > :first-child')?.textContent],
+    ['.gf-cast-row', el => el.querySelector('.gf-cast-row-head strong')?.textContent],
+];
+
+function snapshotValues(root) {
+    const map = new Map();
+    for (const [sel, keyOf] of FLASH_TARGETS) {
+        const seen = new Map();
+        root.querySelectorAll(sel).forEach(el => {
+            const k = keyOf(el);
+            if (!k) return;
+            const n = (seen.get(k) || 0) + 1;
+            seen.set(k, n);
+            map.set(`${sel}|${k}|${n}`, { el, text: el.textContent.replace(/\s+/g, ' ').trim() });
+        });
+    }
+    return map;
+}
+
+function flashChangedValues(root, before) {
+    const after = snapshotValues(root);
+    for (const [key, { el, text }] of after) {
+        const prev = before.get(key);
+        if (prev && prev.text !== text) {
+            el.classList.remove('gf-flash');
+            void el.offsetWidth; // restart the animation if it is already running
+            el.classList.add('gf-flash');
+            // Timer rather than animationend: with reduced motion there is no animation to end.
+            clearTimeout(el._gfFlashTimer);
+            el._gfFlashTimer = setTimeout(() => el.classList.remove('gf-flash'), 1500);
+        }
+    }
+}
+
 function makeDraggable(panelEl, handleEl, geomKey) {
     let dragging = false;
     let sx = 0, sy = 0, ox = 0, oy = 0;
@@ -194,7 +235,15 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
     runtime.clerk.onStatus((st) => {
         clerkStatus = st;
         renderStatusLine();
+        syncBusyIndicator();
     });
+
+    // Lets the launcher / send-bar d20 pulse while the Clerk works, even with the HUD hidden.
+    function syncBusyIndicator() {
+        const busy = clerkStatus?.state === 'running' || clerkStatus?.state === 'holding_send';
+        document.body?.classList.toggle('gf-clerk-busy', Boolean(busy));
+    }
+    let lastRenderedTab = null;
 
     function renderModuleContent(moduleId) {
         const cfg = runtime.getConfig();
@@ -1270,9 +1319,17 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         revealInStrip(tabsEl, tabsEl.querySelector('.gf-tab-btn.active'));
 
         const contentEl = hudEl.querySelector('.gf-hud-content');
+        const sameTab = lastRenderedTab === activeTab;
+        const before = sameTab ? snapshotValues(contentEl) : null;
         contentEl.innerHTML = '';
-        contentEl.appendChild(renderModuleContent(activeTab));
+        const body = renderModuleContent(activeTab);
+        // Fade in only on a tab switch; state refreshes of the same tab flash just what changed.
+        if (!sameTab) body.classList.add('gf-tab-enter');
+        contentEl.appendChild(body);
+        if (before) flashChangedValues(contentEl, before);
+        lastRenderedTab = activeTab;
         renderStatusLine();
+        syncBusyIndicator();
         renderPopouts();
         syncLauncherPosition();
     }

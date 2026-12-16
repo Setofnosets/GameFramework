@@ -887,7 +887,7 @@ export function createSettingsModalController(runtime) {
         backdropEl.querySelector('#gf-analyze-btn').addEventListener('click', async (e) => {
             const btn = e.currentTarget;
             btn.disabled = true;
-            btn.textContent = 'Analyzing…';
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Analyzing…';
             try {
                 const preview = await runtime.clerk.analyzeCardAndBootstrap();
                 openBootstrapConfirmModal(preview);
