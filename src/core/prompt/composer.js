@@ -17,6 +17,7 @@ import { projectLoreForPrompt } from '../../modules/lorebook-protocol.js';
 import { buildClassSystemContext } from '../class-system/prompts.js';
 import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
 import { buildThinkingCapNudge } from '../../modules/writing-craft.js';
+import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
 /**
  * @param {{
@@ -67,17 +68,16 @@ export function composePromptZones({
     }
 
     // Phase 2 Static Zone: Dice Strictness, Active Ruleset, Combat Mode
-    const branchCfg = config?.decisions?.enabled ? config?.decisions?.tasks?.branchResolution : null;
-    const decisionsBranchMode = (branchCfg && branchCfg.enabled !== false && branchCfg.engineCoexistence !== 'dice_only')
-        ? (branchCfg.engineCoexistence || 'hybrid')
-        : 'off';
-
+    const effBranch = resolveEffectiveBranchConfig(config);
+    const branchRubric = effBranch.branchesActive ? buildNarrativeBranchRubric(effBranch.branchConfig) : '';
     const diceDirs = buildDiceDirectives({
-        strictness: config?.diceStrictness || 'off',
+        strictness: effBranch.diceActive ? effBranch.diceStrictness : 'off',
+        branchStrictness: effBranch.branchStrictness,
         useQueue: config?.combat?.style === 'narration' && enabled.combat,
         queueText: (config?.combat?.style === 'narration' && enabled.combat) ? generateRngQueue() : '',
         boardActive: combatBoardActive,
-        decisionsBranchMode,
+        decisionsBranchMode: effBranch.decisionsBranchMode,
+        branchRubric,
     });
     if (diceDirs.staticText) {
         staticParts.push({ id: 'dice_rules', label: 'Dice & Resolution Rules', text: diceDirs.staticText });

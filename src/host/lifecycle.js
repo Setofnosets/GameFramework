@@ -307,7 +307,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         store,
         getConfig,
         logPrompt: (job, msgs) => clerk.logPrompt(job, msgs),
+        onBranchHistoryChanged: (hist) => saveChatRuntimeSlot('decisionBranchHistory', hist),
     });
+    decisions.setBranchHistory(loadChatRuntimeSlot('decisionBranchHistory', []));
     const raceDrafts = createRaceDraftRunner({
         store,
         getConfig,
@@ -1069,6 +1071,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             initializingScriptIds.clear();
             clerk.stopAll('Chat switched');
             decisions.resetSessionState();
+            decisions.setBranchHistory(loadChatRuntimeSlot('decisionBranchHistory', []));
             invalidateChatCommitGuards();
             store.invalidateCache();
             store.stampAll();

@@ -5,6 +5,7 @@
 
 import { ToolManager } from './st.js';
 import { resolveCommittedRoll } from '../core/dice/dice.js';
+import { resolveEffectiveBranchConfig } from '../core/decisions/decisions.js';
 import { buildToolDescription, buildToolSchemaFromActions, extractToolArgs } from '../core/scripting/script-schema.js';
 import { hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
@@ -35,107 +36,111 @@ export function syncNativeTools(runtime) {
     registeredScriptTools = [];
     if (!cfg.enabled) return;
 
-    const decisionsActive = Boolean(cfg.decisions?.enabled && cfg.decisions?.tasks?.branchResolution?.enabled && runtime.decisions);
-    const coexistence = decisionsActive ? (cfg.decisions?.tasks?.branchResolution?.engineCoexistence || 'hybrid') : 'dice_only';
-    const registerDice = coexistence === 'dice_only' || coexistence === 'hybrid';
-    const registerBranches = decisionsActive && (coexistence === 'decisions_only' || coexistence === 'hybrid');
+    const effBranch = resolveEffectiveBranchConfig(cfg);
+    const registerDice = !boardActive && effBranch.diceActive;
+    const registerBranches = !boardActive && effBranch.branchesActive && Boolean(runtime.decisions);
 
-    // 1. Commitment-Protocol Dice Tools (registered when diceStrictness != 'off' and no board active)
-    if (cfg.diceStrictness && cfg.diceStrictness !== 'off' && !boardActive) {
-        if (registerDice) {
-            ToolManager.registerFunctionTool({
-                name: 'RollTheDice',
-                displayName: 'RollTheDice (GameFramework)',
-                description: 'Roll a deterministic die check. You MUST commit to a numeric DC before rolling.',
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        who: { type: 'string', description: 'Character making the check' },
-                        forAction: { type: 'string', description: 'Action being attempted' },
-                        formula: { type: 'string', description: 'Dice formula, e.g. 1d20+4' },
-                        dc: { type: 'number', description: 'Committed Difficulty Class before rolling' },
-                        compare: { type: 'string', enum: ['auto', 'gte', 'lte'], description: 'Comparison mode (auto: d100 roll-under, else gte)' },
-                    },
-                    required: ['who', 'forAction', 'dc'],
+    // 1a. Commitment-Protocol Dice Tools (decoupled from ResolveNarrativeBranch)
+    if (registerDice) {
+        ToolManager.registerFunctionTool({
+            name: 'RollTheDice',
+            displayName: 'RollTheDice (GameFramework)',
+            description: 'Roll a deterministic die check. You MUST commit to a numeric DC before rolling.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    who: { type: 'string', description: 'Character making the check' },
+                    forAction: { type: 'string', description: 'Action being attempted' },
+                    formula: { type: 'string', description: 'Dice formula, e.g. 1d20+4' },
+                    dc: { type: 'number', description: 'Committed Difficulty Class before rolling' },
+                    compare: { type: 'string', enum: ['auto', 'gte', 'lte'], description: 'Comparison mode (auto: d100 roll-under, else gte)' },
                 },
-                action: async (args) => {
-                    const res = resolveCommittedRoll({
-                        who: args?.who || 'PC',
-                        forAction: args?.forAction || 'Check',
-                        formula: args?.formula || '1d20',
-                        dc: args?.dc,
-                        compare: args?.compare || 'auto',
-                    });
-                    return res.ok ? res.formatted : `Error: ${res.error}`;
-                },
-                formatMessage: (args) => `🎲 Rolling ${args?.formula || '1d20'} vs DC ${args?.dc} for ${args?.who || 'PC'}...`,
-            });
+                required: ['who', 'forAction', 'dc'],
+            },
+            action: async (args) => {
+                const res = resolveCommittedRoll({
+                    who: args?.who || 'PC',
+                    forAction: args?.forAction || 'Check',
+                    formula: args?.formula || '1d20',
+                    dc: args?.dc,
+                    compare: args?.compare || 'auto',
+                });
+                return res.ok ? res.formatted : `Error: ${res.error}`;
+            },
+            formatMessage: (args) => `🎲 Rolling ${args?.formula || '1d20'} vs DC ${args?.dc} for ${args?.who || 'PC'}...`,
+        });
 
-            ToolManager.registerFunctionTool({
-                name: 'RollTheDiceD100',
-                displayName: 'RollTheDiceD100 (GameFramework)',
-                description: 'Roll a deterministic d100 percentile check with a committed target DC.',
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        who: { type: 'string' },
-                        forAction: { type: 'string' },
-                        dc: { type: 'number', description: 'Target threshold' },
-                    },
-                    required: ['who', 'forAction', 'dc'],
+        ToolManager.registerFunctionTool({
+            name: 'RollTheDiceD100',
+            displayName: 'RollTheDiceD100 (GameFramework)',
+            description: 'Roll a deterministic d100 percentile check with a committed target DC.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    who: { type: 'string' },
+                    forAction: { type: 'string' },
+                    dc: { type: 'number', description: 'Target threshold' },
                 },
-                action: async (args) => {
-                    const res = resolveCommittedRoll({
-                        who: args?.who || 'PC',
-                        forAction: args?.forAction || 'Percentile Check',
-                        formula: '1d100',
-                        dc: args?.dc,
-                    });
-                    return res.ok ? res.formatted : `Error: ${res.error}`;
-                },
-            });
-        }
+                required: ['who', 'forAction', 'dc'],
+            },
+            action: async (args) => {
+                const res = resolveCommittedRoll({
+                    who: args?.who || 'PC',
+                    forAction: args?.forAction || 'Percentile Check',
+                    formula: '1d100',
+                    dc: args?.dc,
+                });
+                return res.ok ? res.formatted : `Error: ${res.error}`;
+            },
+        });
+    }
 
-        if (registerBranches) {
-            ToolManager.registerFunctionTool({
-                name: 'ResolveNarrativeBranch',
-                displayName: 'Resolve Narrative Branch (Decisions)',
-                description: 'Propose 2-5 possible outcome paths forward with situational context; the Decision Engine weighs their plausibility and selects the canonical outcome.',
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        who: { type: 'string', description: 'Character attempting the action' },
-                        forAction: { type: 'string', description: 'Action or dilemma being resolved' },
-                        context: { type: 'string', description: 'Relevant situational leverage, hazards, stakes, or advantages' },
-                        branches: {
-                            type: 'array',
-                            description: '2 to 5 distinct candidate outcome paths forward',
-                            items: {
-                                type: 'object',
-                                properties: {
-                                    id: { type: 'string' },
-                                    label: { type: 'string' },
-                                    tier: { type: 'string', enum: ['triumph', 'success', 'mixed', 'complication', 'failure'] },
-                                    description: { type: 'string' },
-                                },
-                                required: ['label', 'tier', 'description'],
+    // 1b. Narrative Branch Resolution Tool (Decisions Engine)
+    if (registerBranches) {
+        const brCfg = effBranch.branchConfig || {};
+        const targetCount = Math.max(2, Math.min(5, Math.round(Number(brCfg.targetBranchCount) || 3)));
+        const tierSpreadNote = brCfg.enforceTierSpread !== false
+            ? ' Branches must span multiple distinct tiers, including at least one setback/costly tier (mixed, complication, or failure) alongside any positive tier.'
+            : '';
+
+        ToolManager.registerFunctionTool({
+            name: 'ResolveNarrativeBranch',
+            displayName: 'Resolve Narrative Branch (Decisions)',
+            description: `Propose ${targetCount} possible outcome paths forward (2-5 accepted) with situational context; the Decision Engine weighs their plausibility and selects the canonical outcome.${tierSpreadNote}`,
+            parameters: {
+                type: 'object',
+                properties: {
+                    who: { type: 'string', description: 'Character attempting the action' },
+                    forAction: { type: 'string', description: 'Action or dilemma being resolved' },
+                    context: { type: 'string', description: 'Relevant situational leverage, hazards, stakes, or advantages' },
+                    branches: {
+                        type: 'array',
+                        description: `${targetCount} distinct candidate outcome paths forward (2 to 5 allowed).${tierSpreadNote}`,
+                        items: {
+                            type: 'object',
+                            properties: {
+                                id: { type: 'string' },
+                                label: { type: 'string' },
+                                tier: { type: 'string', enum: ['triumph', 'success', 'mixed', 'complication', 'failure'] },
+                                description: { type: 'string' },
                             },
+                            required: ['label', 'tier', 'description'],
                         },
                     },
-                    required: ['who', 'forAction', 'branches'],
                 },
-                action: async (args) => {
-                    const res = await runtime.decisions.resolveNarrativeBranch({
-                        who: args?.who || 'PC',
-                        forAction: args?.forAction || 'Action',
-                        context: args?.context || '',
-                        branches: args?.branches || [],
-                    });
-                    return res.ok ? res.formatted : `Error: ${res.error}`;
-                },
-                formatMessage: (args) => `⚖️ Evaluating ${Array.isArray(args?.branches) ? args.branches.length : 0} outcome path(s) for ${args?.who || 'PC'} (${args?.forAction || 'action'})...`,
-            });
-        }
+                required: ['who', 'forAction', 'branches'],
+            },
+            action: async (args) => {
+                const res = await runtime.decisions.resolveNarrativeBranch({
+                    who: args?.who || 'PC',
+                    forAction: args?.forAction || 'Action',
+                    context: args?.context || '',
+                    branches: args?.branches || [],
+                });
+                return res.ok ? res.formatted : `Error: ${res.error}`;
+            },
+            formatMessage: (args) => `⚖️ Evaluating ${Array.isArray(args?.branches) ? args.branches.length : 0} outcome path(s) for ${args?.who || 'PC'} (${args?.forAction || 'action'})...`,
+        });
     }
 
     // 2. Combat Board Launch Tools (PR #35: suppressed during defeat aftermath when !hasFightingPlayer)

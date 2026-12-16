@@ -25,6 +25,9 @@ import { listSelectableCharacterCards } from '../host/class-grounding.js';
 import { listConnectionProfiles, discoverDecisionModels, getContext } from '../host/st.js';
 import {
     BUILT_IN_DECISIONS,
+    BRANCH_TONE_PRESETS,
+    BRANCH_CONSEQUENCE_FOCUSES,
+    applyBranchTonePreset,
     mergeDecisionsConfig,
     normalizeCustomDecisionWatcher,
     isCyoaSlotPinned,
@@ -233,8 +236,16 @@ export function createSettingsModalController(runtime) {
                 `;
             };
 
+            const activePreset = dt.branchResolution.tonePreset || 'grounded';
             const branchExtra = `
-                <div class="gf-form-grid" style="margin-top:4px;">
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Tone &amp; Pacing Preset</label>
+                    <div class="gf-chips" style="flex-wrap:wrap;gap:4px;">
+                        ${Object.values(BRANCH_TONE_PRESETS).map(p => `<button type="button" class="gf-btn-xs gf-dec-branch-preset ${activePreset === p.id ? 'gf-btn-primary' : ''}" data-branch-preset="${p.id}" title="${esc(p.description)}">${esc(p.label)}</button>`).join('')}
+                    </div>
+                    <div class="gf-muted-sm" style="margin-top:3px;">${esc(BRANCH_TONE_PRESETS[activePreset]?.description || 'Custom manual tuning')}</div>
+                </div>
+                <div class="gf-form-grid" style="margin-top:6px;">
                     <div class="gf-form-row">
                         <label>Branch Resolution Style</label>
                         <select class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="resolutionStyle">
@@ -250,10 +261,54 @@ export function createSettingsModalController(runtime) {
                             <option value="dice_only" ${dt.branchResolution.engineCoexistence === 'dice_only' ? 'selected' : ''}>Dice Only (RollTheDice)</option>
                         </select>
                     </div>
+                    <div class="gf-form-row">
+                        <label>Trigger Frequency</label>
+                        <select class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="triggerFrequency">
+                            <option value="inherit" ${(dt.branchResolution.triggerFrequency || 'inherit') === 'inherit' ? 'selected' : ''}>Inherit from Dice Strictness (Decisions-Only defaults to Dramatic)</option>
+                            <option value="dramatic" ${dt.branchResolution.triggerFrequency === 'dramatic' ? 'selected' : ''}>Dramatic Moments Only (even if Dice is Off)</option>
+                            <option value="full" ${dt.branchResolution.triggerFrequency === 'full' ? 'selected' : ''}>Full Resolution / All Uncertain Actions (even if Dice is Off)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Target Branch Count (2-5)</label>
+                        <input type="number" class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="targetBranchCount" min="2" max="5" step="1" value="${dt.branchResolution.targetBranchCount ?? 3}" />
+                    </div>
                 </div>
-                <div class="gf-form-row" style="margin-top:4px;">
+                <div class="gf-form-row" style="margin-top:6px;">
                     <label>Difficulty / Drama Bias (<span id="gf-dec-bias-val">${dt.branchResolution.bias ?? 0}</span>: -2 Heroic ← 0 Neutral → +2 Gritty/Dramatic)</label>
                     <input id="gf-dec-branch-bias" type="range" min="-2" max="2" step="0.25" value="${dt.branchResolution.bias ?? 0}" />
+                </div>
+                <div class="gf-form-row" style="margin-top:4px;">
+                    <label>Randomness / Temperature (<span id="gf-dec-temp-val">${dt.branchResolution.temperature ?? 1.0}</span>: 0.4 Deterministic ← 1.0 Calibrated → 2.0 Chaotic)</label>
+                    <input id="gf-dec-branch-temp" type="range" min="0.4" max="2.0" step="0.05" value="${dt.branchResolution.temperature ?? 1.0}" />
+                    ${dt.branchResolution.resolutionStyle === 'argmax' ? `<div class="gf-muted-sm">Argmax ignores Temperature — switch to Weighted RNG to use upsets</div>` : ''}
+                </div>
+                <div class="gf-form-row" style="margin-top:4px;">
+                    <label>Fail-Forward Boost (<span id="gf-dec-ff-val">${dt.branchResolution.failForwardBoost ?? 0}</span>: boosts Mixed / Complication over dead-end Failure)</label>
+                    <input id="gf-dec-branch-ff" type="range" min="0" max="1" step="0.05" value="${dt.branchResolution.failForwardBoost ?? 0}" />
+                </div>
+                <div class="gf-form-grid" style="margin-top:6px;">
+                    <label class="gf-toggle-row" style="margin:0;"><input type="checkbox" class="gf-dec-task-bool" data-task="branchResolution" data-prop="enforceTierSpread" ${dt.branchResolution.enforceTierSpread !== false ? 'checked' : ''} /><span>Enforce Tier Spread Guardrail</span></label>
+                    <label class="gf-toggle-row" style="margin:0;"><input id="gf-dec-branch-momentum" type="checkbox" ${dt.branchResolution.pacingMomentum ? 'checked' : ''} /><span>Pacing Momentum (Streak Balancer)</span></label>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Consequence Focus (Narrator Proposals)</label>
+                    <div class="gf-chips" style="flex-wrap:wrap;gap:8px;">
+                        ${Object.values(BRANCH_CONSEQUENCE_FOCUSES).map(f => `
+                            <label class="gf-toggle-row" style="margin:0;" title="${esc(f.promptHint)}">
+                                <input type="checkbox" class="gf-dec-branch-focus" value="${f.id}" ${(dt.branchResolution.consequenceFocuses || []).includes(f.id) ? 'checked' : ''} />
+                                <span>${esc(f.label)}</span>
+                            </label>
+                        `).join('')}
+                    </div>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>Proposal Guidance (Narrator)</label>
+                    <textarea class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="proposalGuidance" rows="2" placeholder="Optional guidance for how the Narrator frames outcome branches...">${esc(dt.branchResolution.proposalGuidance || '')}</textarea>
+                </div>
+                <div class="gf-form-row" style="margin-top:6px;">
+                    <label>House Rules / Steering Notes (Decision Engine)</label>
+                    <textarea class="gf-input gf-dec-task-prop" data-task="branchResolution" data-prop="steeringNotes" rows="2" placeholder="Optional house rules or weighting notes for the Decision model...">${esc(dt.branchResolution.steeringNotes || '')}</textarea>
                 </div>
             `;
 
@@ -508,6 +563,9 @@ export function createSettingsModalController(runtime) {
                 const rawVal = el.type === 'number' ? Number(el.value) : el.value;
                 d.tasks[el.dataset.task][el.dataset.prop] = rawVal;
             })));
+            body.querySelectorAll('.gf-dec-branch-preset').forEach(btn => btn.addEventListener('click', () => mutateDec(d => {
+                d.tasks.branchResolution = applyBranchTonePreset(d.tasks.branchResolution, btn.dataset.branchPreset);
+            })));
             body.querySelector('#gf-dec-branch-bias')?.addEventListener('input', (e) => {
                 const v = Number(e.target.value) || 0;
                 const lbl = body.querySelector('#gf-dec-bias-val');
@@ -515,7 +573,35 @@ export function createSettingsModalController(runtime) {
             });
             body.querySelector('#gf-dec-branch-bias')?.addEventListener('change', (e) => mutateDec(d => {
                 d.tasks.branchResolution.bias = Number(e.target.value) || 0;
+                d.tasks.branchResolution.tonePreset = 'custom';
             }));
+            body.querySelector('#gf-dec-branch-temp')?.addEventListener('input', (e) => {
+                const n = Number(e.target.value);
+                const v = Number.isFinite(n) ? n : 1.0;
+                const lbl = body.querySelector('#gf-dec-temp-val');
+                if (lbl) lbl.textContent = String(v);
+            });
+            body.querySelector('#gf-dec-branch-temp')?.addEventListener('change', (e) => mutateDec(d => {
+                const n = Number(e.target.value);
+                d.tasks.branchResolution.temperature = Number.isFinite(n) ? n : 1.0;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelector('#gf-dec-branch-ff')?.addEventListener('input', (e) => {
+                const v = Number(e.target.value) || 0;
+                const lbl = body.querySelector('#gf-dec-ff-val');
+                if (lbl) lbl.textContent = String(v);
+            });
+            body.querySelector('#gf-dec-branch-ff')?.addEventListener('change', (e) => mutateDec(d => {
+                d.tasks.branchResolution.failForwardBoost = Number(e.target.value) || 0;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelector('#gf-dec-branch-momentum')?.addEventListener('change', (e) => mutateDec(d => {
+                d.tasks.branchResolution.pacingMomentum = e.target.checked;
+                d.tasks.branchResolution.tonePreset = 'custom';
+            }));
+            body.querySelectorAll('.gf-dec-branch-focus').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
+                d.tasks.branchResolution.consequenceFocuses = Array.from(body.querySelectorAll('.gf-dec-branch-focus:checked')).map(el => el.value);
+            })));
 
             // Custom Decisions List bindings
             body.querySelector('#gf-dec-add-custom')?.addEventListener('click', () => mutateDec(d => {

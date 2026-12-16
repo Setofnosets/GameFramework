@@ -38,6 +38,9 @@ import { createClerkController } from '../src/host/clerk.js';
 import { createDecisionsController } from '../src/host/decisions-agent.js';
 import { syncNativeTools } from '../src/host/tools.js';
 import {
+    BRANCH_TONE_PRESETS,
+    applyBranchTonePreset,
+    resolveEffectiveBranchConfig,
     buildDecisionsRequestBody,
     normalizeDecisionsResponse,
     buildFallbackDecisionMessages,
@@ -46,8 +49,13 @@ import {
     applyPreTurnDecisionAnswers,
     buildPostTurnDecisionQuestions,
     applyPostTurnDecisionAnswers,
+    buildNarrativeBranchRubric,
+    validateProposedBranches,
+    computePacingMomentumShift,
     resolveNarrativeBranchDecision,
+    applyBranchSteeringProbabilities,
     applyBiasToBranchProbabilities,
+    resolveBranchActorSummary,
     buildCombatAiDecisionQuestion,
     selectCombatAiMoveFromDecision,
 } from '../src/core/decisions/decisions.js';
@@ -565,3 +573,595 @@ describe('Cartridge Redaction & Tab Reset Safety', () => {
         expect(kept.decisions.customList).toHaveLength(1);
     });
 });
+
+describe('Proposal Tier-Spread Guardrail (validateProposedBranches & ResolveNarrativeBranch)', () => {
+    it('rejects single-tier and all-positive branch sets, accepts mixed+complication, and honors enforceTierSpread=false', () => {
+        const twoSuccess = validateProposedBranches([
+            { id: 's1', label: 'Quick Vault', tier: 'success', description: 'Clears the wall easily.' },
+            { id: 's2', label: 'Quiet Climb', tier: 'success', description: 'Scales the bricks quietly.' },
+        ]);
+        expect(twoSuccess.ok).toBe(false);
+        expect(twoSuccess.error).toContain('Tier spread guardrail');
+
+        const twoMixed = validateProposedBranches([
+            { id: 'm1', label: 'Scraped Knee', tier: 'mixed', description: 'Crosses with a minor bruise.' },
+            { id: 'm2', label: 'Loud Landing', tier: 'mixed', description: 'Crosses but drops a coin.' },
+        ]);
+        expect(twoMixed.ok).toBe(false);
+        expect(twoMixed.error).toContain('Tier spread guardrail');
+
+        const allPositive = validateProposedBranches([
+            { id: 't1', label: 'Flawless Leap', tier: 'triumph', description: 'Lands silently with advantage.' },
+            { id: 's1', label: 'Solid Crossing', tier: 'success', description: 'Gets across cleanly.' },
+        ]);
+        expect(allPositive.ok).toBe(false);
+        expect(allPositive.error).toContain('Tier spread guardrail');
+
+        const mixedAndComplication = validateProposedBranches([
+            { id: 'm1', label: 'Costly Cross', tier: 'mixed', description: 'Makes it across but tears cloak.' },
+            { id: 'c1', label: 'Alerted Patrol', tier: 'complication', description: 'Boots scrape stone and draw a guard.' },
+        ]);
+        expect(mixedAndComplication.ok).toBe(true);
+        expect(mixedAndComplication.branches).toHaveLength(2);
+
+        const bypassedSingle = validateProposedBranches(
+            [
+                { id: 's1', label: 'Path A', tier: 'success', description: 'Succeeds A.' },
+                { id: 's2', label: 'Path B', tier: 'success', description: 'Succeeds B.' },
+            ],
+            { enforceTierSpread: false }
+        );
+        expect(bypassedSingle.ok).toBe(true);
+
+        const bypassedPositive = validateProposedBranches(
+            [
+                { id: 't1', label: 'Triumph', tier: 'triumph', description: 'Best.' },
+                { id: 's1', label: 'Success', tier: 'success', description: 'Good.' },
+            ],
+            { enforceTierSpread: false }
+        );
+        expect(bypassedPositive.ok).toBe(true);
+    });
+
+    it('returns guardrail error and makes zero API/LLM calls when ResolveNarrativeBranch tool receives invalid tier spread', async () => {
+        const cfg = createDefaultConfig('full_rpg');
+        cfg.diceStrictness = 'full';
+        cfg.decisions.enabled = true;
+        cfg.decisions.mode = 'hybrid';
+        cfg.decisions.apiKey = 'or-key-123';
+        cfg.decisions.tasks.branchResolution.enforceTierSpread = true;
+
+        const store = makeMemoryStore({}, () => cfg);
+        const decisions = createDecisionsController({ store, getConfig: () => cfg });
+        syncNativeTools({
+            store,
+            decisions,
+            getConfig: () => cfg,
+            getActiveCombat: () => null,
+            getActiveLewdCombat: () => null,
+            getActiveScripts: () => [],
+        });
+
+        const tool = stMocks.registeredTools.get('ResolveNarrativeBranch');
+        expect(tool).toBeDefined();
+
+        const singleTierOut = await tool.action({
+            who: 'Alex',
+            forAction: 'Pick the lock',
+            context: 'Iron door in watchtower',
+            branches: [
+                { id: 's1', label: 'Clean Pick', tier: 'success', description: 'Opens quietly.' },
+                { id: 's2', label: 'Fast Pick', tier: 'success', description: 'Opens quickly.' },
+            ],
+        });
+        expect(singleTierOut).toContain('Tier spread guardrail');
+
+        const allPositiveOut = await tool.action({
+            who: 'Alex',
+            forAction: 'Charm the sentry',
+            context: 'Bluffing at the gate',
+            branches: [
+                { id: 't1', label: 'Dazzling Bluff', tier: 'triumph', description: 'Sentry hands over the keys.' },
+                { id: 's1', label: 'Passable Lie', tier: 'success', description: 'Sentry waves Alex through.' },
+            ],
+        });
+        expect(allPositiveOut).toContain('Tier spread guardrail');
+        expect(stMocks.sendDecisionsRequest).not.toHaveBeenCalled();
+        expect(stMocks.sendLlmRequest).not.toHaveBeenCalled();
+    });
+});
+
+describe('Tone Presets, Temperature & Fail-Forward Steering', () => {
+    it('applyBranchTonePreset updates tone parameters while preserving user steering and structural settings', () => {
+        const userCfg = {
+            enabled: true,
+            tonePreset: 'grounded',
+            bias: 0,
+            temperature: 1.0,
+            failForwardBoost: 0,
+            pacingMomentum: false,
+            engineCoexistence: 'decisions_only',
+            resolutionStyle: 'argmax',
+            triggerFrequency: 'dramatic',
+            targetBranchCount: 4,
+            enforceTierSpread: false,
+            consequenceFocuses: ['tactical', 'social'],
+            proposalGuidance: 'Always include social witnesses.',
+            steeringNotes: 'Honor exhaustion penalties strictly.',
+        };
+
+        for (const presetId of ['gritty', 'fail_forward', 'chaotic']) {
+            const preset = BRANCH_TONE_PRESETS[presetId];
+            const updated = applyBranchTonePreset(userCfg, presetId);
+            expect(updated.tonePreset).toBe(preset.id);
+            expect(updated.bias).toBe(preset.bias);
+            expect(updated.temperature).toBe(preset.temperature);
+            expect(updated.failForwardBoost).toBe(preset.failForwardBoost);
+            expect(updated.pacingMomentum).toBe(preset.pacingMomentum);
+
+            expect(updated.steeringNotes).toBe(userCfg.steeringNotes);
+            expect(updated.proposalGuidance).toBe(userCfg.proposalGuidance);
+            expect(updated.consequenceFocuses).toEqual(userCfg.consequenceFocuses);
+            expect(updated.engineCoexistence).toBe(userCfg.engineCoexistence);
+            expect(updated.resolutionStyle).toBe(userCfg.resolutionStyle);
+            expect(updated.triggerFrequency).toBe(userCfg.triggerFrequency);
+            expect(updated.targetBranchCount).toBe(userCfg.targetBranchCount);
+            expect(updated.enforceTierSpread).toBe(userCfg.enforceTierSpread);
+        }
+    });
+
+    it('sharpens probabilities at low temperature, flattens at high temperature, and shifts failure to mixed/complication with failForwardBoost', () => {
+        const branches = [
+            { id: 'triumph', label: 'Triumph', tier: 'triumph', description: 'Clean win' },
+            { id: 'mixed', label: 'Mixed', tier: 'mixed', description: 'Win at cost' },
+            { id: 'comp', label: 'Complication', tier: 'complication', description: 'New trouble' },
+            { id: 'fail', label: 'Failure', tier: 'failure', description: 'Hard setback' },
+        ];
+        const raw = { triumph: 0.5, mixed: 0.25, comp: 0.15, fail: 0.1 };
+
+        const unit = applyBranchSteeringProbabilities(raw, branches, { temperature: 1.0 });
+        const lowTemp = applyBranchSteeringProbabilities(raw, branches, { temperature: 0.45 });
+        const highTemp = applyBranchSteeringProbabilities(raw, branches, { temperature: 1.8 });
+
+        expect(lowTemp.triumph).toBeGreaterThan(unit.triumph);
+        const unitSpread = Math.max(...Object.values(unit)) - Math.min(...Object.values(unit));
+        const highTempSpread = Math.max(...Object.values(highTemp)) - Math.min(...Object.values(highTemp));
+        expect(highTempSpread).toBeLessThan(unitSpread);
+        expect(highTemp.triumph).toBeLessThan(unit.triumph);
+        expect(highTemp.fail).toBeGreaterThan(unit.fail);
+
+        const baseEven = { triumph: 0.25, mixed: 0.25, comp: 0.25, fail: 0.25 };
+        const baseOut = applyBranchSteeringProbabilities(baseEven, branches, { failForwardBoost: 0 });
+        const boostedOut = applyBranchSteeringProbabilities(baseEven, branches, { failForwardBoost: 0.8 });
+
+        expect(boostedOut.mixed).toBeGreaterThan(baseOut.mixed);
+        expect(boostedOut.comp).toBeGreaterThan(baseOut.comp);
+        expect(boostedOut.fail).toBeLessThan(baseOut.fail);
+        expect((boostedOut.mixed + boostedOut.comp) / boostedOut.fail).toBeGreaterThan(
+            (baseOut.mixed + baseOut.comp) / baseOut.fail
+        );
+    });
+});
+
+describe('Pacing Momentum & Controller branchHistory Tracking', () => {
+    it('computes tension shift after 2+ wins, mercy shift after 2+ setbacks, and resets on mixed', () => {
+        expect(computePacingMomentumShift([])).toBe(0);
+        expect(computePacingMomentumShift(['triumph'])).toBe(0);
+        expect(computePacingMomentumShift(['success', 'triumph'])).toBeGreaterThan(0);
+        expect(computePacingMomentumShift(['triumph', 'success', 'triumph'])).toBeGreaterThan(
+            computePacingMomentumShift(['success', 'triumph'])
+        );
+
+        expect(computePacingMomentumShift(['failure'])).toBe(0);
+        expect(computePacingMomentumShift(['complication', 'failure'])).toBeLessThan(0);
+        expect(computePacingMomentumShift(['failure', 'complication', 'failure'])).toBeLessThan(
+            computePacingMomentumShift(['complication', 'failure'])
+        );
+
+        expect(computePacingMomentumShift(['triumph', 'success', 'mixed'])).toBe(0);
+        expect(computePacingMomentumShift(['failure', 'complication', 'mixed'])).toBe(0);
+        expect(computePacingMomentumShift(['mixed', 'success'])).toBe(0);
+    });
+
+    it('tracks branchHistory across resolveNarrativeBranch, fires onBranchHistoryChanged, sends recentBranchOutcomes, shifts odds, and supports reset/restore', async () => {
+        const cfg = createDefaultConfig('full_rpg');
+        cfg.decisions.enabled = true;
+        cfg.decisions.mode = 'direct';
+        cfg.decisions.apiKey = 'or-key-123';
+        cfg.decisions.tasks.branchResolution.resolutionStyle = 'argmax';
+        cfg.decisions.tasks.branchResolution.pacingMomentum = true;
+
+        const store = makeMemoryStore({}, () => cfg);
+        const historyEvents = [];
+        const ctrl = createDecisionsController({
+            store,
+            getConfig: () => cfg,
+            onBranchHistoryChanged: (hist) => historyEvents.push(hist),
+        });
+
+        const branches = [
+            { id: 'win', label: 'Clean Strike', tier: 'triumph', description: 'Overwhelms the guard.' },
+            { id: 'cost', label: 'Trading Blows', tier: 'mixed', description: 'Lands a hit but takes a graze.' },
+            { id: 'slip', label: 'Parried Back', tier: 'failure', description: 'Guard turns the blade aside.' },
+        ];
+
+        // Turn 1: win (triumph)
+        stMocks.sendDecisionsRequest.mockResolvedValueOnce({
+            answers: { branch: { type: 'choice', choice: 'win', probabilities: { win: 0.7, cost: 0.2, slip: 0.1 } } },
+        });
+        const r1 = await ctrl.resolveNarrativeBranch({ who: 'Alex', forAction: 'Strike 1', branches });
+        expect(r1.ok).toBe(true);
+        expect(r1.chosen.tier).toBe('triumph');
+        expect(ctrl.getBranchHistory()).toEqual(['triumph']);
+        expect(historyEvents).toEqual([['triumph']]);
+        expect(stMocks.sendDecisionsRequest.mock.calls[0][0].state.recentBranchOutcomes).toBeUndefined();
+
+        // Turn 2: win (triumph) - state includes recentBranchOutcomes: ['triumph']
+        stMocks.sendDecisionsRequest.mockResolvedValueOnce({
+            answers: { branch: { type: 'choice', choice: 'win', probabilities: { win: 0.7, cost: 0.2, slip: 0.1 } } },
+        });
+        const r2 = await ctrl.resolveNarrativeBranch({ who: 'Alex', forAction: 'Strike 2', branches });
+        expect(r2.chosen.tier).toBe('triumph');
+        expect(ctrl.getBranchHistory()).toEqual(['triumph', 'triumph']);
+        expect(historyEvents[1]).toEqual(['triumph', 'triumph']);
+        expect(stMocks.sendDecisionsRequest.mock.calls[1][0].state.recentBranchOutcomes).toEqual(['triumph']);
+
+        // Turn 3: 2 trailing wins -> recentBranchOutcomes passed, momentumShift > 0, odds shift toward failure/away from triumph
+        const turn3Raw = { win: 0.5, cost: 0.3, slip: 0.2 };
+        stMocks.sendDecisionsRequest.mockResolvedValueOnce({
+            answers: { branch: { type: 'choice', choice: 'cost', probabilities: turn3Raw } },
+        });
+        const r3 = await ctrl.resolveNarrativeBranch({ who: 'Alex', forAction: 'Strike 3', branches });
+        expect(stMocks.sendDecisionsRequest.mock.calls[2][0].state.recentBranchOutcomes).toEqual(['triumph', 'triumph']);
+        expect(r3.momentumShift).toBeGreaterThan(0);
+        expect(r3.probabilities.slip).toBeGreaterThan(turn3Raw.slip);
+        expect(r3.probabilities.win).toBeLessThan(turn3Raw.win);
+
+        // Reset and restore
+        ctrl.resetSessionState();
+        expect(ctrl.getBranchHistory()).toEqual([]);
+
+        ctrl.setBranchHistory(['failure', 'complication']);
+        expect(ctrl.getBranchHistory()).toEqual(['failure', 'complication']);
+
+        stMocks.sendDecisionsRequest.mockResolvedValueOnce({
+            answers: { branch: { type: 'choice', choice: 'win', probabilities: turn3Raw } },
+        });
+        const r4 = await ctrl.resolveNarrativeBranch({ who: 'Alex', forAction: 'Recovery', branches });
+        expect(stMocks.sendDecisionsRequest.mock.calls[3][0].state.recentBranchOutcomes).toEqual(['failure', 'complication']);
+        expect(r4.momentumShift).toBeLessThan(0);
+        expect(r4.probabilities.win).toBeGreaterThan(turn3Raw.win);
+        expect(r4.probabilities.slip).toBeLessThan(turn3Raw.slip);
+    });
+});
+
+describe('Effective Branch Config, Rubric, Dice Directives, Prompt Composer & Tool Coexistence', () => {
+    it('activates branches without dice in decisions_only mode when diceStrictness=off', () => {
+        const cfg = createDefaultConfig('full_rpg');
+        cfg.diceStrictness = 'off';
+        cfg.combat.style = 'tactical';
+        cfg.decisions.enabled = true;
+        cfg.decisions.tasks.branchResolution.engineCoexistence = 'decisions_only';
+        cfg.decisions.tasks.branchResolution.triggerFrequency = 'inherit';
+
+        const eff = resolveEffectiveBranchConfig(cfg);
+        expect(eff.branchesActive).toBe(true);
+        expect(eff.diceActive).toBe(false);
+        expect(eff.decisionsBranchMode).toBe('decisions_only');
+
+        const store = makeMemoryStore({}, () => cfg);
+        const decisions = createDecisionsController({ store, getConfig: () => cfg });
+        syncNativeTools({
+            store,
+            decisions,
+            getConfig: () => cfg,
+            getActiveCombat: () => null,
+            getActiveLewdCombat: () => null,
+            getActiveScripts: () => [],
+        });
+
+        expect(stMocks.registeredTools.has('ResolveNarrativeBranch')).toBe(true);
+        expect(stMocks.registeredTools.has('RollTheDice')).toBe(false);
+        expect(stMocks.registeredTools.has('RollTheDiceD100')).toBe(false);
+
+        const dir = buildDiceDirectives({
+            strictness: 'off',
+            branchStrictness: eff.branchStrictness,
+            decisionsBranchMode: eff.decisionsBranchMode,
+            branchRubric: buildNarrativeBranchRubric(eff.branchConfig),
+        });
+        expect(dir.staticText).toContain('<Dice_Rules>');
+        expect(dir.staticText).toContain('ResolveNarrativeBranch');
+        expect(dir.staticText).not.toContain('RollTheDice');
+        expect(dir.staticText.toLowerCase()).not.toContain('roll');
+
+        const composed = composePromptZones({ config: cfg, state: store.getAllState(), modules: {} });
+        expect(composed.staticText).toContain('<Dice_Rules>');
+        expect(composed.staticText).toContain('ResolveNarrativeBranch');
+        expect(composed.staticText).not.toContain('RollTheDice');
+        expect(composed.staticText).not.toMatch(/\brolls?\b/i);
+    });
+
+    it('activates ResolveNarrativeBranch via independent triggerFrequency=dramatic when diceStrictness=off in hybrid mode', () => {
+        const cfg = createDefaultConfig('full_rpg');
+        cfg.diceStrictness = 'off';
+        cfg.decisions.enabled = true;
+        cfg.decisions.tasks.branchResolution.engineCoexistence = 'hybrid';
+        cfg.decisions.tasks.branchResolution.triggerFrequency = 'dramatic';
+
+        const eff = resolveEffectiveBranchConfig(cfg);
+        expect(eff.branchesActive).toBe(true);
+        expect(eff.diceActive).toBe(false);
+        expect(eff.branchStrictness).toBe('dramatic');
+
+        const store = makeMemoryStore({}, () => cfg);
+        const decisions = createDecisionsController({ store, getConfig: () => cfg });
+        syncNativeTools({
+            store,
+            decisions,
+            getConfig: () => cfg,
+            getActiveCombat: () => null,
+            getActiveLewdCombat: () => null,
+            getActiveScripts: () => [],
+        });
+        expect(stMocks.registeredTools.has('ResolveNarrativeBranch')).toBe(true);
+        expect(stMocks.registeredTools.has('RollTheDice')).toBe(false);
+    });
+
+    it('preserves ResolveNarrativeBranch guidance alongside [RNG_QUEUE] in Narration Combat for hybrid and decisions_only', () => {
+        for (const mode of ['hybrid', 'decisions_only']) {
+            const cfg = createDefaultConfig('full_rpg');
+            cfg.modules.combat = true;
+            cfg.combat.style = 'narration';
+            cfg.diceStrictness = 'full';
+            cfg.decisions.enabled = true;
+            cfg.decisions.tasks.branchResolution.engineCoexistence = mode;
+
+            const dir = buildDiceDirectives({
+                strictness: mode === 'hybrid' ? 'full' : 'off',
+                branchStrictness: 'full',
+                useQueue: true,
+                queueText: '[RNG_QUEUE]\nd20: 14, 7\n[/RNG_QUEUE]',
+                decisionsBranchMode: mode,
+            });
+            expect(dir.staticText).toContain('ResolveNarrativeBranch');
+            expect(dir.staticText).toContain('[RNG_QUEUE]');
+            expect(dir.dynamicText).toContain('[RNG_QUEUE]');
+
+            const composed = composePromptZones({ config: cfg, state: {}, modules: {} });
+            expect(composed.staticText).toContain('ResolveNarrativeBranch');
+            expect(composed.staticText).toContain('[RNG_QUEUE]');
+            expect(composed.dynamicText).toContain('[RNG_QUEUE]');
+        }
+    });
+
+    it('threads consequenceFocuses, proposalGuidance, targetBranchCount, steeringNotes, and preset evaluationHint into rubric, prompt, tool schema, and Decision API payload', async () => {
+        const cfg = createDefaultConfig('full_rpg');
+        cfg.diceStrictness = 'full';
+        cfg.decisions.enabled = true;
+        cfg.decisions.mode = 'direct';
+        cfg.decisions.apiKey = 'or-key-123';
+        cfg.decisions.tasks.branchResolution = {
+            ...applyBranchTonePreset(cfg.decisions.tasks.branchResolution, 'gritty'),
+            consequenceFocuses: ['tactical', 'social'],
+            proposalGuidance: 'Highlight tavern witnesses and escape routes.',
+            steeringNotes: 'Penalize heavy armor on rooftop leaps.',
+            targetBranchCount: 4,
+        };
+
+        const rubric = buildNarrativeBranchRubric(cfg.decisions.tasks.branchResolution);
+        expect(rubric).toContain('Propose 4 distinct, concrete outcome branches');
+        expect(rubric).toContain('Physical / Tactical');
+        expect(rubric).toContain('Social / Political');
+        expect(rubric).toContain('Highlight tavern witnesses and escape routes.');
+
+        const composed = composePromptZones({ config: cfg, state: {}, modules: {} });
+        expect(composed.staticText).toContain('<Dice_Rules>');
+        expect(composed.staticText).toContain('Physical / Tactical');
+        expect(composed.staticText).toContain('Social / Political');
+        expect(composed.staticText).toContain('Highlight tavern witnesses and escape routes.');
+
+        const store = makeMemoryStore({}, () => cfg);
+        const decisions = createDecisionsController({ store, getConfig: () => cfg });
+        syncNativeTools({
+            store,
+            decisions,
+            getConfig: () => cfg,
+            getActiveCombat: () => null,
+            getActiveLewdCombat: () => null,
+            getActiveScripts: () => [],
+        });
+
+        const tool = stMocks.registeredTools.get('ResolveNarrativeBranch');
+        expect(tool.description).toContain('Propose 4 possible outcome paths');
+        expect(tool.parameters.properties.branches.description).toContain('4 distinct candidate outcome paths');
+
+        stMocks.sendDecisionsRequest.mockResolvedValueOnce({
+            answers: {
+                branch: {
+                    type: 'choice',
+                    choice: 'mixed',
+                    probabilities: { triumph: 0.2, mixed: 0.5, fail: 0.3 },
+                },
+            },
+        });
+        await decisions.resolveNarrativeBranch({
+            who: 'Alex',
+            forAction: 'Leap across alley',
+            context: 'Wearing iron breastplate in rain',
+            branches: [
+                { id: 'triumph', label: 'Clean Jump', tier: 'triumph', description: 'Lands silently.' },
+                { id: 'mixed', label: 'Hard Landing', tier: 'mixed', description: 'Lands loudly, twisting ankle.' },
+                { id: 'fail', label: 'Drop to Cobbles', tier: 'failure', description: 'Slips into alley below.' },
+            ],
+        });
+
+        expect(stMocks.sendDecisionsRequest).toHaveBeenCalledTimes(1);
+        const payload = stMocks.sendDecisionsRequest.mock.calls[0][0];
+        const instr = payload.questions.branch.instructions;
+        expect(instr).toContain(BRANCH_TONE_PRESETS.gritty.evaluationHint);
+        expect(instr).toContain('Penalize heavy armor on rooftop leaps.');
+    });
+});
+
+describe('Branch Actor Grounding (resolveBranchActorSummary)', () => {
+    const richState = {
+        world: {
+            pc: { outfit: 'Dark cloak', visibleCondition: 'Slightly winded' },
+            cast: {
+                lyra: {
+                    name: 'Lyra Vance',
+                    presence: 'present',
+                    outfit: 'Traveler leathers',
+                    position: 'Flanking left',
+                    visibleCondition: 'Alert',
+                },
+                varek: {
+                    name: 'Varek Thorne',
+                    presence: 'present',
+                    outfit: 'Guildmaster coat',
+                    position: 'Behind the desk',
+                    visibleCondition: 'Calm',
+                },
+            },
+        },
+        rpgSheet: {
+            pc: {
+                name: 'Alex',
+                level: 4,
+                className: 'Rogue',
+                hp: 30,
+                maxHp: 32,
+                willpower: 18,
+                maxWillpower: 20,
+                attributes: { DEX: 17 },
+                skills: [{ name: 'Acrobatics', bonus: 6 }],
+                statuses: ['Focused'],
+            },
+            party: {
+                lyra: {
+                    name: 'Lyra Vance',
+                    level: 3,
+                    className: 'Ranger',
+                    hp: 24,
+                    maxHp: 26,
+                    willpower: 16,
+                    maxWillpower: 16,
+                    attributes: { PER: 15 },
+                    skills: [{ name: 'Tracking', bonus: 4 }],
+                    statuses: [],
+                },
+            },
+        },
+        npcs: {
+            records: {
+                lyra: createNpcRecord({
+                    name: 'Lyra Vance',
+                    role: 'Scout',
+                    personality: 'Sharp-eyed and cautious',
+                    agenda: 'Find her missing brother',
+                }),
+                varek: createNpcRecord({
+                    name: 'Varek Thorne',
+                    role: 'Guildmaster',
+                    species: 'Human',
+                    alignment: 'Lawful Neutral',
+                    personality: 'Calculating diplomat',
+                    agenda: 'Protect the Shadow Ledger',
+                    readOnPc: 'Sees Alex as a useful wildcard',
+                    notes: 'Controls harbor smuggling routes.',
+                    imageTags: '1boy, silver beard, monocle, scar',
+                    secrets: ['Actually poisoned the former Baron'],
+                }),
+            },
+        },
+        bonds: {
+            characters: {
+                varek: {
+                    name: 'Varek Thorne',
+                    mood: 'Guarded',
+                    meters: { affection: 25, trust: 40 },
+                    notes: 'Respects competence.',
+                },
+            },
+        },
+    };
+
+    it('resolves PC by name and alias "PC"', () => {
+        const byName = resolveBranchActorSummary({ who: 'Alex', state: richState, userName: 'Alex' });
+        expect(byName).toMatchObject({
+            role: 'PC',
+            name: 'Alex',
+            level: 4,
+            className: 'Rogue',
+            hp: '30/32',
+            willpower: '18/20',
+            attributes: { DEX: 17 },
+            skills: ['Acrobatics(+6)'],
+            statuses: ['Focused'],
+            outfit: 'Dark cloak',
+            condition: 'Slightly winded',
+        });
+
+        const byAlias = resolveBranchActorSummary({ who: 'PC', state: richState, userName: 'Alex' });
+        expect(byAlias).toEqual(byName);
+    });
+
+    it('resolves a Party Companion enriched with matching world.cast and npcs.records fields', () => {
+        const companion = resolveBranchActorSummary({ who: 'Lyra', state: richState, userName: 'Alex' });
+        expect(companion).toMatchObject({
+            role: 'Party Companion',
+            name: 'Lyra Vance',
+            level: 3,
+            className: 'Ranger',
+            hp: '24/26',
+            outfit: 'Traveler leathers',
+            position: 'Flanking left',
+            condition: 'Alert',
+            npcRole: 'Scout',
+            personality: 'Sharp-eyed and cautious',
+            agenda: 'Find her missing brother',
+        });
+    });
+
+    it('resolves a non-party NPC by merging npcs.records, world.cast, and bonds.characters while omitting imageTags and secrets', () => {
+        const npc = resolveBranchActorSummary({ who: 'Varek Thorne', state: richState, userName: 'Alex' });
+        expect(npc).toMatchObject({
+            role: 'Guildmaster',
+            name: 'Varek Thorne',
+            species: 'Human',
+            alignment: 'Lawful Neutral',
+            personality: 'Calculating diplomat',
+            agenda: 'Protect the Shadow Ledger',
+            readOnPc: 'Sees Alex as a useful wildcard',
+            notes: 'Controls harbor smuggling routes.',
+            presence: 'present',
+            outfit: 'Guildmaster coat',
+            position: 'Behind the desk',
+            condition: 'Calm',
+        });
+        expect(npc.bond).toContain('Mood: Guarded');
+        expect(npc.bond).toContain('affection: 25');
+        expect(npc.bond).toContain('trust: 40');
+        expect(npc.bond).toContain('Respects competence.');
+
+        expect(npc.imageTags).toBeUndefined();
+        expect(npc.secrets).toBeUndefined();
+        const serialized = JSON.stringify(npc);
+        expect(serialized).not.toContain('silver beard');
+        expect(serialized).not.toContain('poisoned the former Baron');
+    });
+
+    it('returns Unregistered Actor for unknown names without attaching PC stats', () => {
+        const unknown = resolveBranchActorSummary({ who: 'Mysterious Stranger', state: richState, userName: 'Alex' });
+        expect(unknown).toEqual({
+            role: 'Unregistered Actor',
+            name: 'Mysterious Stranger',
+        });
+        expect(unknown.hp).toBeUndefined();
+        expect(unknown.level).toBeUndefined();
+        expect(unknown.attributes).toBeUndefined();
+        expect(unknown.skills).toBeUndefined();
+    });
+});
+

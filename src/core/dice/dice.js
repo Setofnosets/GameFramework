@@ -229,8 +229,9 @@ export function generateRngQueue(rng = null, { includeD100 = false, count = 6 } 
 /**
  * Builds Static & Dynamic Zone directives for the 3-level Dice Strictness dial.
  */
-export function buildDiceDirectives({ strictness = 'off', useQueue = false, queueText = '', boardActive = false, decisionsBranchMode = 'off' } = {}) {
-    if (strictness === 'off') return { staticText: '', dynamicText: '' };
+export function buildDiceDirectives({ strictness = 'off', branchStrictness = null, useQueue = false, queueText = '', boardActive = false, decisionsBranchMode = 'off', branchRubric = '' } = {}) {
+    const effBranchStrict = decisionsBranchMode !== 'off' ? (branchStrictness || (strictness !== 'off' ? strictness : 'dramatic')) : 'off';
+    if (strictness === 'off' && effBranchStrict === 'off') return { staticText: '', dynamicText: '' };
 
     if (boardActive) {
         return {
@@ -239,12 +240,21 @@ export function buildDiceDirectives({ strictness = 'off', useQueue = false, queu
         };
     }
 
-    const scopeLine = strictness === 'dramatic'
-        ? 'Only call for rolls on genuinely uncertain, high-stakes dramatic moments. Routine actions succeed narratively without rolls.'
-        : 'Enforce full tabletop resolution: any contested, risky, or uncertain action must be resolved by an authentic roll. Never invent or fudge roll results, and never soften a failed check into roundabout success.';
+    const useBranchScope = decisionsBranchMode === 'decisions_only' || (strictness === 'off' && effBranchStrict !== 'off');
+    const scopeLine = useBranchScope
+        ? (effBranchStrict === 'dramatic'
+            ? 'Only call ResolveNarrativeBranch on genuinely uncertain, high-stakes dramatic moments. Routine actions resolve narratively without a tool call.'
+            : 'Enforce full resolution: any contested, risky, or uncertain action must be resolved via ResolveNarrativeBranch. Never invent or fudge outcomes, and never soften a chosen setback into roundabout success.')
+        : (strictness === 'dramatic'
+            ? 'Only call for rolls on genuinely uncertain, high-stakes dramatic moments. Routine actions succeed narratively without rolls.'
+            : 'Enforce full tabletop resolution: any contested, risky, or uncertain action must be resolved by an authentic roll. Never invent or fudge roll results, and never soften a failed check into roundabout success.');
 
     let mechLine;
-    if (useQueue) {
+    if (useQueue && decisionsBranchMode === 'decisions_only') {
+        mechLine = 'Call the ResolveNarrativeBranch tool (providing who, forAction, situational context, and candidate outcome branches) and honor the chosen branch strictly. Consume numbers from [RNG_QUEUE] below only when narration combat explicitly requires numeric rolls.';
+    } else if (useQueue && decisionsBranchMode === 'hybrid') {
+        mechLine = 'For quantitative/numeric checks and narration combat numbers, consume pre-rolled values strictly in order from [RNG_QUEUE] below; for multi-path narrative dilemmas, call ResolveNarrativeBranch with candidate outcome paths. Honor the returned verdict strictly.';
+    } else if (useQueue) {
         mechLine = 'Consume pre-rolled numbers strictly in order from [RNG_QUEUE] below; never invent numbers.';
     } else if (decisionsBranchMode === 'decisions_only') {
         mechLine = 'Call the ResolveNarrativeBranch tool (providing who, forAction, situational context, and 2-5 candidate outcome branches) and honor the chosen branch strictly.';
@@ -254,8 +264,13 @@ export function buildDiceDirectives({ strictness = 'off', useQueue = false, queu
         mechLine = 'Call the RollTheDice tool (committing who, forAction, and DC BEFORE rolling) and honor the returned verdict strictly.';
     }
 
+    const staticLines = [scopeLine, mechLine];
+    if (decisionsBranchMode !== 'off' && branchRubric) {
+        staticLines.push(branchRubric);
+    }
+
     return {
-        staticText: `<Dice_Rules>\n${scopeLine}\n${mechLine}\n</Dice_Rules>`,
+        staticText: `<Dice_Rules>\n${staticLines.join('\n')}\n</Dice_Rules>`,
         dynamicText: useQueue && queueText ? queueText : '',
     };
 }

@@ -22,18 +22,21 @@ import {
     applyPostTurnDecisionAnswers,
     buildNarrativeBranchQuestion,
     resolveNarrativeBranchDecision,
+    validateProposedBranches,
+    resolveBranchActorSummary,
     buildCombatAiDecisionQuestion,
     selectCombatAiMoveFromDecision,
 } from '../core/decisions/decisions.js';
 import { planNpcInjection, normalizeInjection } from '../core/entities/npc-casting.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 
-export function createDecisionsController({ store, getConfig, logPrompt = null } = {}) {
+export function createDecisionsController({ store, getConfig, logPrompt = null, onBranchHistoryChanged = null } = {}) {
     let lastDecisionsState = {
         updatedAt: 0,
         hostDecisions: {},
         preTurn: null,
         postTurn: null,
+        branchHistory: [],
         lastLatencyMs: 0,
         lastTransport: '',
         lastError: '',
@@ -45,6 +48,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null }
             hostDecisions: {},
             preTurn: null,
             postTurn: null,
+            branchHistory: [],
             lastLatencyMs: 0,
             lastTransport: '',
             lastError: '',
@@ -350,33 +354,31 @@ export function createDecisionsController({ store, getConfig, logPrompt = null }
         const dCfg = mergeDecisionsConfig(cfg.decisions);
         const brCfg = dCfg.tasks.branchResolution;
 
-        const rpg = store.getState('rpgSheet');
-        const world = store.getState('world');
-        const pc = rpg?.pc;
-        const characterSummary = pc ? {
-            name: pc.name || who,
-            level: pc.level || 1,
-            className: pc.className || '',
-            hp: `${pc.hp ?? 25}/${pc.maxHp ?? 25}`,
-            willpower: `${pc.willpower ?? 20}/${pc.maxWillpower ?? 20}`,
-            attributes: pc.attributes || {},
-            skills: (pc.skills || []).map(s => `${s.name}(+${s.bonus ?? 0})`),
-            statuses: (pc.statuses || []).map(s => (typeof s === 'string' ? s : s.name)).filter(Boolean),
-            outfit: world?.pc?.outfit || '',
-            condition: world?.pc?.visibleCondition || '',
-        } : (world?.pc ? { name: who, outfit: world.pc.outfit, condition: world.pc.visibleCondition } : null);
+        const validation = validateProposedBranches(branches, {
+            enforceTierSpread: brCfg.enforceTierSpread !== false,
+        });
+        if (!validation.ok) {
+            return { ok: false, error: validation.error, rejectedByGuardrail: true };
+        }
+
+        const characterSummary = resolveBranchActorSummary({
+            who,
+            state: store.getAllState(),
+            userName: name1 || getContext()?.name1 || '',
+        });
 
         const built = buildNarrativeBranchQuestion({
             who,
             forAction,
             context,
-            branches,
+            branches: validation.branches,
             characterSummary,
             instructions: brCfg.instructions,
+            tonePreset: brCfg.tonePreset || '',
+            steeringNotes: brCfg.steeringNotes || '',
+            pacingMomentum: Boolean(brCfg.pacingMomentum),
+            recentTiers: lastDecisionsState.branchHistory,
         });
-        if (built.branches.length < 2) {
-            return { ok: false, error: 'ResolveNarrativeBranch requires at least 2 candidate branches.' };
-        }
 
         const res = await runDecisionsRequest({
             job: 'decisions_branch',
@@ -392,8 +394,17 @@ export function createDecisionsController({ store, getConfig, logPrompt = null }
             answer: res.ok ? res.answers?.branch : null,
             resolutionStyle: brCfg.resolutionStyle || 'weighted_roll',
             bias: brCfg.bias ?? 0,
+            temperature: brCfg.temperature ?? 1.0,
+            failForwardBoost: brCfg.failForwardBoost ?? 0,
+            pacingMomentum: Boolean(brCfg.pacingMomentum),
+            recentTiers: lastDecisionsState.branchHistory,
             rng,
         });
+
+        if (resolved.ok && resolved.chosen?.tier) {
+            lastDecisionsState.branchHistory = [...lastDecisionsState.branchHistory, resolved.chosen.tier].slice(-10);
+            try { onBranchHistoryChanged?.([...lastDecisionsState.branchHistory]); } catch { /* ignore */ }
+        }
 
         return { ...resolved, transport: res.transport, latencyMs: res.latencyMs };
     }
@@ -545,6 +556,8 @@ export function createDecisionsController({ store, getConfig, logPrompt = null }
         verifyCombatToolCall,
         chooseCombatTurn,
         testDecisionsConnection,
+        getBranchHistory: () => [...lastDecisionsState.branchHistory],
+        setBranchHistory: (arr) => { lastDecisionsState.branchHistory = Array.isArray(arr) ? arr.map(String).slice(-10) : []; },
         getLastDecisionsState: () => lastDecisionsState.hostDecisions,
         getLastTelemetry: () => lastDecisionsState,
         resetSessionState,

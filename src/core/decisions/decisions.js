@@ -7,6 +7,7 @@ import { deepClone } from '../store/json-patch.js';
 import { cryptoRandomInt } from '../dice/dice.js';
 import { extractJsonObject } from '../prompt/json-extract.js';
 import { chebyshevDistance, hasLineOfSight } from '../combat/aoe.js';
+import { whoIs, nameWords } from '../entities/names.js';
 
 export const BUILT_IN_DECISIONS = {
     branchResolution: {
@@ -74,6 +75,87 @@ export const BUILT_IN_DECISIONS = {
     },
 };
 
+export const BRANCH_TONE_PRESETS = {
+    grounded: {
+        id: 'grounded',
+        label: 'Grounded / Simulationist',
+        description: 'Strictly weighs character stats, injuries, gear, and leverage with calibrated odds.',
+        bias: 0,
+        temperature: 0.85,
+        failForwardBoost: 0,
+        pacingMomentum: false,
+        evaluationHint: 'Prioritize realistic capability, stats, gear, injuries, and concrete tactical/situational leverage above dramatic convenience.',
+    },
+    heroic: {
+        id: 'heroic',
+        label: 'Heroic / Pulp',
+        description: 'Favors bold competence, daring saves, and heroic momentum.',
+        bias: -1,
+        temperature: 1.0,
+        failForwardBoost: 0.35,
+        pacingMomentum: true,
+        evaluationHint: 'Reward bold initiative, heroic grit, and clever improvisation; reserve total defeat for reckless overreach.',
+    },
+    gritty: {
+        id: 'gritty',
+        label: 'Gritty / Noir',
+        description: 'Harsh stakes where victories carry real costs and setbacks bite.',
+        bias: 1.25,
+        temperature: 0.9,
+        failForwardBoost: 0,
+        pacingMomentum: false,
+        evaluationHint: 'Enforce unforgiving consequences, attrition, and real risk; clean triumphs should be rare unless leverage is overwhelming.',
+    },
+    fail_forward: {
+        id: 'fail_forward',
+        label: 'Fail-Forward Drama',
+        description: 'Boosts mixed outcomes and costly twists over dead-end failures so scenes stay in motion.',
+        bias: 0.25,
+        temperature: 1.1,
+        failForwardBoost: 0.75,
+        pacingMomentum: true,
+        evaluationHint: 'Favor dramatic momentum, partial wins with strings attached, and escalating complications over flat stalemates or dead-end failures.',
+    },
+    chaotic: {
+        id: 'chaotic',
+        label: 'Chaotic / Unpredictable',
+        description: 'Flattens odds so wild upsets, miracles, and disasters happen more often.',
+        bias: 0,
+        temperature: 1.65,
+        failForwardBoost: 0.25,
+        pacingMomentum: false,
+        evaluationHint: 'Keep unlikely twists and volatile outcomes live whenever the situation has genuine uncertainty.',
+    },
+};
+
+export const BRANCH_CONSEQUENCE_FOCUSES = {
+    tactical: {
+        id: 'tactical',
+        label: 'Physical / Tactical',
+        promptHint: 'positioning, hazards, injuries, or combat advantage',
+    },
+    social: {
+        id: 'social',
+        label: 'Social / Political',
+        promptHint: 'reputation, leverage, witnesses, faction heat, or social fallout',
+    },
+    relationships: {
+        id: 'relationships',
+        label: 'Relationship Stakes',
+        promptHint: 'trust, attraction, rivalry, loyalty, or emotional shifts with NPCs',
+    },
+    resources: {
+        id: 'resources',
+        label: 'Resource & Cost',
+        promptHint: 'exhaustion, spent gear/gold, time pressure, or costly bargains',
+    },
+    mystery: {
+        id: 'mystery',
+        label: 'Mystery & Plot Twists',
+        promptHint: 'hidden clues, unintended revelations, secrets exposed, or third-party interference',
+    },
+};
+
 export function createDefaultDecisionsConfig() {
     return {
         enabled: false,
@@ -88,7 +170,17 @@ export function createDefaultDecisionsConfig() {
                 enabled: true,
                 resolutionStyle: 'weighted_roll', // 'weighted_roll' | 'argmax'
                 engineCoexistence: 'hybrid', // 'hybrid' | 'decisions_only' | 'dice_only'
+                triggerFrequency: 'inherit', // 'inherit' | 'dramatic' | 'full'
+                tonePreset: 'grounded', // 'grounded' | 'heroic' | 'gritty' | 'fail_forward' | 'chaotic' | 'custom'
                 bias: 0, // -2 (Heroic/Forgiving) to +2 (Gritty/Dramatic)
+                temperature: 1.0,
+                failForwardBoost: 0,
+                pacingMomentum: false,
+                targetBranchCount: 3,
+                enforceTierSpread: true,
+                consequenceFocuses: [],
+                proposalGuidance: '',
+                steeringNotes: '',
                 instructions: 'Evaluate the plausibility of each candidate narrative branch given the character sheet, active statuses, and scene context.',
             },
             lorebookActivation: {
@@ -147,11 +239,67 @@ export function mergeDecisionsConfig(raw) {
     for (const [k, v] of Object.entries(def.tasks)) {
         mergedTasks[k] = { ...v, ...(raw.tasks?.[k] && typeof raw.tasks[k] === 'object' ? raw.tasks[k] : {}) };
     }
+    const validFocusIds = new Set(Object.keys(BRANCH_CONSEQUENCE_FOCUSES));
+    if (mergedTasks.branchResolution) {
+        const rawFocuses = Array.isArray(mergedTasks.branchResolution.consequenceFocuses)
+            ? mergedTasks.branchResolution.consequenceFocuses
+            : [];
+        mergedTasks.branchResolution.consequenceFocuses = [...new Set(rawFocuses.filter(id => validFocusIds.has(id)))];
+    }
     return {
         ...def,
         ...raw,
         tasks: mergedTasks,
         customList: Array.isArray(raw.customList) ? deepClone(raw.customList) : [],
+    };
+}
+
+export function applyBranchTonePreset(branchCfg = {}, presetId = 'grounded') {
+    const preset = BRANCH_TONE_PRESETS[presetId];
+    if (!preset) {
+        return { ...(branchCfg || {}), tonePreset: branchCfg?.tonePreset || 'grounded' };
+    }
+    return {
+        ...(branchCfg || {}),
+        tonePreset: preset.id,
+        bias: preset.bias,
+        temperature: preset.temperature,
+        failForwardBoost: preset.failForwardBoost,
+        pacingMomentum: preset.pacingMomentum,
+    };
+}
+
+export function resolveEffectiveBranchConfig(config = {}) {
+    const dCfg = mergeDecisionsConfig(config?.decisions);
+    const br = dCfg.tasks.branchResolution;
+    const decisionsEnabled = Boolean(dCfg.enabled && br.enabled !== false);
+    const coexistence = decisionsEnabled ? (br.engineCoexistence || 'hybrid') : 'dice_only';
+    const diceStrictness = config?.diceStrictness || 'off';
+
+    let branchStrictness = 'off';
+    if (decisionsEnabled && coexistence !== 'dice_only') {
+        if (br.triggerFrequency === 'dramatic' || br.triggerFrequency === 'full') {
+            branchStrictness = br.triggerFrequency;
+        } else {
+            branchStrictness = diceStrictness !== 'off'
+                ? diceStrictness
+                : (coexistence === 'decisions_only' ? 'dramatic' : 'off');
+        }
+    }
+
+    const diceActive = diceStrictness !== 'off' && (coexistence === 'dice_only' || coexistence === 'hybrid');
+    const branchesActive = branchStrictness !== 'off' && (coexistence === 'decisions_only' || coexistence === 'hybrid');
+    const decisionsBranchMode = !branchesActive ? 'off' : (diceActive ? 'hybrid' : 'decisions_only');
+
+    return {
+        decisionsEnabled,
+        coexistence,
+        diceStrictness,
+        branchStrictness,
+        diceActive,
+        branchesActive,
+        decisionsBranchMode,
+        branchConfig: br,
     };
 }
 
@@ -942,6 +1090,76 @@ export function normalizeBranches(branches = []) {
         });
 }
 
+export function buildNarrativeBranchRubric(branchCfg = {}) {
+    const targetCount = Math.max(2, Math.min(5, Math.round(Number(branchCfg?.targetBranchCount) || 3)));
+    const lines = [
+        `Propose ${targetCount} distinct, concrete outcome branches that meaningfully change the scene (avoid filler duplicates or unearned instant wins).`,
+    ];
+    if (branchCfg?.enforceTierSpread !== false) {
+        lines.push('Include genuine risk: span at least 2 tiers with at least one positive outcome (triumph/success) AND at least one setback or costly path (mixed, complication, or failure) — single-tier or all-positive branch sets will be rejected.');
+    } else {
+        lines.push('Vary branch tiers honestly across genuine stakes and risk (triumph, success, mixed, complication, failure).');
+    }
+    if (Array.isArray(branchCfg?.consequenceFocuses)) {
+        const parts = branchCfg.consequenceFocuses
+            .map(id => BRANCH_CONSEQUENCE_FOCUSES[id])
+            .filter(Boolean)
+            .map(f => `${f.label} (${f.promptHint})`);
+        if (parts.length) {
+            lines.push(`Consequence focus: ${parts.join('; ')}.`);
+        }
+    }
+    const guidance = String(branchCfg?.proposalGuidance || '').trim();
+    if (guidance) {
+        lines.push(`Branch proposal guidance: ${guidance}`);
+    }
+    return lines.join('\n');
+}
+
+export function validateProposedBranches(branches = [], { enforceTierSpread = true } = {}) {
+    const norm = normalizeBranches(branches);
+    if (norm.length < 2) {
+        return { ok: false, branches: norm, error: 'ResolveNarrativeBranch requires at least 2 candidate branches.' };
+    }
+    if (enforceTierSpread) {
+        const POSITIVE = new Set(['triumph', 'success']);
+        if (new Set(norm.map(b => b.tier)).size < 2) {
+            return {
+                ok: false,
+                branches: norm,
+                error: `Tier spread guardrail: all proposed branches share the same tier ("${norm[0].tier}"). Re-call ResolveNarrativeBranch with distinct tiers including at least one setback/costly path (mixed, complication, or failure) alongside a success path.`,
+            };
+        }
+        if (norm.every(b => POSITIVE.has(b.tier))) {
+            return {
+                ok: false,
+                branches: norm,
+                error: 'Tier spread guardrail: all proposed branches are positive (triumph/success) with no genuine risk. Re-call ResolveNarrativeBranch including at least one mixed, complication, or failure branch.',
+            };
+        }
+    }
+    return { ok: true, branches: norm };
+}
+
+export function computePacingMomentumShift(recentTiers = []) {
+    if (!Array.isArray(recentTiers) || !recentTiers.length) return 0;
+    const tierSign = (tier) => {
+        const t = String(tier || '').toLowerCase();
+        if (t === 'triumph' || t === 'success') return 1;
+        if (t === 'complication' || t === 'failure') return -1;
+        return 0;
+    };
+    const streakSign = tierSign(recentTiers[recentTiers.length - 1]);
+    if (streakSign === 0) return 0;
+    let streakLen = 0;
+    for (let i = recentTiers.length - 1; i >= 0; i--) {
+        if (tierSign(recentTiers[i]) !== streakSign) break;
+        streakLen += 1;
+    }
+    if (streakLen < 2) return 0;
+    return Number((streakSign * Math.min(1.0, (streakLen - 1) * 0.45)).toFixed(2));
+}
+
 export function buildNarrativeBranchQuestion({
     who = 'PC',
     forAction = 'Action',
@@ -949,6 +1167,10 @@ export function buildNarrativeBranchQuestion({
     branches = [],
     characterSummary = null,
     instructions = '',
+    tonePreset = '',
+    steeringNotes = '',
+    pacingMomentum = false,
+    recentTiers = [],
 } = {}) {
     const norm = normalizeBranches(branches);
     const criteria = {};
@@ -956,41 +1178,74 @@ export function buildNarrativeBranchQuestion({
         criteria[b.id] = `[Tier: ${b.tier}] ${b.label}: ${b.description}`;
     }
     const baseInstr = instructions || 'Evaluate the plausibility of each candidate narrative branch given the character sheet, active statuses, and scene context.';
+    const instrParts = [
+        `${baseInstr} Assign higher probability to outcomes that fit ${who}'s capabilities, conditions, and leverage.`,
+    ];
+    if (tonePreset && BRANCH_TONE_PRESETS[tonePreset]?.evaluationHint) {
+        instrParts.push(BRANCH_TONE_PRESETS[tonePreset].evaluationHint);
+    }
+    const trimmedNotes = String(steeringNotes || '').trim();
+    if (trimmedNotes) {
+        instrParts.push(`User house rules & steering priorities: ${trimmedNotes}`);
+    }
+    const state = {
+        who,
+        forAction,
+        context: String(context || ''),
+        ...(characterSummary ? { character: characterSummary } : {}),
+        ...(pacingMomentum && Array.isArray(recentTiers) && recentTiers.length
+            ? { recentBranchOutcomes: recentTiers.slice(-5) }
+            : {}),
+    };
     return {
         branches: norm,
-        state: {
-            who,
-            forAction,
-            context: String(context || ''),
-            ...(characterSummary ? { character: characterSummary } : {}),
-        },
+        state,
         questions: {
             branch: {
                 type: 'choice',
-                instructions: `${baseInstr} Assign higher probability to outcomes that fit ${who}'s capabilities, conditions, and leverage.`,
+                instructions: instrParts.join(' '),
                 criteria,
             },
         },
     };
 }
 
-export function applyBiasToBranchProbabilities(probs = {}, branches = [], bias = 0) {
-    const clampedBias = Math.max(-2, Math.min(2, Number(bias) || 0));
+export function applyBranchSteeringProbabilities(
+    probs = {},
+    branches = [],
+    { bias = 0, temperature = 1.0, failForwardBoost = 0, momentumShift = 0 } = {}
+) {
+    const T = Math.max(0.35, Math.min(2.5, Number(temperature) || 1.0));
+    const effBias = Math.max(-2.5, Math.min(2.5, (Number(bias) || 0) + (Number(momentumShift) || 0)));
+    const ff = Math.max(0, Math.min(1, Number(failForwardBoost) || 0));
     const weighted = {};
     let sum = 0;
     for (const b of branches) {
         const baseP = Math.max(0.0001, Number(probs[b.id]) || 0);
+        const tempP = T === 1 ? baseP : Math.pow(baseP, 1 / T);
         const tension = TIER_TENSION[b.tier] ?? 0;
-        const factor = clampedBias === 0 ? 1 : Math.exp(clampedBias * 0.65 * tension);
-        const w = baseP * factor;
+        const biasFactor = effBias === 0 ? 1 : Math.exp(effBias * 0.65 * tension);
+        let ffFactor = 1;
+        if (ff !== 0) {
+            if (b.tier === 'mixed') ffFactor = Math.exp(ff * 0.85);
+            else if (b.tier === 'complication') ffFactor = Math.exp(ff * 0.65);
+            else if (b.tier === 'failure') ffFactor = Math.exp(-ff * 0.75);
+        }
+        const w = tempP * biasFactor * ffFactor;
         weighted[b.id] = w;
         sum += w;
     }
     const out = {};
     for (const b of branches) {
-        out[b.id] = sum > 0 ? Number((weighted[b.id] / sum).toFixed(4)) : Number((1 / Math.max(1, branches.length)).toFixed(4));
+        out[b.id] = sum > 0
+            ? Number((weighted[b.id] / sum).toFixed(4))
+            : Number((1 / Math.max(1, branches.length)).toFixed(4));
     }
     return out;
+}
+
+export function applyBiasToBranchProbabilities(probs = {}, branches = [], bias = 0) {
+    return applyBranchSteeringProbabilities(probs, branches, { bias });
 }
 
 function drawUnitFloat(rng) {
@@ -1006,6 +1261,10 @@ export function resolveNarrativeBranchDecision({
     answer = null,
     resolutionStyle = 'weighted_roll',
     bias = 0,
+    temperature = 1.0,
+    failForwardBoost = 0,
+    pacingMomentum = false,
+    recentTiers = [],
     rng = null,
 } = {}) {
     const norm = normalizeBranches(branches);
@@ -1029,7 +1288,15 @@ export function resolveNarrativeBranchDecision({
         }
     }
 
-    const probs = applyBiasToBranchProbabilities(rawProbs, norm, bias);
+    const clampedTemp = Math.max(0.35, Math.min(2.5, Number(temperature) || 1.0));
+    const clampedFf = Math.max(0, Math.min(1, Number(failForwardBoost) || 0));
+    const momentumShift = pacingMomentum ? computePacingMomentumShift(recentTiers) : 0;
+    const probs = applyBranchSteeringProbabilities(rawProbs, norm, {
+        bias,
+        temperature: clampedTemp,
+        failForwardBoost: clampedFf,
+        momentumShift,
+    });
     const style = resolutionStyle === 'argmax' ? 'argmax' : 'weighted_roll';
 
     let chosen = norm[0];
@@ -1049,7 +1316,10 @@ export function resolveNarrativeBranchDecision({
         if (!chosen) chosen = norm[norm.length - 1];
     }
 
-    const modeLabel = style === 'argmax' ? 'Argmax' : `Weighted Roll ${Math.round((roll ?? 0) * 100)}%`;
+    const baseModeLabel = style === 'argmax' ? 'Argmax' : `Weighted Roll ${Math.round((roll ?? 0) * 100)}%`;
+    const modeLabel = momentumShift !== 0
+        ? `${baseModeLabel} · Momentum ${momentumShift > 0 ? '+' : ''}${momentumShift}`
+        : baseModeLabel;
     const probSummary = norm.map(b => `${b.label} ${Math.round((probs[b.id] || 0) * 100)}%`).join(', ');
     const formatted = `⚖️ ${who} (${forAction}) — Decision Model [${modeLabel}]: [${probSummary}] → Chosen Path: [${chosen.tier.toUpperCase()}] ${chosen.label} — ${chosen.description}`;
 
@@ -1059,12 +1329,117 @@ export function resolveNarrativeBranchDecision({
         forAction,
         resolutionStyle: style,
         bias: Number(bias) || 0,
+        temperature: clampedTemp,
+        failForwardBoost: clampedFf,
+        momentumShift,
         roll,
         rawProbabilities: rawProbs,
         probabilities: probs,
         chosen,
         formatted,
     };
+}
+
+export function resolveBranchActorSummary({ who = 'PC', state = {}, userName = '' } = {}) {
+    const rpg = state?.rpgSheet;
+    const world = state?.world;
+    const npcs = state?.npcs;
+    const bonds = state?.bonds;
+
+    const summarizeUnit = (u, role, extra = {}) => ({
+        role,
+        name: u.name || who,
+        level: u.level || 1,
+        className: u.className || '',
+        hp: `${u.hp ?? 25}/${u.maxHp ?? 25}`,
+        willpower: `${u.willpower ?? 20}/${u.maxWillpower ?? 20}`,
+        attributes: u.attributes || {},
+        skills: (u.skills || []).map(s => (typeof s === 'string' ? s : `${s.name}(+${s.bonus ?? 0})`)),
+        statuses: (u.statuses || []).map(s => (typeof s === 'string' ? s : s.name)).filter(Boolean),
+        ...extra,
+    });
+
+    const pcAliases = [userName, 'PC', 'Player', 'You', 'User', '{{user}}'].filter(Boolean);
+    const isPcMatch = !nameWords(who) || Boolean(
+        whoIs({ pc: { name: rpg?.pc?.name || userName || 'PC', aliases: pcAliases } }, who)
+    );
+    if (isPcMatch) {
+        if (rpg?.pc) {
+            return summarizeUnit(rpg.pc, 'PC', {
+                outfit: world?.pc?.outfit || '',
+                condition: world?.pc?.visibleCondition || '',
+            });
+        }
+        if (world?.pc) {
+            return {
+                role: 'PC',
+                name: userName || who || 'PC',
+                outfit: world.pc.outfit || '',
+                condition: world.pc.visibleCondition || '',
+            };
+        }
+        return null;
+    }
+
+    const partyKey = whoIs(rpg?.party, who, { nickname: true });
+    if (partyKey && rpg?.party?.[partyKey]) {
+        const castKey = whoIs(world?.cast, who, { nickname: true });
+        const npcKey = whoIs(npcs?.records, who, { nickname: true });
+        const cast = castKey ? world?.cast?.[castKey] : null;
+        const npc = npcKey ? npcs?.records?.[npcKey] : null;
+        const extra = {};
+        if (cast?.outfit) extra.outfit = cast.outfit;
+        if (cast?.position) extra.position = cast.position;
+        if (cast?.visibleCondition) extra.condition = cast.visibleCondition;
+        if (npc?.role) extra.npcRole = npc.role;
+        if (npc?.personality) extra.personality = npc.personality;
+        if (npc?.agenda) extra.agenda = npc.agenda;
+        return summarizeUnit(rpg.party[partyKey], 'Party Companion', extra);
+    }
+
+    const npcKey = whoIs(npcs?.records, who, { nickname: true });
+    const castKey = whoIs(world?.cast, who, { nickname: true });
+    const bondKey = whoIs(bonds?.characters, who, { nickname: true });
+    if (npcKey || castKey || bondKey) {
+        const npc = npcKey ? npcs?.records?.[npcKey] : null;
+        const cast = castKey ? world?.cast?.[castKey] : null;
+        const bond = bondKey ? bonds?.characters?.[bondKey] : null;
+        const summary = {
+            role: npc?.role || 'NPC',
+            name: npc?.name || cast?.name || bond?.name || String(who),
+        };
+        if (npc) {
+            if (npc.species) summary.species = npc.species;
+            if (npc.alignment) summary.alignment = npc.alignment;
+            if (npc.personality) summary.personality = npc.personality;
+            if (npc.agenda) summary.agenda = npc.agenda;
+            if (npc.readOnPc) summary.readOnPc = npc.readOnPc;
+            if (npc.notes) summary.notes = String(npc.notes).slice(0, 300);
+        }
+        if (cast) {
+            if (cast.presence) summary.presence = cast.presence;
+            if (cast.outfit) summary.outfit = cast.outfit;
+            if (cast.position) summary.position = cast.position;
+            if (cast.visibleCondition) summary.condition = cast.visibleCondition;
+        }
+        if (bond) {
+            const bondParts = [];
+            const mood = bond.mood || bond.values?.mood;
+            if (mood) bondParts.push(`Mood: ${mood}`);
+            const meters = bond.meters || bond.values;
+            if (meters && typeof meters === 'object') {
+                const meterList = Object.entries(meters)
+                    .filter(([k, v]) => k !== 'mood' && v !== undefined && v !== null && v !== '')
+                    .map(([k, v]) => `${k}: ${v}`);
+                if (meterList.length) bondParts.push(meterList.join(', '));
+            }
+            if (bond.notes) bondParts.push(String(bond.notes).slice(0, 200));
+            if (bondParts.length) summary.bond = bondParts.join(' | ');
+        }
+        return summary;
+    }
+
+    return { role: 'Unregistered Actor', name: String(who || 'Unknown') };
 }
 
 // ── Tactical Combat AI Move Selector ───────────────────────────────────────

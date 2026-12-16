@@ -16,6 +16,8 @@ export const TAB_USER_CONTENT = {
         { path: ['workers', 'overrides'], label: 'per-worker connection profiles' },
         { path: ['decisions', 'apiKey'], label: 'Decisions API key' },
         { path: ['decisions', 'customList'], label: 'custom decisions list' },
+        { path: ['decisions', 'tasks', 'branchResolution', 'steeringNotes'], label: 'branch steering house rules' },
+        { path: ['decisions', 'tasks', 'branchResolution', 'proposalGuidance'], label: 'branch proposal guidance' },
     ],
     trackers: [
         { path: ['customTrackers', 'schemas'], label: 'custom trackers' },
