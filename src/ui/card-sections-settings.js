@@ -50,7 +50,7 @@ export function cardSectionsSettingsHtml(cfg) {
                 <td>${injectSel}</td>
                 <td style="text-align:center;"><input type="checkbox" class="gf-cs-ai" data-id="${esc(e.id)}" ${e.aiUpdate ? 'checked' : ''} ${aiLocked ? 'disabled' : ''} title="Let the AI update this during play"></td>
                 <td style="text-align:center;"><input type="checkbox" class="gf-cs-hidden" data-id="${esc(e.id)}" ${e.hidden ? 'checked' : ''} ${e.locked ? 'disabled title="Core identity field — always shown"' : ''}></td>
-                <td>${e.scope === 'global' ? `<button type="button" class="gf-btn-xs gf-cs-del" data-id="${esc(e.id)}" title="Delete this custom section">🗑</button>` : ''}</td>
+                <td>${e.scope === 'global' ? `<button type="button" class="gf-btn-xs gf-cs-del" data-id="${esc(e.id)}" title="Delete this custom section"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>` : ''}</td>
             </tr>`;
     }).join('');
 

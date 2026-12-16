@@ -60,7 +60,7 @@ function renderHooksDrawer(ambition, { isLineage = false } = {}) {
     const clsPrefix = isLineage ? 'gf-lin-hook' : 'gf-amb-hook';
     return `
         <details class="gf-cs-hooks-drawer" style="margin-top:6px;">
-            <summary class="gf-muted-sm" style="cursor:pointer;">🕵 Planted Hooks (Spoiler) — ${activeCount} active · ${resolvedCount} resolved · ${closedCount} closed</summary>
+            <summary class="gf-muted-sm" style="cursor:pointer;"><i class="fa-solid fa-user-secret" aria-hidden="true"></i> Planted Hooks (Spoiler) — ${activeCount} active · ${resolvedCount} resolved · ${closedCount} closed</summary>
             <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
                 ${allHooks.length ? allHooks.map(h => `
                     <div class="gf-card" style="padding:5px 8px;margin:0;">
@@ -124,7 +124,7 @@ function renderInlineClassEditor(card) {
     return `
         <div class="gf-inspect-panel" id="gf-class-card-editor">
             <div class="gf-card-title">
-                <strong>✎ Editing Class Card: ${esc(card.name)}</strong>
+                <strong><i class="fa-solid fa-pen" aria-hidden="true"></i> Editing Class Card: ${esc(card.name)}</strong>
                 <div class="gf-chips" style="margin:0;">
                     <button type="button" class="gf-btn-xs gf-btn-primary gf-ced-save">Save Card</button>
                     <button type="button" class="gf-btn-xs gf-ced-cancel">Cancel</button>
@@ -145,7 +145,7 @@ function renderInlineClassEditor(card) {
                     <input id="ced-trial" class="gf-input" value="${esc(card.unlocks?.mastered?.capstoneTrial || '')}" />
                 </div>
             </div>
-            <label class="gf-toggle-row" style="margin-top:4px;"><input type="checkbox" id="ced-lock" ${card.locked ? 'checked' : ''} /><span>🔒 Lock Class Card (protect manual edits from auto-recompile)</span></label>
+            <label class="gf-toggle-row" style="margin-top:4px;"><input type="checkbox" id="ced-lock" ${card.locked ? 'checked' : ''} /><span><i class="fa-solid fa-lock" aria-hidden="true"></i> Lock Class Card (protect manual edits from auto-recompile)</span></label>
             <div class="gf-section-label" style="margin-top:6px;">5 Mastery Tier Skills</div>
             ${CLASS_MASTERY_TIERS.map(t => {
                 const sk = card.unlocks?.[t.id]?.skill || {};
@@ -242,7 +242,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
 
         const switcherHtml = showSwitcher ? `
             <div class="gf-cs-char-switcher gf-chips" style="margin-bottom:8px;">
-                <button type="button" class="gf-btn-xs ${!selectedCharId ? 'gf-btn-primary' : ''} gf-cs-pick-char" data-cid="">👤 ${esc(pcName)}</button>
+                <button type="button" class="gf-btn-xs ${!selectedCharId ? 'gf-btn-primary' : ''} gf-cs-pick-char" data-cid=""><i class="fa-solid fa-user" aria-hidden="true"></i> ${esc(pcName)}</button>
                 ${companions.map(c => `<button type="button" class="gf-btn-xs ${selectedCharId === c.id ? 'gf-btn-primary' : ''} gf-cs-pick-char" data-cid="${esc(c.id)}">${c.role === 'party' ? '🛡' : '👥'} ${esc(c.name)}${c.paused ? ' (Paused)' : ''}</button>`).join('')}
             </div>
             ${selectedCharId ? `
@@ -250,7 +250,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     <span><strong>${esc(subject.name)}</strong> <span class="gf-badge">${esc(subject.role || 'npc')}</span> ${subject.paused ? '<span class="gf-badge" style="color:var(--gf-warn);">Paused</span>' : ''}</span>
                     <div class="gf-chips" style="margin:0;">
                         <button type="button" class="gf-btn-xs gf-cs-comp-pause">${subject.paused ? '▶ Resume Tracking' : '⏸ Pause Tracking'}</button>
-                        <button type="button" class="gf-btn-xs gf-cs-comp-rm">🗑 Remove</button>
+                        <button type="button" class="gf-btn-xs gf-cs-comp-rm"><i class="fa-solid fa-trash-can" aria-hidden="true"></i> Remove</button>
                     </div>
                 </div>
             ` : ''}
@@ -281,15 +281,15 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ${switcherHtml}
                 <div class="gf-card">
                     <div class="gf-card-title">
-                        <span>🧬 Active Race: <strong>${esc(subject.raceName || 'Unset')}</strong> ${subject.raceName ? raceStatusBadge(activeRaceCard, runtime.raceDrafts?.reasonFor(subject.raceId)) : ''} ${subject.bloodlineAwakened ? '<span class="gf-badge" style="color:var(--gf-good);">Bloodline Awakened</span>' : ''}</span>
+                        <span><i class="fa-solid fa-dna" aria-hidden="true"></i> Active Race: <strong>${esc(subject.raceName || 'Unset')}</strong> ${subject.raceName ? raceStatusBadge(activeRaceCard, runtime.raceDrafts?.reasonFor(subject.raceId)) : ''} ${subject.bloodlineAwakened ? '<span class="gf-badge" style="color:var(--gf-good);">Bloodline Awakened</span>' : ''}</span>
                         <div class="gf-chips" style="margin:0;">
                             <input id="gf-lin-race-inp" class="gf-input" placeholder="Set race name..." value="${esc(subject.raceName || '')}" style="width:140px;" />
                             <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-set-race">Set</button>
-                            ${subject.raceName ? '<button type="button" class="gf-btn-xs gf-lin-compile-race">↻ AI Compile</button>' : ''}
-                            ${subject.raceName && !subject.bloodlineAwakened ? '<button type="button" class="gf-btn-xs gf-lin-awaken">★ Awaken Bloodline</button>' : ''}
+                            ${subject.raceName ? '<button type="button" class="gf-btn-xs gf-lin-compile-race"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> AI Compile</button>' : ''}
+                            ${subject.raceName && !subject.bloodlineAwakened ? '<button type="button" class="gf-btn-xs gf-lin-awaken"><i class="fa-solid fa-star" aria-hidden="true"></i> Awaken Bloodline</button>' : ''}
                         </div>
                     </div>
-                    ${subject.forcedRaceArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);margin-top:4px;">⚠ Forced Race Arc: ${esc(subject.forcedRaceArc.raceName)} (${esc(subject.forcedRaceArc.cause)})</div>` : ''}
+                    ${subject.forcedRaceArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);margin-top:4px;"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Forced Race Arc: ${esc(subject.forcedRaceArc.raceName)} (${esc(subject.forcedRaceArc.cause)})</div>` : ''}
                     ${subject.raceName && (activeRaceStatus === 'draft' || activeRaceStatus === 'missing') ? `
                         <div class="gf-muted-sm" style="margin-top:4px;">Racial traits and skills appear once the Race Card is compiled${runtime.raceDrafts?.isRunning() ? ' (compiling now…)' : '. Use ↻ AI Compile to do it now'}.</div>
                     ` : activeRaceCard ? `
@@ -297,7 +297,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         ${activeRaceCard.traits?.summary ? `<div class="gf-muted-sm"><strong>Traits:</strong> ${esc(activeRaceCard.traits.summary)}</div>` : ''}
                         <div class="gf-chips" style="margin-top:4px;">
                             ${(activeRaceCard.innateSkills || []).map(sk => `<span class="gf-chip">${esc(sk.name)}</span>`).join('')}
-                            ${activeRaceCard.awakened?.skill ? `<span class="gf-chip" style="border-color:var(--gf-good);">★ ${esc(activeRaceCard.awakened.skill.name)} (Lv.${activeRaceCard.awakened.minLevel || 5})</span>` : ''}
+                            ${activeRaceCard.awakened?.skill ? `<span class="gf-chip" style="border-color:var(--gf-good);"><i class="fa-solid fa-star" aria-hidden="true"></i> ${esc(activeRaceCard.awakened.skill.name)} (Lv.${activeRaceCard.awakened.minLevel || 5})</span>` : ''}
                         </div>
                     ` : '<div class="gf-muted-sm" style="margin-top:4px;">Set a race above to attach canonical racial traits and skills.</div>'}
                 </div>
@@ -306,11 +306,11 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     <div class="gf-section-label">Transformations &amp; Alternate Forms</div>
                     ${subject.activeFormName ? `
                         <div class="gf-card" style="border-color:var(--gf-accent);">
-                            <div class="gf-card-title"><span>✨ Active Form: <strong>${esc(subject.activeFormName)}</strong></span><button type="button" class="gf-btn-xs gf-lin-revert-form">Revert Form</button></div>
+                            <div class="gf-card-title"><span><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Active Form: <strong>${esc(subject.activeFormName)}</strong></span><button type="button" class="gf-btn-xs gf-lin-revert-form">Revert Form</button></div>
                         </div>
                     ` : ''}
-                    <div class="gf-chips" style="margin-bottom:6px;">
-                        <button type="button" class="gf-btn-xs gf-lin-discover">🔍 Discover Evolutions &amp; Forms</button>
+                    <div class="gf-toolbar">
+                        <button type="button" class="gf-btn-xs gf-lin-discover"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Discover Evolutions &amp; Forms</button>
                     </div>
                     ${transforms.length ? transforms.map(t => `
                         <div class="gf-card">
@@ -336,7 +336,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     ` : `
                         <div class="gf-form-inline" style="margin-bottom:6px;">
                             <input id="gf-lin-amb-inp" class="gf-input" placeholder="Pin lineage ambition (evolution or form)..." style="flex:1;" />
-                            <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-pin-amb">📌 Pin Lineage Goal</button>
+                            <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-pin-amb"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> Pin Lineage Goal</button>
                         </div>
                     `}
                     <div class="gf-section-label">Racial Evolutions (${evolutions.length})</div>
@@ -347,7 +347,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                                 <div class="gf-card-title">
                                     <span>${esc(e.name)} <span class="gf-badge">${esc(e.status || 'available')}</span></span>
                                     <div class="gf-chips" style="margin:0;">
-                                        <button type="button" class="gf-btn-xs gf-lin-pin-evo" data-name="${esc(e.name)}" data-cond="${esc(e.condition || '')}">📌 Pin</button>
+                                        <button type="button" class="gf-btn-xs gf-lin-pin-evo" data-name="${esc(e.name)}" data-cond="${esc(e.condition || '')}"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> Pin</button>
                                         <button type="button" class="gf-btn-xs ${gate.allowed ? 'gf-btn-primary' : ''} gf-lin-evolve" data-name="${esc(e.name)}" ${gate.allowed ? '' : `disabled title="${esc(gate.reason)}"`}>${gate.allowed ? 'Evolve' : '🔒 Locked'}</button>
                                     </div>
                                 </div>
@@ -471,7 +471,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
             bodyHtml = `
                 <div class="gf-form-inline" style="margin-bottom:8px;">
                     <input id="gf-enc-race-name" class="gf-input" placeholder="Add & compile canonical race (e.g. High Elf)..." style="flex:1;" />
-                    <button type="button" class="gf-btn-xs gf-btn-primary gf-enc-add-race">⚡ Add &amp; Compile Race</button>
+                    <button type="button" class="gf-btn-xs gf-btn-primary gf-enc-add-race"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Add &amp; Compile Race</button>
                 </div>
                 <div class="gf-section-label">Canonical World Races (${raceList.length})</div>
                 ${raceList.length ? raceList.map(r => `
@@ -480,8 +480,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                             <span>${r.locked ? '🔒 ' : ''}<strong>${esc(r.name)}</strong> <span class="gf-badge">${esc(r.kind || 'base')}</span> ${raceStatusBadge(r, runtime.raceDrafts?.reasonFor(r.id))}</span>
                             <div class="gf-chips" style="margin:0;">
                                 <button type="button" class="gf-btn-xs gf-enc-assign-race" data-name="${esc(r.name)}">Assign</button>
-                                <button type="button" class="gf-btn-xs gf-enc-compile-race" data-name="${esc(r.name)}">↻ Compile</button>
-                                <button type="button" class="gf-btn-xs gf-enc-del-race" data-id="${esc(r.id)}">🗑</button>
+                                <button type="button" class="gf-btn-xs gf-enc-compile-race" data-name="${esc(r.name)}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Compile</button>
+                                <button type="button" class="gf-btn-xs gf-enc-del-race" data-id="${esc(r.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                             </div>
                         </div>
                         <div class="gf-muted-sm">${esc(r.brief || r.traits?.summary || (raceCardStatus(r) === 'draft' ? 'Awaiting compile.' : ''))}${(r.owners || []).length ? ` <span class="gf-muted-sm">· ${esc(r.owners.map(o => o.name).join(', '))}</span>` : ''}</div>
@@ -491,7 +491,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 <div class="gf-form-inline" style="margin:10px 0 8px;">
                     <input id="gf-enc-form-name" class="gf-input" placeholder="Add & compile form (e.g. Dragon Aspect)..." style="flex:1;" />
                     <label class="gf-chip" style="cursor:pointer;"><input type="checkbox" id="gf-enc-form-full" /> Full-Shift</label>
-                    <button type="button" class="gf-btn-xs gf-btn-primary gf-enc-add-form">⚡ Add &amp; Compile Form</button>
+                    <button type="button" class="gf-btn-xs gf-btn-primary gf-enc-add-form"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Add &amp; Compile Form</button>
                 </div>
                 <div class="gf-section-label">Transformation Forms (${formList.length})</div>
                 ${formList.length ? formList.map(f => `
@@ -500,7 +500,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                             <span><strong>${esc(f.name)}</strong> <span class="gf-badge">${f.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}</span></span>
                             <div class="gf-chips" style="margin:0;">
                                 <button type="button" class="gf-btn-xs gf-enc-activate-form" data-name="${esc(f.name)}">Activate</button>
-                                <button type="button" class="gf-btn-xs gf-enc-del-form" data-id="${esc(f.id)}">🗑</button>
+                                <button type="button" class="gf-btn-xs gf-enc-del-form" data-id="${esc(f.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                             </div>
                         </div>
                         <div class="gf-muted-sm">${esc(f.brief || '')}</div>
@@ -623,8 +623,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                                 <div class="gf-card-title">
                                     <span class="gf-has-tip" ${tip}>${esc(item.name)} <span class="gf-badge">${esc(item.status || 'available')}</span></span>
                                     <div class="gf-chips" style="margin:0;">
-                                        <button type="button" class="gf-btn-xs gf-preview-btn" data-kind="${kind}" data-idx="${idx}">👁 Preview</button>
-                                        <button type="button" class="gf-btn-xs gf-pin-amb" data-kind="${kind}" data-idx="${idx}">📌 Pin</button>
+                                        <button type="button" class="gf-btn-xs gf-preview-btn" data-kind="${kind}" data-idx="${idx}"><i class="fa-solid fa-eye" aria-hidden="true"></i> Preview</button>
+                                        <button type="button" class="gf-btn-xs gf-pin-amb" data-kind="${kind}" data-idx="${idx}"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> Pin</button>
                                         <button type="button" class="gf-btn-xs ${gate.allowed ? 'gf-btn-primary' : ''} gf-trans-btn" data-kind="${kind}" data-idx="${idx}" ${gate.allowed ? '' : `disabled title="${esc(gate.reason)}"`}>${gate.allowed ? 'Transition' : '🔒 Locked'}</button>
                                     </div>
                                 </div>
@@ -638,11 +638,11 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
 
             bodyHtml = `
                 ${switcherHtml}
-                <div class="gf-chips" style="margin-bottom:6px;">
+                <div class="gf-toolbar">
                     <button type="button" class="gf-btn-xs gf-btn-primary gf-new-class-toggle">+ Custom Class</button>
-                    <button type="button" class="gf-btn-xs gf-discover-btn">🔍 AI Discover Classes</button>
-                    <button type="button" class="gf-btn-xs gf-compile-party">👥 Compile Party Classes</button>
-                    <button type="button" class="gf-btn-xs gf-lore-toggle">📚 Lorebooks: ${esc(loreBadge)}</button>
+                    <button type="button" class="gf-btn-xs gf-discover-btn"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> AI Discover Classes</button>
+                    <button type="button" class="gf-btn-xs gf-compile-party"><i class="fa-solid fa-users" aria-hidden="true"></i> Compile Party Classes</button>
+                    <button type="button" class="gf-btn-xs gf-lore-toggle"><i class="fa-solid fa-book" aria-hidden="true"></i> Lorebooks: ${esc(loreBadge)}</button>
                 </div>
 
                 ${showLoreBar ? `
@@ -663,11 +663,11 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
 
                 ${showNewClassForm ? `
                     <div class="gf-inspect-panel" id="gf-new-class-panel">
-                        <div class="gf-card-title"><strong>✨ Create Custom Class</strong><button type="button" class="gf-btn-xs gf-new-class-cancel">Cancel</button></div>
+                        <div class="gf-card-title"><strong><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Create Custom Class</strong><button type="button" class="gf-btn-xs gf-new-class-cancel">Cancel</button></div>
                         <div class="gf-form-inline" style="margin-top:6px;">
                             <input id="gf-nc-name" class="gf-input" placeholder="Class name (e.g. Chronomancer)" style="width:180px;" />
                             <input id="gf-nc-brief" class="gf-input" placeholder="Concept / lore hint (optional)" style="flex:1;" />
-                            <button type="button" class="gf-btn-xs gf-btn-primary gf-nc-compile">⚡ AI Compile & Add</button>
+                            <button type="button" class="gf-btn-xs gf-btn-primary gf-nc-compile"><i class="fa-solid fa-bolt" aria-hidden="true"></i> AI Compile & Add</button>
                             <button type="button" class="gf-btn-xs gf-nc-draft">Create Draft</button>
                         </div>
                     </div>
@@ -678,17 +678,17 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ${inspected && inspectedCard ? `
                     <div class="gf-inspect-panel" id="gf-codex-inspect">
                         <div class="gf-card-title">
-                            <span>👁 Inspecting: ${inspectedCard.locked ? '🔒 ' : ''}<strong>${esc(inspectedCard.name)}</strong> <span class="gf-badge">${esc(inspected.kind)}</span></span>
+                            <span><i class="fa-solid fa-eye" aria-hidden="true"></i> Inspecting: ${inspectedCard.locked ? '🔒 ' : ''}<strong>${esc(inspectedCard.name)}</strong> <span class="gf-badge">${esc(inspected.kind)}</span></span>
                             <div class="gf-chips" style="margin:0;">
-                                <button type="button" class="gf-btn-xs gf-inspect-compile">↻ AI Compile</button>
-                                <button type="button" class="gf-btn-xs gf-inspect-edit">✎ Edit Card</button>
-                                ${inspected.kind !== 'reequip' ? '<button type="button" class="gf-btn-xs gf-inspect-pin">📌 Pin Ambition</button>' : ''}
+                                <button type="button" class="gf-btn-xs gf-inspect-compile"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> AI Compile</button>
+                                <button type="button" class="gf-btn-xs gf-inspect-edit"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Card</button>
+                                ${inspected.kind !== 'reequip' ? '<button type="button" class="gf-btn-xs gf-inspect-pin"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> Pin Ambition</button>' : ''}
                                 <button type="button" class="gf-btn-xs ${inspectedGate?.allowed ? 'gf-btn-primary' : ''} gf-inspect-trans" ${inspectedGate?.allowed ? '' : `disabled title="${esc(inspectedGate?.reason || '')}"`}>${inspected.kind === 'reequip' ? 'Re-equip' : (inspectedGate?.allowed ? 'Transition' : '🔒 Locked')}</button>
                                 <button type="button" class="gf-btn-xs gf-inspect-close">Close Preview</button>
                             </div>
                         </div>
                         <div class="gf-muted-sm" style="margin:4px 0;">${esc(inspectedCard.brief || '')}</div>
-                        <div class="gf-chips" style="margin-bottom:6px;">
+                        <div class="gf-toolbar">
                             <span class="gf-chip">Hit Die: ${esc(inspectedCard.progression?.hitDie || 'd8')}</span>
                             <span class="gf-chip">Combat: ${esc(inspectedCard.progression?.combatTier || 'medium')}</span>
                             <span class="gf-chip">Row: ${esc(inspectedCard.progression?.preferredRow || 'front')}</span>
@@ -718,21 +718,21 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     <div class="gf-card-title">
                         <span>${activeCard.locked ? '🔒 ' : ''}${esc(who.activeClassName)} <span class="gf-badge">${esc(who.tier.toUpperCase())}</span></span>
                         <div class="gf-chips" style="margin:0;">
-                            <button type="button" class="gf-btn-xs gf-compile-active">↻ AI Compile</button>
-                            <button type="button" class="gf-btn-xs gf-edit-active">✎ Edit Card</button>
+                            <button type="button" class="gf-btn-xs gf-compile-active"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> AI Compile</button>
+                            <button type="button" class="gf-btn-xs gf-edit-active"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Card</button>
                             <strong>${who.mastery}/100</strong>
                         </div>
                     </div>
                     <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${who.mastery}%"></div></div>
-                    ${who.capstonePending ? '<div style="margin-top:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-complete-cap">★ Complete Capstone Trial (100/100)</button></div>' : ''}
-                    ${who.forcedArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);">⚠ Forced Class Arc: ${esc(who.forcedArc.cause)}</div>` : ''}
+                    ${who.capstonePending ? '<div style="margin-top:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-complete-cap"><i class="fa-solid fa-star" aria-hidden="true"></i> Complete Capstone Trial (100/100)</button></div>' : ''}
+                    ${who.forcedArc ? `<div class="gf-muted-sm" style="color:var(--gf-danger);"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Forced Class Arc: ${esc(who.forcedArc.cause)}</div>` : ''}
                     ${renderTierCards(activeCard, who.tier, false)}
                 </div>
                 `}
 
                 ${pendingConfirm ? `
                     <div class="gf-card" style="border-color:var(--gf-warn);">
-                        <div>⚠ ${esc(pendingConfirm.warning)}</div>
+                        <div><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ${esc(pendingConfirm.warning)}</div>
                         <div class="gf-chips" style="margin-top:6px;">
                             <button type="button" class="gf-btn-xs gf-btn-primary gf-confirm-yes">Confirm Transition</button>
                             <button type="button" class="gf-btn-xs gf-confirm-no">Cancel</button>
@@ -746,7 +746,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         <div class="gf-card-title">
                             <span>${esc(who.ambition.targetName)} <span class="gf-badge">${esc(who.ambition.status)}</span></span>
                             <div class="gf-chips" style="margin:0;">
-                                <button type="button" class="gf-btn-xs gf-amb-preview">👁 Preview</button>
+                                <button type="button" class="gf-btn-xs gf-amb-preview"><i class="fa-solid fa-eye" aria-hidden="true"></i> Preview</button>
                                 <button type="button" class="gf-btn-xs gf-clear-amb">Clear</button>
                             </div>
                         </div>
@@ -758,7 +758,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                 ` : `
                     <div class="gf-form-inline" style="margin-bottom:6px;">
                         <input id="gf-custom-amb-name" class="gf-input" placeholder="Pin custom class ambition (e.g. Dragon Knight)..." style="flex:1;" />
-                        <button type="button" class="gf-btn-xs gf-btn-primary gf-pin-custom-amb">📌 Pin & AI Compile Steps</button>
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-pin-custom-amb"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> Pin & AI Compile Steps</button>
                     </div>
                 `}
 
@@ -775,7 +775,7 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                                 <div class="gf-card-title">
                                     <span>${esc(h.name)} <span class="gf-badge">${h.mastery}/100${h.mastered ? ' ★' : ''}${h.suppressed ? ' (Suppressed)' : ''}</span></span>
                                     <div class="gf-chips" style="margin:0;">
-                                        <button type="button" class="gf-btn-xs gf-past-preview" data-cid="${esc(h.classId)}" data-name="${esc(h.name)}">👁 Preview</button>
+                                        <button type="button" class="gf-btn-xs gf-past-preview" data-cid="${esc(h.classId)}" data-name="${esc(h.name)}"><i class="fa-solid fa-eye" aria-hidden="true"></i> Preview</button>
                                         <button type="button" class="gf-btn-xs ${gate.allowed ? 'gf-btn-primary' : ''} gf-past-reequip" data-name="${esc(h.name)}" ${gate.allowed ? '' : `disabled title="${esc(gate.reason)}"`}>Re-equip</button>
                                     </div>
                                 </div>
@@ -1064,16 +1064,16 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
         backdrop.innerHTML = `
             <div class="gf-modal gf-combat-modal">
                 <div class="gf-modal-header">
-                    <strong>📜 Class & Skill Codex ${sandboxBypass ? '<span class="gf-badge" style="color:var(--gf-warn);">Sandbox Bypass ON</span>' : ''}</strong>
+                    <strong><i class="fa-solid fa-scroll" aria-hidden="true"></i> Class & Skill Codex ${sandboxBypass ? '<span class="gf-badge" style="color:var(--gf-warn);">Sandbox Bypass ON</span>' : ''}</strong>
                     <div class="gf-header-right">
                         <div class="gf-subtabs" style="margin:0;">
-                            <button type="button" class="gf-btn-xs ${activeTab === 'classes' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="classes">📜 Classes (${classCount})</button>
-                            ${racesEnabled ? `<button type="button" class="gf-btn-xs ${activeTab === 'lineage' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="lineage">🧬 Lineage &amp; Forms</button>` : ''}
-                            ${racesEnabled ? `<button type="button" class="gf-btn-xs ${activeTab === 'races' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="races">🌍 Race Encyclopedia (${raceCount}/${formCount})</button>` : ''}
-                            <button type="button" class="gf-btn-xs ${activeTab === 'skills' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="skills">⚡ Skill Codex (${skillCount})</button>
-                            <button type="button" class="gf-btn-xs ${activeTab === 'sync' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="sync">📦 JSON / Lorebook</button>
+                            <button type="button" class="gf-btn-xs ${activeTab === 'classes' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="classes"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Classes (${classCount})</button>
+                            ${racesEnabled ? `<button type="button" class="gf-btn-xs ${activeTab === 'lineage' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="lineage"><i class="fa-solid fa-dna" aria-hidden="true"></i> Lineage &amp; Forms</button>` : ''}
+                            ${racesEnabled ? `<button type="button" class="gf-btn-xs ${activeTab === 'races' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="races"><i class="fa-solid fa-earth-americas" aria-hidden="true"></i> Race Encyclopedia (${raceCount}/${formCount})</button>` : ''}
+                            <button type="button" class="gf-btn-xs ${activeTab === 'skills' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="skills"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Skill Codex (${skillCount})</button>
+                            <button type="button" class="gf-btn-xs ${activeTab === 'sync' ? 'gf-btn-primary' : ''} gf-codex-tab" data-tab="sync"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> JSON / Lorebook</button>
                         </div>
-                        <button type="button" class="gf-icon-btn gf-codex-close">✕</button>
+                        <button type="button" class="gf-icon-btn gf-codex-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="gf-modal-body">
@@ -1143,7 +1143,7 @@ export function createFloatingClassWidget(runtime) {
                 <span>${ready ? '<span class="gf-pulse-dot"></span>' : ''}<strong>${esc(st.activeClassName || 'No class yet')}</strong> ${st.activeClassId ? `<span class="gf-badge">${esc(st.tier)}</span>` : ''}</span>
                 <div>
                     <button type="button" class="gf-icon-btn gf-cw-col">${collapsed ? '▸' : '▾'}</button>
-                    <button type="button" class="gf-icon-btn gf-cw-codex" title="Open Class & Skill Codex">📜</button>
+                    <button type="button" class="gf-icon-btn gf-cw-codex" title="Open Class & Skill Codex"><i class="fa-solid fa-scroll" aria-hidden="true"></i></button>
                 </div>
             </div>
             ${collapsed ? '' : `

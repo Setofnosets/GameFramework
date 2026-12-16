@@ -112,7 +112,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
 
         const telegraphBanner = board.bossTelegraph
             ? `<div class="gf-card gf-telegraph-banner" style="border-color:var(--gf-danger);margin-bottom:6px;">
-                <strong>⚠ Boss Telegraph:</strong> ${esc(board.bossTelegraph.warning || board.bossTelegraph.name)}
+                <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Boss Telegraph:</strong> ${esc(board.bossTelegraph.warning || board.bossTelegraph.name)}
             </div>`
             : '';
 
@@ -212,11 +212,11 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                                 const tip = tipAttr({ title: s.name, badge: s.kind || 'Skill', description: s.description || '', effect: eff });
                                 return `<button type="button" class="gf-btn-xs ${selectedAction.skillId === s.id ? 'gf-btn-primary' : ''}" data-skill="${s.id}" ${tip}>${esc(s.name)}${s.area ? ` (${s.area.shape})` : ''}</button>`;
                             }).join('')}
-                            ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}">🧪 ${esc(it.name || 'Item')}</button>`).join('')}
+                            ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}"><i class="fa-solid fa-flask" aria-hidden="true"></i> ${esc(it.name || 'Item')}</button>`).join('')}
                             <button type="button" class="gf-btn-xs" data-act="defend">Defend</button>
                             <button type="button" class="gf-btn-xs gf-obs-btn">${pc.observing ? '⚔ Join Fight' : '👁 Observe'}</button>
-                            <button type="button" class="gf-btn-xs gf-surr-btn">🏳 Surrender</button>
-                            <button type="button" class="gf-btn-xs gf-defect-btn">🔀 Switch Sides</button>
+                            <button type="button" class="gf-btn-xs gf-surr-btn"><i class="fa-solid fa-flag" aria-hidden="true"></i> Surrender</button>
+                            <button type="button" class="gf-btn-xs gf-defect-btn"><i class="fa-solid fa-shuffle" aria-hidden="true"></i> Switch Sides</button>
                             <button type="button" class="gf-btn-xs gf-btn-primary" data-act="end_round">End Turn →</button>
                         </div>
                     </div>

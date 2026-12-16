@@ -6,6 +6,7 @@
 import { ensureForms, CURRENT_ASPECTS } from '../core/entities/npc-forms.js';
 import { swapNpcForm, saveFormLink, deleteFormLink, recordNpcDelta, runPendingFormFits, swapOptions } from '../host/npc-forms.js';
 import { openCardImportModal } from './card-import-modal.js';
+import { confirmDialog, promptDialog } from './dialogs.js';
 
 function esc(str) {
     return String(str ?? '')
@@ -31,7 +32,7 @@ export function npcFormsPanelHtml(rawRec) {
                 <span>${esc(f.label)}${active ? ' <span class="gf-badge">active</span>' : ''}</span>
                 ${active ? '' : `
                     <button type="button" class="gf-btn gf-btn-xs gf-npcf-swap" data-form="${esc(f.id)}" title="${esc(hint)}">⇄ Swap${opt?.link?.mode === 'fit' ? ' (fit)' : ''}</button>
-                    <button type="button" class="gf-btn gf-btn-xs gf-npcf-rmform" data-form="${esc(f.id)}" title="Remove this form from the chat NPC">✕</button>`}
+                    <button type="button" class="gf-btn gf-btn-xs gf-npcf-rmform" data-form="${esc(f.id)}" title="Remove this form from the chat NPC"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`}
             </div>`;
     }).join('');
 
@@ -55,7 +56,7 @@ export function npcFormsPanelHtml(rawRec) {
             <span class="gf-badge" title="${c.duration === 'temporary' ? 'Will pass' : 'Lasting change'}">${c.duration === 'temporary' ? (c.expiresSeq ? `temp · ends turn ${c.expiresSeq}` : 'temp') : 'lasting'}</span>
             ${c.offscreen ? '<span class="gf-badge" title="Happened while off-screen">off-screen</span>' : ''}
             <button type="button" class="gf-btn gf-btn-xs gf-npcf-promote" data-id="${esc(c.id)}" title="Write it into the dossier's base fields and remove it from Current State">⤓ Make base</button>
-            <button type="button" class="gf-btn gf-btn-xs gf-npcf-currm" data-id="${esc(c.id)}" title="Remove">✕</button>
+            <button type="button" class="gf-btn gf-btn-xs gf-npcf-currm" data-id="${esc(c.id)}" title="Remove"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>`).join('');
 
     const recent = rec.formHistory.slice(-3).reverse().map(h => `<div class="gf-muted-sm">${esc(label(h.from))} → ${esc(label(h.to))}${h.reason ? ` — ${esc(h.reason)}` : ''} <i>(${esc(h.source || '')})</i></div>`).join('');
@@ -98,16 +99,16 @@ export function bindNpcFormsPanel(root, runtime, key, rawRec, reopen) {
 
     panel.querySelectorAll('.gf-npcf-swap').forEach(btn => btn.addEventListener('click', () => guard(btn, async () => {
         const target = rec.forms.find(f => f.id === btn.dataset.form);
-        const reason = window.prompt(`Swap ${rec.name} → ${target?.label}. What happened? (optional, helps the fit-to-story pass)`, '');
+        const reason = await promptDialog(`What happened? (optional, helps the fit-to-story pass)`, '', { title: `Swap ${rec.name} → ${target?.label}`, confirmLabel: 'Swap' });
         if (reason === null) return;
         btn.textContent = 'Swapping…';
         const res = await swapNpcForm(runtime, key, btn.dataset.form, { reason });
         if (res.failed?.length) window.toastr?.warning?.(`Swapped as-is: ${res.failed[0].error}`, 'GameFramework');
     })));
 
-    panel.querySelectorAll('.gf-npcf-rmform').forEach(btn => btn.addEventListener('click', () => guard(btn, () => {
+    panel.querySelectorAll('.gf-npcf-rmform').forEach(btn => btn.addEventListener('click', () => guard(btn, async () => {
         const f = rec.forms.find(x => x.id === btn.dataset.form);
-        if (!window.confirm(`Remove the form "${f?.label}" from ${rec.name} in this chat? (The Library keeps the card.)`)) return;
+        if (!(await confirmDialog(`Remove the form "${f?.label}" from ${rec.name} in this chat? (The Library keeps the card.)`, { title: 'Remove form?', confirmLabel: 'Remove', danger: true }))) return;
         recordNpcDelta(runtime, { removeForm: [{ key, formId: btn.dataset.form }] }, `Removed form ${f?.label}`);
     })));
 
@@ -124,8 +125,8 @@ export function bindNpcFormsPanel(root, runtime, key, rawRec, reopen) {
             });
             window.toastr?.success?.(mirrored ? 'Link saved here and in the Library' : 'Link saved in this chat', 'GameFramework');
         }));
-        row.querySelector('.gf-npcf-ldel')?.addEventListener('click', (e) => guard(e.target, () => {
-            if (!window.confirm('Delete this link here and in the Library?')) return;
+        row.querySelector('.gf-npcf-ldel')?.addEventListener('click', (e) => guard(e.target, async () => {
+            if (!(await confirmDialog('Delete this link here and in the Library?', { title: 'Delete link?', confirmLabel: 'Delete', danger: true }))) return;
             deleteFormLink(runtime, key, id);
         }));
     });

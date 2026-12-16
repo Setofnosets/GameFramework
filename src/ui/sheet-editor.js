@@ -80,10 +80,10 @@ export function openSheetEditor({ runtime }) {
         backdrop.innerHTML = `
             <div class="gf-modal gf-combat-modal">
                 <div class="gf-modal-header">
-                    <strong>✎ Full Character Sheet Editor — ${esc(pc.name || 'Hero')}</strong>
+                    <strong><i class="fa-solid fa-pen" aria-hidden="true"></i> Full Character Sheet Editor — ${esc(pc.name || 'Hero')}</strong>
                     <div class="gf-header-right">
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-se-save">Save Sheet</button>
-                        <button type="button" class="gf-icon-btn gf-se-close">✕</button>
+                        <button type="button" class="gf-icon-btn gf-se-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="gf-modal-body">
@@ -160,7 +160,7 @@ export function openSheetEditor({ runtime }) {
                     </div>
                     <div class="gf-chips">${(pc.statuses || []).map((st, i) => {
                         const label = typeof st === 'string' ? st : `${st.name}${st.remainingHours != null ? ` (${st.remainingHours}h)` : ''}`;
-                        return `<span class="gf-chip">${esc(label)} <button type="button" class="gf-icon-btn se-del-st" data-i="${i}">✕</button></span>`;
+                        return `<span class="gf-chip">${esc(label)} <button type="button" class="gf-icon-btn se-del-st" data-i="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
                     }).join('')}</div>
 
                     <div class="gf-section-label">Skills (${(pc.skills || []).length})</div>
@@ -171,7 +171,7 @@ export function openSheetEditor({ runtime }) {
                         <input id="se-sk-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
                         <button type="button" id="se-add-sk" class="gf-btn-xs">+ Add Skill</button>
                     </div>
-                    <div class="gf-chips">${(pc.skills || []).map((s, i) => `<span class="gf-chip">${esc(s.name)} +${s.bonus} <button type="button" class="gf-icon-btn se-del-sk" data-i="${i}">✕</button></span>`).join('')}</div>
+                    <div class="gf-chips">${(pc.skills || []).map((s, i) => `<span class="gf-chip">${esc(s.name)} +${s.bonus} <button type="button" class="gf-icon-btn se-del-sk" data-i="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`).join('')}</div>
 
                     <div class="gf-section-label">Traits (${(pc.traits || []).length})</div>
                     <div class="gf-form-inline">
@@ -180,7 +180,7 @@ export function openSheetEditor({ runtime }) {
                         <input id="se-tr-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
                         <button type="button" id="se-add-tr" class="gf-btn-xs">+ Add Trait</button>
                     </div>
-                    <div class="gf-chips">${(pc.traits || []).map((t, i) => `<span class="gf-chip">${esc(t.name)} <button type="button" class="gf-icon-btn se-del-tr" data-i="${i}">✕</button></span>`).join('')}</div>
+                    <div class="gf-chips">${(pc.traits || []).map((t, i) => `<span class="gf-chip">${esc(t.name)} <button type="button" class="gf-icon-btn se-del-tr" data-i="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`).join('')}</div>
 
                     <div class="gf-section-label">Abilities (${(pc.abilities || []).length})</div>
                     <div class="gf-form-inline">
@@ -190,7 +190,7 @@ export function openSheetEditor({ runtime }) {
                         <input id="se-ab-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
                         <button type="button" id="se-add-ab" class="gf-btn-xs">+ Add Ability</button>
                     </div>
-                    <div class="gf-chips">${(pc.abilities || []).map((a, i) => `<span class="gf-chip">[${esc(a.category || 'Active')}] ${esc(a.name)} <button type="button" class="gf-icon-btn se-del-ab" data-i="${i}">✕</button></span>`).join('')}</div>
+                    <div class="gf-chips">${(pc.abilities || []).map((a, i) => `<span class="gf-chip">[${esc(a.category || 'Active')}] ${esc(a.name)} <button type="button" class="gf-icon-btn se-del-ab" data-i="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`).join('')}</div>
 
                     <div class="gf-section-label">Cantrips (comma-separated)</div>
                     <input id="se-cantrips" class="gf-input" value="${esc((pc.cantrips || []).map(c => typeof c === 'string' ? c : c.name).join(', '))}" />

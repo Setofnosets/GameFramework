@@ -10,6 +10,7 @@ import { normalizeScriptDef, normalizeExtraTrackerTags, sanitizeTrackerTag, expo
 import { SCRIPT_TEMPLATES } from '../core/scripting/script-templates.js';
 import { initializeScriptState, runScriptBeforeGenerate } from '../core/scripting/script-engine.js';
 import { renderCustomCardHud, renderMemoCards } from './custom-hud-renderer.js';
+import { alertDialog } from './dialogs.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -36,10 +37,10 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                 <div class="gf-modal-header">
                     <strong>Script Studio — ${esc(draft.icon)} ${esc(draft.name)}</strong>
                     <div class="gf-header-right">
-                        <button type="button" class="gf-btn-xs gf-st-import">⬆ Import .script.json</button>
-                        <button type="button" class="gf-btn-xs gf-st-export">⬇ Export .script.json</button>
+                        <button type="button" class="gf-btn-xs gf-st-import"><i class="fa-solid fa-upload" aria-hidden="true"></i> Import .script.json</button>
+                        <button type="button" class="gf-btn-xs gf-st-export"><i class="fa-solid fa-download" aria-hidden="true"></i> Export .script.json</button>
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-st-save">Save Script</button>
-                        <button type="button" class="gf-icon-btn gf-st-close">✕</button>
+                        <button type="button" class="gf-icon-btn gf-st-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="gf-hud-tabs">
@@ -73,7 +74,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                 if (!file) return;
                 const text = await file.text();
                 const res = importScriptJson(text);
-                if (!res.ok) { window.alert(res.error); return; }
+                if (!res.ok) { alertDialog(res.error, { title: 'Import failed' }); return; }
                 draft = res.script;
                 render();
             });
@@ -167,7 +168,7 @@ export function openScriptStudio({ runtime, initialScript = null, onSave }) {
                 <div class="gf-chips">
                     ${Object.entries(SCRIPT_TEMPLATES).map(([k, t]) => `<button type="button" class="gf-btn-xs" data-tpl="${k}">${esc(t.icon)} ${esc(t.name)}</button>`).join('')}
                 </div>
-                <div class="gf-section-label">✨ AI Script Wizard (Auto-Validates & Self-Repairs)</div>
+                <div class="gf-section-label"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> AI Script Wizard (Auto-Validates & Self-Repairs)</div>
                 <div class="gf-form-inline">
                     <input id="st-wiz-prompt" class="gf-input" style="flex:1;" placeholder="Describe the game mechanic (e.g. a stamina & bond tracker with !train command)" />
                     <button type="button" id="st-wiz-go" class="gf-btn-xs gf-btn-primary">Draft with AI</button>

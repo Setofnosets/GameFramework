@@ -29,6 +29,7 @@ import {
     resolveAllTrackers,
     slugifyTracker,
 } from '../modules/custom-trackers.js';
+import { alertDialog, confirmDialog, promptDialog } from './dialogs.js';
 
 function esc(str) {
     return String(str ?? '')
@@ -53,7 +54,7 @@ function openModal(id, title, bodyHtml, { maxWidth = '720px' } = {}) {
         <div class="gf-modal" style="max-width:${maxWidth};width:94vw;">
             <div class="gf-modal-header">
                 <h3>${esc(title)}</h3>
-                <button type="button" class="gf-btn gf-modal-close" title="Close">✕</button>
+                <button type="button" class="gf-btn gf-modal-close" title="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div class="gf-modal-body">${bodyHtml}</div>
         </div>
@@ -93,7 +94,7 @@ export function openWorldStateEditor(runtime) {
             </select>
             <input class="gf-cast-outfit gf-input" placeholder="Outfit" value="${esc(c.outfit)}" style="flex:1;min-width:120px;">
             <input class="gf-cast-mood gf-input" placeholder="Mood" value="${esc(c.mood)}" style="width:110px;">
-            <button type="button" class="gf-btn gf-cast-remove" title="Remove from cast">🗑</button>
+            <button type="button" class="gf-btn gf-cast-remove" title="Remove from cast"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
         </div>
     `).join('');
 
@@ -237,7 +238,7 @@ export function openNotebookEditor(runtime) {
                 <div style="display:flex;gap:4px;">
                     <button type="button" class="gf-btn gf-nb-partial" data-id="${esc(t.id)}" title="Partial Reveal to a character">Partial Reveal</button>
                     <button type="button" class="gf-btn gf-nb-reveal" data-id="${esc(t.id)}">Mark Revealed</button>
-                    <button type="button" class="gf-btn gf-nb-delete" data-id="${esc(t.id)}">🗑</button>
+                    <button type="button" class="gf-btn gf-nb-delete" data-id="${esc(t.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                 </div>
             </div>
             <div class="gf-spoiler" title="Click to reveal spoiler" style="margin:6px 0;filter:blur(4px);cursor:pointer;transition:filter 0.15s;">
@@ -316,8 +317,8 @@ export function openNotebookEditor(runtime) {
     });
 
     backdrop.querySelectorAll('.gf-nb-partial').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const who = window.prompt('Which character learned this truth? (e.g. PC)');
+        btn.addEventListener('click', async () => {
+            const who = await promptDialog('Which character learned this truth? (e.g. PC)', '', { title: 'Partial reveal', confirmLabel: 'Reveal' });
             if (!who || !who.trim()) return;
             recordUserEdit(runtime, 'notebook', { revealTruths: [{ truthId: btn.dataset.id, who: who.trim(), how: 'learned' }] }, `Partial reveal ${btn.dataset.id} -> ${who.trim()}`);
             openNotebookEditor(runtime);
@@ -348,7 +349,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
 
     const listHtml = entries.map(([k, r]) => `
         <button type="button" class="gf-btn gf-npc-select" data-key="${esc(k)}" style="width:100%;text-align:left;margin-bottom:4px;${k === selectedKey ? 'font-weight:bold;outline:1px solid currentColor;' : ''}">
-            ${INJECTION_BADGE[normalizeInjection(r.injection)] ? `<span title="${esc(normalizeInjection(r.injection))}">${INJECTION_BADGE[normalizeInjection(r.injection)]}</span> ` : ''}${r.life?.enabled ? '<span title="Lives off-screen">🌙</span> ' : ''}${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
+            ${INJECTION_BADGE[normalizeInjection(r.injection)] ? `<span title="${esc(normalizeInjection(r.injection))}">${INJECTION_BADGE[normalizeInjection(r.injection)]}</span> ` : ''}${r.life?.enabled ? '<span title="Lives off-screen"><i class="fa-solid fa-moon" aria-hidden="true"></i></span> ' : ''}${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
         </button>
     `).join('');
 
@@ -356,9 +357,9 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px;flex-wrap:wrap;">
             <strong>${esc(rec.name)}</strong>
             <div style="display:flex;gap:4px;">
-                <button type="button" id="gf-npc-save-lib" class="gf-btn">📚 Save to Library</button>
-                <button type="button" id="gf-npc-refresh" class="gf-btn">↻ Force Refresh</button>
-                <button type="button" id="gf-npc-delete" class="gf-btn">🗑 Delete</button>
+                <button type="button" id="gf-npc-save-lib" class="gf-btn"><i class="fa-solid fa-book" aria-hidden="true"></i> Save to Library</button>
+                <button type="button" id="gf-npc-refresh" class="gf-btn"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Force Refresh</button>
+                <button type="button" id="gf-npc-delete" class="gf-btn"><i class="fa-solid fa-trash-can" aria-hidden="true"></i> Delete</button>
             </div>
         </div>
         ${injectionSwitchHtml(rec)}
@@ -398,17 +399,17 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
 
     const ignoredHtml = (state.ignoredNames || []).map(n => `
         <span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid rgba(255,255,255,0.2);border-radius:4px;margin:2px;">
-            ${esc(n)} <button type="button" class="gf-btn gf-npc-unignore" data-name="${esc(n)}" style="padding:0 4px;">✕</button>
+            ${esc(n)} <button type="button" class="gf-btn gf-npc-unignore" data-name="${esc(n)}" style="padding:0 4px;"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </span>
     `).join('');
 
     const html = `
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-            <button type="button" id="gf-npc-scan" class="gf-btn">🔍 Scan Story</button>
-            <button type="button" id="gf-npc-global-lib" class="gf-btn">📚 Global Library</button>
-            <button type="button" id="gf-npc-import-st" class="gf-btn gf-btn-primary" title="Pick one of your saved SillyTavern character cards">📥 Import from SillyTavern</button>
-            <button type="button" id="gf-npc-import" class="gf-btn" title="Card (.png/.json), NPC backup, or .gfchar/.mnpc file">📄 Import File</button>
-            <button type="button" id="gf-npc-export" class="gf-btn" title="Download this chat's NPC Bank as a backup file">⬇ Export File</button>
+            <button type="button" id="gf-npc-scan" class="gf-btn"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Scan Story</button>
+            <button type="button" id="gf-npc-global-lib" class="gf-btn"><i class="fa-solid fa-book" aria-hidden="true"></i> Global Library</button>
+            <button type="button" id="gf-npc-import-st" class="gf-btn gf-btn-primary" title="Pick one of your saved SillyTavern character cards"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import from SillyTavern</button>
+            <button type="button" id="gf-npc-import" class="gf-btn" title="Card (.png/.json), NPC backup, or .gfchar/.mnpc file"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Import File</button>
+            <button type="button" id="gf-npc-export" class="gf-btn" title="Download this chat's NPC Bank as a backup file"><i class="fa-solid fa-download" aria-hidden="true"></i> Export File</button>
             <input id="gf-npc-import-file" type="file" accept=".json,.png,application/json,image/png" style="display:none;">
             <input id="gf-npc-ignore-input" class="gf-input" placeholder="Ignore name..." style="width:140px;">
             <button type="button" id="gf-npc-ignore-add" class="gf-btn">+ Ignore</button>
@@ -556,7 +557,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         try {
             await handleNpcImportFile(runtime, file, state, reopen);
         } catch (err) {
-            window.alert(`Import failed: ${err?.message || err}`);
+            alertDialog(String(err?.message || err), { title: 'Import failed' });
         }
     });
 }
@@ -607,13 +608,13 @@ async function handleNpcImportFile(runtime, file, state, reopen) {
     if (/gameframework-char|multihog-npc/.test(String(parsed?.format || parsed?.type || '')) || (typeof parsed?.content === 'string' && parsed?.name)) {
         const res = await importLibraryPackagesFromText(text);
         if (!res.ok) throw new Error(res.error);
-        window.alert(`Added ${res.imported.length} character(s) to the Global Library. Open 📚 Global Library to place them in this chat.`);
+        alertDialog(`Added ${res.imported.length} character(s) to the Global Library. Open Global Library to place them in this chat.`, { title: 'Imported to Global Library' });
         return;
     }
     if (parsed?.format === 'gameframework-npcs-v1' || Array.isArray(parsed) || Array.isArray(parsed?.npcs)) {
         const res = importPortableNpcs(parsed, { mode: 'merge', existing: state.records });
         if (!res.ok) throw new Error(res.error);
-        if (!window.confirm(`Merge ${res.count} NPC(s) from "${file.name}" into this chat's NPC Bank? NPCs with the same name are overwritten.`)) return;
+        if (!(await confirmDialog(`Merge ${res.count} NPC(s) from "${file.name}" into this chat's NPC Bank? NPCs with the same name are overwritten.`, { title: 'Merge NPC backup?', confirmLabel: 'Merge' }))) return;
         recordUserEdit(runtime, 'npcs', { importRecords: res.records, importMode: 'replace' }, `Imported ${res.count} NPC(s) from file`);
         reopen();
         return;

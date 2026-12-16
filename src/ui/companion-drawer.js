@@ -36,8 +36,8 @@ export function createCompanionDrawerController(runtime) {
 
         drawerEl.innerHTML = `
             <div class="gf-hud-header">
-                <span class="gf-hud-title">💬 Adventure Companion (OOC)</span>
-                <button type="button" class="gf-icon-btn gf-comp-close">✕</button>
+                <span class="gf-hud-title"><i class="fa-solid fa-comments" aria-hidden="true"></i> Adventure Companion (OOC)</span>
+                <button type="button" class="gf-icon-btn gf-comp-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div class="gf-comp-messages">
                 ${history.length ? history.map((m, idx) => `

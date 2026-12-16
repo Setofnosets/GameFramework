@@ -24,6 +24,7 @@ import { normalizeStCard, cardBookToLoreEntries, extractCardFromPng, looksLikeSt
 import { libraryRecordToNpcRecord } from '../core/entities/character-library.js';
 import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs } from './card-sections-ui.js';
+import { confirmDialog } from './dialogs.js';
 
 function esc(str) {
     return String(str ?? '')
@@ -77,7 +78,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
         <div class="gf-modal gf-card-import" style="max-width:980px;width:96vw;">
             <div class="gf-modal-header">
                 <h3>Import Character Card</h3>
-                <button type="button" class="gf-btn gf-modal-close" title="Close">✕</button>
+                <button type="button" class="gf-btn gf-modal-close" title="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div class="gf-modal-body"></div>
         </div>`;
@@ -117,7 +118,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
             <button type="button" class="gf-card-pick ${selected?.avatar === c.avatar ? 'is-selected' : ''}" data-avatar="${esc(c.avatar)}" title="${esc(c.blurb)}">
                 <img loading="lazy" src="${esc(thumbUrl(c.avatar))}" alt="" onerror="this.style.visibility='hidden'">
                 <span class="gf-card-pick-name">${esc(c.name)}</span>
-                ${inLib ? '<span class="gf-badge" title="Already parsed into the Character Library">📚</span>' : ''}
+                ${inLib ? '<span class="gf-badge" title="Already parsed into the Character Library"><i class="fa-solid fa-book" aria-hidden="true"></i></span>' : ''}
             </button>`;
         }).join('');
     }
@@ -230,7 +231,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
                 <div class="gf-ci-list-wrap">
                     <div style="display:flex;gap:4px;">
                         <input id="gf-ci-search" class="gf-input" style="flex:1;min-width:0;" placeholder="Search ${cards.length} cards by name or tag…" value="${esc(search)}">
-                        <button type="button" id="gf-ci-file-btn" class="gf-btn" title="Load a card from a .png or .json file">📄</button>
+                        <button type="button" id="gf-ci-file-btn" class="gf-btn" title="Load a card from a .png or .json file"><i class="fa-solid fa-file-lines" aria-hidden="true"></i></button>
                         <input id="gf-ci-file" type="file" accept=".json,.png,application/json,image/png" style="display:none;">
                     </div>
                     <div class="gf-ci-list">${listHtml()}</div>
@@ -351,9 +352,10 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
             const npcInput = draftToNpcInput(edited, lib, mode, { startFormId });
             let res = commitNpcToChat(runtime, npcInput);
             if (res.conflict) {
-                const ok = window.confirm(res.isOtherForm
+                const ok = await confirmDialog(res.isOtherForm
                     ? `"${npcInput.name}" is already in this chat as a form of ${res.existingName}. Update that form's dossier with this import?`
-                    : `An NPC named "${res.existingName || npcInput.name}" already exists in this chat. Overwrite their dossier with this import? (Edit history, other forms and current state are kept.)`);
+                    : `An NPC named "${res.existingName || npcInput.name}" already exists in this chat. Overwrite their dossier with this import? (Edit history, other forms and current state are kept.)`,
+                    { title: 'NPC already in this chat', confirmLabel: res.isOtherForm ? 'Update form' : 'Overwrite' });
                 if (!ok) {
                     status = 'Saved to the Library; chat NPC left unchanged.';
                     return;

@@ -18,7 +18,7 @@ export function npcLifePanelHtml(rec, { globalEnabled = false } = {}) {
     const log = life.log.slice().reverse().map(e => `
         <div class="gf-life-log ${e.major ? 'is-major' : ''}">
             <span class="gf-muted-sm">${e.time ? esc(e.time) : `turn ${e.seq}`}</span>
-            ${e.major ? '<span class="gf-badge" title="Major event">⚑</span>' : ''}
+            ${e.major ? '<span class="gf-badge" title="Major event"><i class="fa-solid fa-flag" aria-hidden="true"></i></span>' : ''}
             ${unseen.has(`${e.seq}|${e.text}`) ? '<span class="gf-badge" title="Not yet seen on screen; the storyteller may reveal it">unseen</span>' : ''}
             <span>${esc(e.text)}</span>
         </div>`).join('');
@@ -36,7 +36,7 @@ export function npcLifePanelHtml(rec, { globalEnabled = false } = {}) {
             </div>
             <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:4px;">
                 <button type="button" class="gf-btn gf-btn-xs gf-life-save">Save status</button>
-                <button type="button" class="gf-btn gf-btn-xs gf-life-run" title="Run one off-screen tick now for everyone with off-screen life who isn't on screen">⏩ Advance now</button>
+                <button type="button" class="gf-btn gf-btn-xs gf-life-run" title="Run one off-screen tick now for everyone with off-screen life who isn't on screen"><i class="fa-solid fa-forward" aria-hidden="true"></i> Advance now</button>
             </div>
             <span class="gf-muted-sm gf-life-status"></span>
             ${log ? `<div class="gf-life-logs">${log}</div>` : '<div class="gf-muted-sm">No off-screen activity yet.</div>'}` : ''}
@@ -71,6 +71,6 @@ export function bindNpcLifePanel(root, runtime, key, rec, reopen, recordEdit) {
             if (status) status.textContent = String(err?.message || err);
         }
         e.target.disabled = false;
-        e.target.textContent = '⏩ Advance now';
+        e.target.innerHTML = '<i class="fa-solid fa-forward" aria-hidden="true"></i> Advance now';
     });
 }

@@ -19,6 +19,7 @@ import {
     totalUnspent,
 } from '../core/rulesets/progression.js';
 import { resolveProgressionRules, unitsWithProgress } from '../modules/rpg-sheet.js';
+import { confirmDialog } from './dialogs.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -32,16 +33,16 @@ export function getSheetProgressionRules(runtime) {
 
 /**
  * Switching to another game system clears every character's unspent points and upgrade history
- * (stats already raised stay). Asks first when there is something to lose. Returns true to proceed.
+ * (stats already raised stay). Asks first when there is something to lose. Resolves true to proceed.
  */
-export function confirmProgressionSystemSwitch(runtime, newSystemId) {
+export async function confirmProgressionSystemSwitch(runtime, newSystemId) {
     const rpg = runtime.store?.getState?.('rpgSheet');
     const rules = getSheetProgressionRules(runtime);
     if (!rules || !newSystemId || rules.systemId === newSystemId) return true;
     const affected = unitsWithProgress(rpg, rules);
     if (!affected.length) return true;
     const lines = affected.map(a => `- ${a.name}: ${a.unspent ? `${a.unspent} unspent` : 'no unspent points'}, ${a.upgrades} upgrade(s) in history`);
-    return window.confirm(`Switching game system resets point allocation for:\n${lines.join('\n')}\n\nUnspent points and upgrade history are cleared (stats already raised stay). Continue?`);
+    return confirmDialog(`Switching game system resets point allocation for:\n${lines.join('\n')}\n\nUnspent points and upgrade history are cleared (stats already raised stay). Continue?`, { title: 'Switch game system?', confirmLabel: 'Switch system', danger: true });
 }
 
 /** Unspent point total for a sheet unit, or 0 when progression is off. */
@@ -213,8 +214,8 @@ export function openPointAllocationModal(runtime, { unitKey = 'pc' } = {}) {
         backdrop.innerHTML = `
             <div class="gf-modal gf-modal-sm">
                 <div class="gf-modal-header">
-                    <strong>★ Allocate Points — ${esc(unit.name || 'Hero')} (Lv.${esc(unit.level || 1)})</strong>
-                    <button type="button" class="gf-icon-btn gf-alloc-close">✕</button>
+                    <strong><i class="fa-solid fa-star" aria-hidden="true"></i> Allocate Points — ${esc(unit.name || 'Hero')} (Lv.${esc(unit.level || 1)})</strong>
+                    <button type="button" class="gf-icon-btn gf-alloc-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
                 <div class="gf-modal-body">${body}</div>
                 ${active ? `

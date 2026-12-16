@@ -14,6 +14,7 @@ import {
 } from '../core/rulesets/rulesets.js';
 import { normalizeProgression, normalizeProgressionPool, getProgressionPreset, PROGRESSION_PRESETS, validateProgressionConfig } from '../core/rulesets/progression.js';
 import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
+import { alertDialog } from './dialogs.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -58,7 +59,7 @@ export function openRulesetBuilder({ runtime, onApply }) {
                 <div class="gf-card">
                     <div class="gf-card-title">
                         <span>${esc(pool.label || pool.id)} <span class="gf-badge">${pool.target === 'skills' ? 'Skill ranks' : 'Attributes'}</span></span>
-                        <button type="button" class="gf-icon-btn rb-pool-del" data-idx="${idx}">✕</button>
+                        <button type="button" class="gf-icon-btn rb-pool-del" data-idx="${idx}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                     <div class="gf-form-grid">
                         ${field(idx, 'label', 'Name', pool.label)}
@@ -125,12 +126,12 @@ export function openRulesetBuilder({ runtime, onApply }) {
         backdrop.innerHTML = `
             <div class="gf-modal gf-combat-modal">
                 <div class="gf-modal-header">
-                    <strong>⚙ Stat Sheet & Ruleset Customizer — ${esc(draft.name)}</strong>
+                    <strong><i class="fa-solid fa-gear" aria-hidden="true"></i> Stat Sheet & Ruleset Customizer — ${esc(draft.name)}</strong>
                     <div class="gf-header-right">
-                        <button type="button" class="gf-btn-xs gf-rb-import">⬆ Import JSON</button>
-                        <button type="button" class="gf-btn-xs gf-rb-export">⬇ Export JSON</button>
+                        <button type="button" class="gf-btn-xs gf-rb-import"><i class="fa-solid fa-upload" aria-hidden="true"></i> Import JSON</button>
+                        <button type="button" class="gf-btn-xs gf-rb-export"><i class="fa-solid fa-download" aria-hidden="true"></i> Export JSON</button>
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-rb-save">Save & Apply System</button>
-                        <button type="button" class="gf-icon-btn gf-rb-close">✕</button>
+                        <button type="button" class="gf-icon-btn gf-rb-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="gf-modal-body">
@@ -163,7 +164,7 @@ export function openRulesetBuilder({ runtime, onApply }) {
                     </div>
                     <div class="gf-chips">
                         ${draft.attributes.map((a, idx) => `
-                            <span class="gf-chip">${esc(a.id)} (${esc(a.label)}: ${a.default}) <button type="button" class="gf-icon-btn gf-del-attr" data-idx="${idx}" style="padding:0 3px;">✕</button></span>
+                            <span class="gf-chip">${esc(a.id)} (${esc(a.label)}: ${a.default}) <button type="button" class="gf-icon-btn gf-del-attr" data-idx="${idx}" style="padding:0 3px;"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>
                         `).join('')}
                     </div>
 
@@ -212,18 +213,22 @@ export function openRulesetBuilder({ runtime, onApply }) {
                 try {
                     draft = normalizeCustomRuleset(JSON.parse(await file.text()));
                     render();
-                } catch (err) { window.alert(`Invalid ruleset JSON: ${err.message}`); }
+                } catch (err) { alertDialog(err.message, { title: 'Invalid ruleset JSON' }); }
             });
             inp.click();
         });
-        backdrop.querySelector('.gf-rb-save').addEventListener('click', () => {
+        backdrop.querySelector('.gf-rb-save').addEventListener('click', async (e) => {
             const errs = validateProgressionConfig(prog(), (draft.attributes || []).map(a => a.id));
             if (Object.keys(errs).length) {
-                window.alert(`Fix the Point Allocation formulas first:\n${Object.values(errs).join('\n')}`);
+                alertDialog(Object.values(errs).join('\n'), { title: 'Fix the Point Allocation formulas first' });
                 return;
             }
             const norm = normalizeCustomRuleset(draft);
-            if (!confirmProgressionSystemSwitch(runtime, norm.id)) return;
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            const ok = await confirmProgressionSystemSwitch(runtime, norm.id);
+            btn.disabled = false;
+            if (!ok || !backdrop.isConnected) return;
             onApply?.(norm);
             backdrop.remove();
         });
