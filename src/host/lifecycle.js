@@ -78,6 +78,7 @@ import { diffTimeHours } from '../core/time/clock.js';
 import { createTurnLedger } from '../core/scripting/turn-ledger.js';
 import { createReplyTracker, createScriptTurns, isToolContinuation } from '../core/scripting/script-turns.js';
 import {
+    buildHostStateSnapshot,
     hasAfterGenerateHook,
     initializeScriptState,
     runScriptAfterGenerate,
@@ -266,18 +267,27 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return filterActiveScripts(lib, charName);
     }
 
-    /** Inputs every script hook shares; `otherScripts` is a read-only view of the other scripts' data. */
+    /** Inputs every script hook shares; `otherScripts` and `hostState` are read-only views. */
     function scriptHookInputs(script, states = store.getState('scripts')?.states || {}) {
         const others = Object.entries(states).filter(([id]) => id !== script.id);
+        const names = {
+            character: getContext()?.characters?.[getContext()?.characterId]?.name || '',
+            user: name1 || getContext()?.name1 || '',
+        };
+        const world = store.getState('world');
+        const hostState = buildHostStateSnapshot({
+            world,
+            rpgSheet: store.getState('rpgSheet'),
+            economy: store.getState('economy'),
+            names,
+        });
         return {
             script,
             scriptState: states[script.id],
-            worldTime: store.getState('world')?.time || '',
+            worldTime: world?.time || '',
             otherScripts: Object.fromEntries(others.map(([id, st]) => [id, st?.data || {}])),
-            names: {
-                character: getContext()?.characters?.[getContext()?.characterId]?.name || '',
-                user: name1 || getContext()?.name1 || '',
-            },
+            hostState,
+            names,
             opts: { pyodideBaseUrl: getConfig().scripts?.pyodideBaseUrl },
         };
     }
@@ -290,7 +300,14 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         const existingStates = store.getState('scripts')?.states || {};
         const batchStates = {};
         const charName = getContext()?.characters?.[getContext()?.characterId]?.name || '';
-        const worldTime = store.getState('world')?.time || '';
+        const world = store.getState('world');
+        const worldTime = world?.time || '';
+        const initHostState = buildHostStateSnapshot({
+            world,
+            rpgSheet: store.getState('rpgSheet'),
+            economy: store.getState('economy'),
+            names: { character: charName, user: name1 || getContext()?.name1 || '' },
+        });
 
         for (const script of active) {
             const cur = existingStates[script.id];
@@ -300,7 +317,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             try {
                 const res = await initializeScriptState(
                     script,
-                    { characterName: charName, worldTime },
+                    { characterName: charName, worldTime, hostState: initHostState },
                     { pyodideBaseUrl: cfg.scripts?.pyodideBaseUrl },
                 );
                 batchStates[script.id] = {
