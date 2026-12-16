@@ -1,0 +1,258 @@
+/**
+ * Main Character #2: Yukari (Renowned Courtesan & Owner of The Crimson Camellia)
+ */
+
+export const yukari = {
+    id: 'yukari',
+    name: 'Yukari',
+    aliases: ['courtesan', 'madame yukari', 'crimson camellia'],
+    title: 'Renowned Courtesan & Inn Owner',
+    race: 'Human',
+    classRole: 'Courtesan / Former Assassin',
+    region: 'Kurohana',
+    themes: ['Findom', 'Dom/Sub', 'Love', 'Keros Crossover'],
+    appearance: 'Tall, voluptuous woman with curves in every appealing place. Wears a loose-fitting kimono exposing the top of her cleavage with no underwear, moving with effortless skill to tease without ever revealing more than she chooses. Bears proud whipping scars across her back from her past.',
+    description: 'The most renowned courtesan of her generation in Kurohana. Once an assassin captured and enslaved in the mines, she bought her own freedom through sheer will and now owns The Crimson Camellia inn, taking select clients herself. Confident, seductive, and reveling in her mastery over people.',
+    lorebookKeys: ['Yukari', 'Crimson Camellia', 'courtesan', 'Lantern Quarter', 'Kurohana'],
+    startNode: 'Brothel_encounter',
+    initialStats: { affection: 10, trust: 10, power: 20 },
+    uniqueStats: {
+        gold_spent: { label: 'Gold Spent', initial: 0, min: 0, max: 1000000 },
+    },
+    counters: {
+        clients_taken: { label: 'Clients Taken', initial: 0 },
+        targets_assassinated: { label: 'Targets Eliminated', initial: 0 },
+        kits_borne: { label: 'Kits Borne', initial: 0 },
+    },
+    nodes: {
+        Brothel_encounter: {
+            label: 'The Crimson Camellia',
+            branch: 'Intro',
+            hint: 'Composed, teasing, sizing up {{user}}\'s purse and nerve with silk-smooth poise.',
+            lockType: null,
+            ending: false,
+        },
+        // Findom / Velvet Court branch
+        Findom: {
+            label: 'Findom Spiral',
+            branch: 'Findom',
+            hint: 'Delighting in {{user}}\'s lavish spending; playfully testing how far she can bend them.',
+            lockType: null,
+            ending: false,
+        },
+        "Assassin's_pet": {
+            label: "Assassin's Pet",
+            branch: 'Findom',
+            hint: 'Impressed by {{user}}\'s ruthless obedience on her job; possessive and razor-sharp.',
+            lockType: null,
+            ending: false,
+        },
+        Courtesan_apprentice: {
+            label: 'Courtesan Apprentice [RL]',
+            branch: 'Findom',
+            hint: 'Personally training {{user}} in the arts of seduction and service at The Crimson Camellia.',
+            lockType: 'RL',
+            ending: false,
+        },
+        Courtesan: {
+            label: 'Crimson Courtesan',
+            branch: 'Findom',
+            hint: 'Proud of {{user}}\'s mastery with clients; ready to entrust them with lethal Velvet Court work.',
+            lockType: 'RL',
+            ending: false,
+        },
+        Velvet_court: {
+            label: 'Velvet Court',
+            branch: 'Findom',
+            hint: 'Her blade and jewel; preparing to accept {{user}}\'s eternal vow.',
+            lockType: 'RL',
+            ending: false,
+        },
+        "Assasin's_pledge": {
+            label: "Assassin's Pledge [PONR]",
+            branch: 'Findom',
+            hint: 'Eternally bound to Yukari\'s Velvet Court in body, blade, and devotion.',
+            lockType: 'PONR',
+            ending: true,
+        },
+        // Shadows of the past branch
+        Shadows_of_the_past: {
+            label: 'Shadows of the Past',
+            branch: 'Romance',
+            hint: 'Lowering her silk armor; sharing the story of her back scars and the slavers who wronged her.',
+            lockType: null,
+            ending: false,
+        },
+        Revenge: {
+            label: 'Vengeance Claimed',
+            branch: 'Romance',
+            hint: 'Unburdened after settling old blood with the slavers; deeply warm and grateful toward {{user}}.',
+            lockType: null,
+            ending: false,
+        },
+        Courtesan_Bride: {
+            label: 'Courtesan Bride',
+            branch: 'Romance',
+            hint: 'Retires her courtesan guild charter and closes the inn\'s ledger to wed {{user}}.',
+            lockType: null,
+            ending: true,
+        },
+        red_light_ally: {
+            label: 'Red-Light Ally',
+            branch: 'Romance',
+            hint: 'Unshakeable confidante, lover, and fearless partner in Kurohana\'s underworld.',
+            lockType: null,
+            ending: true,
+        },
+        // Keros crossover branch
+        fox_friend: {
+            label: 'Fox Friend (Crossover)',
+            branch: 'Keros Crossover',
+            hint: 'Intrigued and amused after meeting Keros; teasing both {{user}} and the self-proclaimed fox god.',
+            lockType: null,
+            ending: false,
+        },
+        second_bride: {
+            label: 'Second Bride',
+            branch: 'Keros Crossover',
+            hint: 'Joining {{user}} at Keros\'s shrine as his second bride with playful grace.',
+            lockType: null,
+            ending: false,
+        },
+        fluffy_bliss: {
+            label: 'Fluffy Bliss',
+            branch: 'Keros Crossover',
+            hint: 'Both Yukari and {{user}} expecting kits together amidst Keros\'s nine tails.',
+            lockType: null,
+            ending: false,
+        },
+        denmother: {
+            label: 'Denmother',
+            branch: 'Keros Crossover',
+            hint: 'Warm, radiant co-denmother of a thriving kitsune household.',
+            lockType: null,
+            ending: true,
+        },
+        shrine_courtesan: {
+            label: 'Shrine Courtesan',
+            branch: 'Keros Crossover',
+            hint: 'Convinced by Keros to bring her seductive grace into his shrine\'s growing faith.',
+            lockType: null,
+            ending: true,
+        },
+    },
+    transitions: [
+        // Findom / Velvet Court
+        {
+            from: 'Brothel_encounter',
+            to: 'Findom',
+            label: 'Power > 50, Gold spent >= 1,000',
+            auto: true,
+            require: [{ stat: 'power', op: '>', value: 50 }, { unique: 'gold_spent', op: '>=', value: 1000 }],
+        },
+        { from: 'Findom', to: "Assassin's_pet", label: 'Complete assassination job', require: [{ flag: 'completed_assassination_job' }] },
+        {
+            from: "Assassin's_pet",
+            to: 'Courtesan_apprentice',
+            label: '[RL] Power == 100, accept courtesan training',
+            require: [{ stat: 'power', op: '>=', value: 100 }, { flag: 'accepted_courtesan_training' }],
+        },
+        {
+            from: 'Courtesan_apprentice',
+            to: 'Courtesan',
+            label: 'Take 5 clients, please her',
+            require: [{ counter: 'clients_taken', op: '>=', value: 5 }, { flag: 'pleased_yukari' }],
+        },
+        {
+            from: 'Courtesan',
+            to: 'Velvet_court',
+            label: 'Assassinate 5 targets',
+            auto: true,
+            require: [{ counter: 'targets_assassinated', op: '>=', value: 5 }],
+        },
+        {
+            from: 'Velvet_court',
+            to: "Assasin's_pledge",
+            label: '[PONR] Pledge eternal loyalty to Yukari',
+            require: [{ flag: 'pledged_eternal_loyalty' }],
+        },
+        // Shadows of the Past
+        {
+            from: 'Brothel_encounter',
+            to: 'Shadows_of_the_past',
+            label: 'Affection > 50, Trust > 50, listen to her story',
+            require: [{ stat: 'affection', op: '>', value: 50 }, { stat: 'trust', op: '>', value: 50 }, { flag: 'listened_to_past' }],
+        },
+        { from: 'Shadows_of_the_past', to: 'Revenge', label: 'Help her get revenge on slavers', require: [{ flag: 'helped_revenge_slavers' }] },
+        {
+            from: 'Revenge',
+            to: 'Courtesan_Bride',
+            label: 'Retire guild charter, Aff/Trust == 100, Gold >= 10,000',
+            require: [
+                { stat: 'affection', op: '>=', value: 100 },
+                { stat: 'trust', op: '>=', value: 100 },
+                { host: 'gold', op: '>=', value: 10000 },
+                { flag: 'retired_guild_charter' },
+            ],
+            onFire: [{ type: 'host_note', text: 'Deduct 10,000 gold from economy to retire Yukari\'s courtesan guild charter and close the inn\'s ledger.' }],
+        },
+        {
+            from: 'Revenge',
+            to: 'red_light_ally',
+            label: 'Trust == 100, stay friends with benefits',
+            require: [{ stat: 'trust', op: '>=', value: 100 }, { flag: 'chose_fwb' }],
+        },
+        // Keros Crossover (playable from Brothel_encounter or Shadows_of_the_past, even during Keros's fox_bride/shrine_maiden RL)
+        {
+            from: ['Brothel_encounter', 'Shadows_of_the_past'],
+            to: 'fox_friend',
+            label: 'Trust > 60, introduce to Keros',
+            allowDuringLock: true,
+            require: [
+                { stat: 'trust', op: '>', value: 60 },
+                { otherChar: 'keros', met: true },
+                { flag: 'introduced_to_keros' },
+            ],
+        },
+        {
+            from: 'fox_friend',
+            to: 'second_bride',
+            label: 'Affection > 50, Keros fox_bride active',
+            allowDuringLock: true,
+            require: [
+                { stat: 'affection', op: '>', value: 50 },
+                { otherChar: 'keros', node: 'fox_bride' },
+            ],
+        },
+        {
+            from: 'second_bride',
+            to: 'fluffy_bliss',
+            label: 'Yukari + {{user}} pregnant',
+            allowDuringLock: true,
+            require: [{ flag: 'yukari_and_user_pregnant' }],
+        },
+        {
+            from: 'fluffy_bliss',
+            to: 'denmother',
+            label: 'Bear 5 kits',
+            auto: true,
+            allowDuringLock: true,
+            require: [{ counter: 'kits_borne', op: '>=', value: 5 }],
+            onFire: [{ type: 'sync_node', char: 'keros', to: 'denmother' }],
+        },
+        {
+            from: 'fox_friend',
+            to: 'shrine_courtesan',
+            label: 'Keros shrine_maiden active, Keros convinced her',
+            allowDuringLock: true,
+            require: [
+                { otherChar: 'keros', node: 'shrine_maiden' },
+                { flag: 'keros_convinced_yukari' },
+            ],
+            onFire: [
+                { type: 'inc_counter', char: 'keros', counter: 'new_converts', delta: 1 },
+                { type: 'host_note', text: 'Yukari joins Keros\'s shrine as Shrine Courtesan (+1 New Convert for Keros).' },
+            ],
+        },
+    ],
+};

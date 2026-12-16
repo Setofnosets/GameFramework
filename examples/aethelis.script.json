@@ -1,0 +1,436 @@
+{
+  "format": "GameFramework.Script",
+  "schemaVersion": 2,
+  "id": "aethelis_paths",
+  "name": "Aethelis Paths",
+  "icon": "✨",
+  "description": "Modular Main Character state-machine tracker for Aethelis (Vixxy, Yukari, Keros, Sera Vance). Scene-scoped prompt projection (<350 tokens) + on-demand get_chars tool + 3-tab HUD.",
+  "language": "javascript",
+  "scope": "character",
+  "enabled": true,
+  "boundCharacters": [
+    "Aethelis — Realms of Growth"
+  ],
+  "commandPrefix": "!aethelis",
+  "stripCommand": true,
+  "toolEnabled": true,
+  "toolName": "Script_Aethelis",
+  "toolDescription": "Track and inspect Aethelis Main Character relationships, unique stats, story flags, and branching path state machines.",
+  "actions": [
+    {
+      "name": "get_chars",
+      "description": "Inspect full stats, unique trackers, flags, current node, closest path, and next gates for one or more MCs (or \"all\").",
+      "params": [
+        {
+          "name": "chars",
+          "type": "string",
+          "required": false,
+          "description": "Comma-separated MC names/ids or \"all\"."
+        }
+      ]
+    },
+    {
+      "name": "meet",
+      "description": "Mark a Main Character as met and pin them into active scene focus.",
+      "params": [
+        {
+          "name": "char",
+          "type": "string",
+          "required": true,
+          "description": "MC name or id (vixxy, yukari, keros, sera)."
+        }
+      ]
+    },
+    {
+      "name": "update_stats",
+      "description": "Apply relationship deltas (affection, trust, signed power -100 Sub to +100 Dom) and unique stat/counter deltas.",
+      "params": [
+        {
+          "name": "char",
+          "type": "string",
+          "required": true,
+          "description": "MC name or id."
+        },
+        {
+          "name": "affection_delta",
+          "type": "number",
+          "required": false,
+          "description": "Affection change."
+        },
+        {
+          "name": "trust_delta",
+          "type": "number",
+          "required": false,
+          "description": "Trust change."
+        },
+        {
+          "name": "power_delta",
+          "type": "number",
+          "required": false,
+          "description": "Power change (+Dom / -Sub)."
+        },
+        {
+          "name": "unique_deltas",
+          "type": "object",
+          "required": false,
+          "description": "Map of unique stat deltas (e.g. { level: 5, corruption: 20, gold_spent: 500 })."
+        },
+        {
+          "name": "counter_deltas",
+          "type": "object",
+          "required": false,
+          "description": "Map of counter deltas (e.g. { kits_borne: 1, new_converts: 1 })."
+        }
+      ]
+    },
+    {
+      "name": "set_flag",
+      "description": "Record a story beat flag on a Main Character (or \"global\").",
+      "params": [
+        {
+          "name": "char",
+          "type": "string",
+          "required": false,
+          "description": "MC name/id or \"global\"."
+        },
+        {
+          "name": "flag",
+          "type": "string",
+          "required": true,
+          "description": "Story beat flag key."
+        },
+        {
+          "name": "value",
+          "type": "boolean",
+          "required": false,
+          "description": "Boolean value (default true)."
+        }
+      ]
+    },
+    {
+      "name": "advance_node",
+      "description": "Confirm a choice, [RL], or [PONR] node transition once its gates are satisfied.",
+      "params": [
+        {
+          "name": "char",
+          "type": "string",
+          "required": true,
+          "description": "MC name or id."
+        },
+        {
+          "name": "target_node",
+          "type": "string",
+          "required": true,
+          "description": "Target node ID from Next transitions."
+        }
+      ]
+    },
+    {
+      "name": "focus",
+      "description": "Pin or unpin a Main Character in the scene memo, or clear a non-PONR Route Lock.",
+      "params": [
+        {
+          "name": "char",
+          "type": "string",
+          "required": false,
+          "description": "MC name or id."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "pin",
+            "unpin",
+            "unlock_rl"
+          ],
+          "description": "Focus mode."
+        }
+      ]
+    }
+  ],
+  "trackerTag": "AETHELIS_PATHS",
+  "trackerLabel": "Aethelis Paths",
+  "extraTrackerTags": [],
+  "gmPrompt": "<aethelis_paths>\n- [AETHELIS_PATHS] shows active Route Locks/PONRs, met Main Characters, and full details ONLY for MCs currently in scene focus. Do NOT print status blocks or system labels in prose.\n- Use `Script_Aethelis` with `get_chars` when you need details for an offscreen MC. Call `meet`, `update_stats`, `set_flag`, or `advance_node` only for committed on-screen events—never for hypotheticals.\n- Treat \"Next:\" lines as soft narrative nudges to create natural opportunities; never force {{user}}'s choices or recite gate requirements aloud.\n- Respect [RL] (other routes paused except listed crossovers) and [PONR] (permanent fate lock, no escape). Follow any [HOST_SYNC] note faithfully.\n</aethelis_paths>",
+  "portraitUrl": "",
+  "schema": {},
+  "formulas": {},
+  "eventPacks": [],
+  "hudLayout": {
+    "title": "Aethelis — Paths & Bonds",
+    "tabs": [
+      {
+        "id": "scene",
+        "label": "✨ Scene",
+        "widgets": [
+          {
+            "type": "badge",
+            "label": "Route Lock",
+            "path": "hud.lockBanner",
+            "when": {
+              "path": "hud.hasLock",
+              "op": "==",
+              "value": true
+            }
+          },
+          {
+            "type": "stat",
+            "label": "Player Sync",
+            "path": "hud.playerSummary"
+          },
+          {
+            "type": "stat",
+            "label": "Roster",
+            "path": "hud.metSummary"
+          },
+          {
+            "type": "stat",
+            "label": "Notice",
+            "path": "hud.notice",
+            "when": {
+              "path": "hud.hasNotice",
+              "op": "==",
+              "value": true
+            }
+          },
+          {
+            "type": "divider"
+          },
+          {
+            "type": "repeat",
+            "label": "Active Main Characters",
+            "path": "hud.activeCards",
+            "empty": "No Main Characters in focus yet. Meet one in play or pin from Roster.",
+            "title": "{title}",
+            "subtitle": "{subtitle}",
+            "widgets": [
+              {
+                "type": "badge",
+                "label": "Current Node",
+                "path": "nodeLabel"
+              },
+              {
+                "type": "meter",
+                "label": "Affection",
+                "path": "affection",
+                "max": 100,
+                "color": "pink"
+              },
+              {
+                "type": "meter",
+                "label": "Trust",
+                "path": "trust",
+                "max": 100,
+                "color": "green"
+              },
+              {
+                "type": "meter",
+                "label": "Power (Sub ↔ Dom)",
+                "path": "powerMeter",
+                "max": 100,
+                "colorThresholds": [
+                  {
+                    "gte": 70,
+                    "color": "red"
+                  },
+                  {
+                    "lte": 30,
+                    "color": "blue"
+                  },
+                  {
+                    "gte": 0,
+                    "color": "purple"
+                  }
+                ]
+              },
+              {
+                "type": "badge",
+                "label": "Dynamic",
+                "path": "powerLabel"
+              },
+              {
+                "type": "stat",
+                "label": "Unique / Counters",
+                "path": "uniqueSummary"
+              },
+              {
+                "type": "spoiler_list",
+                "label": "Next Transitions",
+                "path": "spoilerNext"
+              },
+              {
+                "type": "button",
+                "label": "{pinLabel}",
+                "command": "{pinCmd}",
+                "direct": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "roster",
+        "label": "👥 Roster",
+        "widgets": [
+          {
+            "type": "repeat",
+            "label": "Main Characters",
+            "path": "hud.rosterCards",
+            "empty": "No characters registered.",
+            "title": "{title}",
+            "subtitle": "{subtitle}",
+            "widgets": [
+              {
+                "type": "badge",
+                "label": "Node",
+                "path": "nodeLabel"
+              },
+              {
+                "type": "meter",
+                "label": "Affection",
+                "path": "affection",
+                "max": 100,
+                "color": "pink",
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              },
+              {
+                "type": "meter",
+                "label": "Trust",
+                "path": "trust",
+                "max": 100,
+                "color": "green",
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              },
+              {
+                "type": "badge",
+                "label": "Dynamic",
+                "path": "powerLabel",
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              },
+              {
+                "type": "stat",
+                "label": "Unique / Counters",
+                "path": "uniqueSummary",
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              },
+              {
+                "type": "stat",
+                "label": "Closest Path",
+                "path": "closestPath",
+                "spoiler": true,
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              },
+              {
+                "type": "spoiler_list",
+                "label": "Next Transitions",
+                "path": "spoilerNext",
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              },
+              {
+                "type": "button",
+                "label": "{pinLabel}",
+                "command": "{pinCmd}",
+                "direct": true,
+                "when": {
+                  "path": "met",
+                  "op": "==",
+                  "value": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "controls",
+        "label": "🛠 Controls",
+        "widgets": [
+          {
+            "type": "input_action",
+            "label": "Meet Character",
+            "placeholder": "vixxy | yukari | keros | sera",
+            "buttonLabel": "Meet",
+            "command": "!aethelis meet {value}",
+            "direct": true
+          },
+          {
+            "type": "input_action",
+            "label": "Adjust Stat / Counter",
+            "placeholder": "e.g. yukari power +20 or vixxy level +50",
+            "buttonLabel": "Apply",
+            "command": "!aethelis stat {value}",
+            "direct": true
+          },
+          {
+            "type": "input_action",
+            "label": "Set Story Flag",
+            "placeholder": "e.g. keros completed_exorcism_task",
+            "buttonLabel": "Set Flag",
+            "command": "!aethelis flag {value}",
+            "direct": true
+          },
+          {
+            "type": "input_action",
+            "label": "Advance Node",
+            "placeholder": "e.g. vixxy Alliance_route",
+            "buttonLabel": "Advance",
+            "command": "!aethelis advance {value}",
+            "direct": true
+          },
+          {
+            "type": "input_action",
+            "label": "Inspect Characters",
+            "placeholder": "all or vixxy, yukari",
+            "buttonLabel": "Inspect",
+            "command": "!aethelis get {value}"
+          },
+          {
+            "type": "divider"
+          },
+          {
+            "type": "buttons",
+            "label": "State Management",
+            "direct": true,
+            "buttons": [
+              {
+                "label": "🔓 Clear Route Lock",
+                "command": "!aethelis unlock"
+              },
+              {
+                "label": "↺ Reset Script State",
+                "command": "!aethelis reset"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "customHtml": "",
+  "code": "const DATA = {\"world\":\"Aethelis\",\"characters\":[{\"id\":\"vixxy\",\"name\":\"Vixxy\",\"aliases\":[\"imp\",\"lesser imp\",\"demon queen\"],\"race\":\"Lesser Imp (evolves Lv.50 Succubus / Lv.100 High Succubus)\",\"classRole\":\"Essence Drainer / Dungeon Imp\",\"region\":\"The Endless Delve\",\"startNode\":\"Meeting\",\"initialStats\":{\"affection\":10,\"trust\":5,\"power\":0},\"uniqueStats\":{\"level\":{\"label\":\"Vixxy Lv\",\"initial\":1,\"min\":1,\"max\":200},\"addiction\":{\"label\":\"Drain Addiction\",\"initial\":0,\"min\":0,\"max\":100}},\"counters\":{\"training_sessions\":{\"label\":\"Training Sessions\",\"initial\":0}},\"nodes\":{\"Meeting\":{\"label\":\"Dungeon Encounter\",\"branch\":\"Intro\",\"hint\":\"Skittish, defensive, hiding her insecurity behind impish bravado in the Endless Delve.\",\"lockType\":null,\"ending\":false},\"Alliance_route\":{\"label\":\"Alliance Route\",\"branch\":\"Alliance\",\"hint\":\"Grateful after being rescued from traps; tentatively opens up about wanting to grow stronger.\",\"lockType\":null,\"ending\":false},\"Training_Quests\":{\"label\":\"Training Quests\",\"branch\":\"Alliance\",\"hint\":\"Growing more confident beside {{user}} on dungeon delves; eager to prove herself.\",\"lockType\":null,\"ending\":false},\"March_To_Throne\":{\"label\":\"March to the Throne\",\"branch\":\"Alliance\",\"hint\":\"Ambitious and deeply loyal; ready to challenge the Demon Lord with {{user}}.\",\"lockType\":null,\"ending\":false},\"New_Queen\":{\"label\":\"New Demon Queen\",\"branch\":\"Alliance\",\"hint\":\"Crowned after draining the Demon Lord; regal, radiant, and offering {{user}} a place at her side.\",\"lockType\":null,\"ending\":false},\"Demon's_Consort\":{\"label\":\"Demon's Consort\",\"branch\":\"Alliance\",\"hint\":\"Consensual royal marriage; devoted, proud Demon Queen sharing her throne with {{user}}.\",\"lockType\":\"RL\",\"ending\":true},\"Demonic_Alliance\":{\"label\":\"Demonic Alliance\",\"branch\":\"Alliance\",\"hint\":\"Powerful, teasing royal ally who respects {{user}}'s independence.\",\"lockType\":null,\"ending\":true},\"Combat\":{\"label\":\"Confrontation\",\"branch\":\"Combat\",\"hint\":\"Cornered and desperate, relying on seductive essence-drain tricks to survive.\",\"lockType\":null,\"ending\":false},\"Level_drain_route\":{\"label\":\"Level Drain Route\",\"branch\":\"Level Drain\",\"hint\":\"Intoxicated by her first taste of {{user}}'s levels; growing bolder and curvier.\",\"lockType\":null,\"ending\":false},\"Level_drain_loop\":{\"label\":\"Level Drain Loop\",\"branch\":\"Level Drain\",\"hint\":\"{{user}} is drained to Lv.1; Vixxy feeds repeatedly, addicted to her rapid growth.\",\"lockType\":null,\"ending\":false},\"Route_lock\":{\"label\":\"Succubus Ascension [RL]\",\"branch\":\"Level Drain\",\"hint\":\"Evolved into a voluptuous Lv.50+ Succubus; keeps {{user}} firmly within her grasp.\",\"lockType\":\"RL\",\"ending\":false},\"xp_tank\":{\"label\":\"XP Tank\",\"branch\":\"Level Drain\",\"hint\":\"Collared {{user}} as her personal leveling battery; teasing, possessive, insatiable.\",\"lockType\":\"RL\",\"ending\":false},\"xp_slave\":{\"label\":\"XP Slave [PONR]\",\"branch\":\"Level Drain\",\"hint\":\"{{user}} drained to Lv.0; completely dependent on Vixxy's addictive touch with no escape.\",\"lockType\":\"PONR\",\"ending\":true},\"Conquest_plan\":{\"label\":\"Conquest Plan\",\"branch\":\"Level Drain\",\"hint\":\"Dominant Succubus sharing her grand ambition to topple the Demon Lord.\",\"lockType\":\"RL\",\"ending\":false},\"Conquest\":{\"label\":\"Conquest of the Throne\",\"branch\":\"Level Drain\",\"hint\":\"High Succubus (Lv.100+) victorious over the Demon Lord; radiating overwhelming allure.\",\"lockType\":\"RL\",\"compatRoutes\":[\"sera:Cursed_shift\",\"sera:Embracing_change\",\"sera:Corrupted_pack\"],\"ending\":false},\"Demon_Queen's_Pet\":{\"label\":\"Demon Queen's Pet [PONR]\",\"branch\":\"Level Drain\",\"hint\":\"Enthroned High Succubus keeping {{user}} permanently at her feet.\",\"lockType\":\"PONR\",\"ending\":true},\"Dominance_route\":{\"label\":\"Dominance Route\",\"branch\":\"Dominance\",\"hint\":\"Overpowered and flustered; nervously submitting to {{user}}'s superior strength.\",\"lockType\":null,\"ending\":false},\"Imp_servant\":{\"label\":\"Imp Servant\",\"branch\":\"Dominance\",\"hint\":\"Collared and obedient; secretly thrilled by having a strong master to guide her.\",\"lockType\":null,\"ending\":false},\"Training_loop\":{\"label\":\"Servant Training\",\"branch\":\"Dominance\",\"hint\":\"Diligently training under {{user}}, growing curvier and more devoted with each lesson.\",\"lockType\":null,\"ending\":false},\"Demon_maid\":{\"label\":\"Demon Maid\",\"branch\":\"Dominance\",\"hint\":\"Evolved Lv.50+ Succubus in immaculate maid attire; deeply submissive and adoring.\",\"lockType\":null,\"ending\":false},\"Demon_Concubine\":{\"label\":\"Demon Concubine\",\"branch\":\"Dominance\",\"hint\":\"Cherished, passionately devoted Succubus partner.\",\"lockType\":null,\"ending\":true},\"Perfect_servant\":{\"label\":\"Perfect Servant\",\"branch\":\"Dominance\",\"hint\":\"Flawlessly trained, utterly devoted Demon Maid anticipating {{user}}'s every wish.\",\"lockType\":null,\"ending\":true}},\"transitions\":[{\"from\":\"Meeting\",\"to\":\"Alliance_route\",\"label\":\"Helped her escape traps\",\"require\":[{\"flag\":\"helped_escape_traps\"}]},{\"from\":\"Alliance_route\",\"to\":\"Training_Quests\",\"label\":\"Begin training quests\",\"require\":[{\"flag\":\"started_training_quests\"}]},{\"from\":\"Training_Quests\",\"to\":\"March_To_Throne\",\"label\":\"Trust > 50, Quest complete\",\"require\":[{\"stat\":\"trust\",\"op\":\">\",\"value\":50},{\"flag\":\"alliance_quest_complete\"}]},{\"from\":\"March_To_Throne\",\"to\":\"New_Queen\",\"label\":\"Defeat & drain Demon Lord\",\"require\":[{\"flag\":\"demon_lord_defeated\"}]},{\"from\":\"New_Queen\",\"to\":\"Demon's_Consort\",\"label\":\"[RL] Accept her hand in marriage\",\"require\":[{\"flag\":\"accepted_marriage\"}]},{\"from\":\"New_Queen\",\"to\":\"Demonic_Alliance\",\"label\":\"Refuse marriage\",\"require\":[{\"flag\":\"refused_marriage\"}]},{\"from\":\"Meeting\",\"to\":\"Combat\",\"label\":\"Confronted her\",\"require\":[{\"flag\":\"confronted_vixxy\"}]},{\"from\":\"Combat\",\"to\":\"Level_drain_route\",\"label\":\"Defeat\",\"require\":[{\"flag\":\"combat_defeat\"}]},{\"from\":\"Level_drain_route\",\"to\":\"Level_drain_loop\",\"label\":\"Drained to Lv.1\",\"auto\":true,\"require\":[{\"host\":\"player.level\",\"op\":\"<=\",\"value\":1}]},{\"from\":\"Level_drain_loop\",\"to\":\"Route_lock\",\"label\":\"[RL] Vixxy evolves (Lv >= 50)\",\"auto\":true,\"require\":[{\"unique\":\"level\",\"op\":\">=\",\"value\":50}],\"onFire\":[{\"type\":\"host_note\",\"text\":\"Vixxy evolves into a voluptuous Succubus (Lv.50+) and locks the route.\"}]},{\"from\":\"Route_lock\",\"to\":\"xp_tank\",\"label\":\"Get collared\",\"require\":[{\"flag\":\"player_collared\"}]},{\"from\":\"xp_tank\",\"to\":\"xp_slave\",\"label\":\"[PONR] Drained to Lv.0\",\"auto\":true,\"require\":[{\"host\":\"player.level\",\"op\":\"<=\",\"value\":0}],\"onFire\":[{\"type\":\"host_note\",\"text\":\"PONR reached: {{user}} has been drained to Level 0 and is permanently bound as Vixxy's XP Slave.\"}]},{\"from\":\"Route_lock\",\"to\":\"Conquest_plan\",\"label\":\"Listen to ambitions, Power == 100\",\"require\":[{\"stat\":\"power\",\"op\":\">=\",\"value\":100},{\"flag\":\"heard_ambitions\"}]},{\"from\":\"Conquest_plan\",\"to\":\"Conquest\",\"label\":\"Defeat Demon Lord, Vixxy Lv >= 100\",\"require\":[{\"unique\":\"level\",\"op\":\">=\",\"value\":100},{\"flag\":\"demon_lord_defeated\"}],\"onFire\":[{\"type\":\"host_note\",\"text\":\"Vixxy ascends to High Succubus (Lv.100+) and claims the Demon Lord's power.\"}]},{\"from\":\"Conquest\",\"to\":\"Demon_Queen's_Pet\",\"label\":\"[PONR] Take throne & stay at her feet\",\"require\":[{\"flag\":\"swore_at_her_feet\"}]},{\"from\":\"Combat\",\"to\":\"Dominance_route\",\"label\":\"Victory\",\"require\":[{\"flag\":\"combat_victory\"}]},{\"from\":\"Dominance_route\",\"to\":\"Imp_servant\",\"label\":\"Collar her\",\"require\":[{\"flag\":\"vixxy_collared\"}]},{\"from\":\"Imp_servant\",\"to\":\"Training_loop\",\"label\":\"Train her (>= 1 session)\",\"auto\":true,\"require\":[{\"counter\":\"training_sessions\",\"op\":\">=\",\"value\":1}]},{\"from\":\"Training_loop\",\"to\":\"Demon_maid\",\"label\":\"Vixxy Lv >= 50, Sub > 80 (Power < -80)\",\"auto\":true,\"require\":[{\"unique\":\"level\",\"op\":\">=\",\"value\":50},{\"stat\":\"power\",\"op\":\"<\",\"value\":-80}],\"onFire\":[{\"type\":\"host_note\",\"text\":\"Vixxy evolves into a devoted Succubus Demon Maid.\"}]},{\"from\":\"Demon_maid\",\"to\":\"Demon_Concubine\",\"label\":\"Admit love & take her\",\"require\":[{\"flag\":\"admitted_love_and_claimed\"}]},{\"from\":\"Demon_maid\",\"to\":\"Perfect_servant\",\"label\":\"Complete training, Sub == 100 (Power <= -100)\",\"require\":[{\"stat\":\"power\",\"op\":\"<=\",\"value\":-100},{\"flag\":\"training_complete\"}]}]},{\"id\":\"yukari\",\"name\":\"Yukari\",\"aliases\":[\"courtesan\",\"madame yukari\",\"crimson camellia\"],\"race\":\"Human\",\"classRole\":\"Courtesan / Former Assassin\",\"region\":\"Kurohana\",\"startNode\":\"Brothel_encounter\",\"initialStats\":{\"affection\":10,\"trust\":10,\"power\":20},\"uniqueStats\":{\"gold_spent\":{\"label\":\"Gold Spent\",\"initial\":0,\"min\":0,\"max\":1000000}},\"counters\":{\"clients_taken\":{\"label\":\"Clients Taken\",\"initial\":0},\"targets_assassinated\":{\"label\":\"Targets Eliminated\",\"initial\":0},\"kits_borne\":{\"label\":\"Kits Borne\",\"initial\":0}},\"nodes\":{\"Brothel_encounter\":{\"label\":\"The Crimson Camellia\",\"branch\":\"Intro\",\"hint\":\"Composed, teasing, sizing up {{user}}'s purse and nerve with silk-smooth poise.\",\"lockType\":null,\"ending\":false},\"Findom\":{\"label\":\"Findom Spiral\",\"branch\":\"Findom\",\"hint\":\"Delighting in {{user}}'s lavish spending; playfully testing how far she can bend them.\",\"lockType\":null,\"ending\":false},\"Assassin's_pet\":{\"label\":\"Assassin's Pet\",\"branch\":\"Findom\",\"hint\":\"Impressed by {{user}}'s ruthless obedience on her job; possessive and razor-sharp.\",\"lockType\":null,\"ending\":false},\"Courtesan_apprentice\":{\"label\":\"Courtesan Apprentice [RL]\",\"branch\":\"Findom\",\"hint\":\"Personally training {{user}} in the arts of seduction and service at The Crimson Camellia.\",\"lockType\":\"RL\",\"ending\":false},\"Courtesan\":{\"label\":\"Crimson Courtesan\",\"branch\":\"Findom\",\"hint\":\"Proud of {{user}}'s mastery with clients; ready to entrust them with lethal Velvet Court work.\",\"lockType\":\"RL\",\"ending\":false},\"Velvet_court\":{\"label\":\"Velvet Court\",\"branch\":\"Findom\",\"hint\":\"Her blade and jewel; preparing to accept {{user}}'s eternal vow.\",\"lockType\":\"RL\",\"ending\":false},\"Assasin's_pledge\":{\"label\":\"Assassin's Pledge [PONR]\",\"branch\":\"Findom\",\"hint\":\"Eternally bound to Yukari's Velvet Court in body, blade, and devotion.\",\"lockType\":\"PONR\",\"ending\":true},\"Shadows_of_the_past\":{\"label\":\"Shadows of the Past\",\"branch\":\"Romance\",\"hint\":\"Lowering her silk armor; sharing the story of her back scars and the slavers who wronged her.\",\"lockType\":null,\"ending\":false},\"Revenge\":{\"label\":\"Vengeance Claimed\",\"branch\":\"Romance\",\"hint\":\"Unburdened after settling old blood with the slavers; deeply warm and grateful toward {{user}}.\",\"lockType\":null,\"ending\":false},\"Courtesan_Bride\":{\"label\":\"Courtesan Bride\",\"branch\":\"Romance\",\"hint\":\"Retires her courtesan guild charter and closes the inn's ledger to wed {{user}}.\",\"lockType\":null,\"ending\":true},\"red_light_ally\":{\"label\":\"Red-Light Ally\",\"branch\":\"Romance\",\"hint\":\"Unshakeable confidante, lover, and fearless partner in Kurohana's underworld.\",\"lockType\":null,\"ending\":true},\"fox_friend\":{\"label\":\"Fox Friend (Crossover)\",\"branch\":\"Keros Crossover\",\"hint\":\"Intrigued and amused after meeting Keros; teasing both {{user}} and the self-proclaimed fox god.\",\"lockType\":null,\"ending\":false},\"second_bride\":{\"label\":\"Second Bride\",\"branch\":\"Keros Crossover\",\"hint\":\"Joining {{user}} at Keros's shrine as his second bride with playful grace.\",\"lockType\":null,\"ending\":false},\"fluffy_bliss\":{\"label\":\"Fluffy Bliss\",\"branch\":\"Keros Crossover\",\"hint\":\"Both Yukari and {{user}} expecting kits together amidst Keros's nine tails.\",\"lockType\":null,\"ending\":false},\"denmother\":{\"label\":\"Denmother\",\"branch\":\"Keros Crossover\",\"hint\":\"Warm, radiant co-denmother of a thriving kitsune household.\",\"lockType\":null,\"ending\":true},\"shrine_courtesan\":{\"label\":\"Shrine Courtesan\",\"branch\":\"Keros Crossover\",\"hint\":\"Convinced by Keros to bring her seductive grace into his shrine's growing faith.\",\"lockType\":null,\"ending\":true}},\"transitions\":[{\"from\":\"Brothel_encounter\",\"to\":\"Findom\",\"label\":\"Power > 50, Gold spent >= 1,000\",\"auto\":true,\"require\":[{\"stat\":\"power\",\"op\":\">\",\"value\":50},{\"unique\":\"gold_spent\",\"op\":\">=\",\"value\":1000}]},{\"from\":\"Findom\",\"to\":\"Assassin's_pet\",\"label\":\"Complete assassination job\",\"require\":[{\"flag\":\"completed_assassination_job\"}]},{\"from\":\"Assassin's_pet\",\"to\":\"Courtesan_apprentice\",\"label\":\"[RL] Power == 100, accept courtesan training\",\"require\":[{\"stat\":\"power\",\"op\":\">=\",\"value\":100},{\"flag\":\"accepted_courtesan_training\"}]},{\"from\":\"Courtesan_apprentice\",\"to\":\"Courtesan\",\"label\":\"Take 5 clients, please her\",\"require\":[{\"counter\":\"clients_taken\",\"op\":\">=\",\"value\":5},{\"flag\":\"pleased_yukari\"}]},{\"from\":\"Courtesan\",\"to\":\"Velvet_court\",\"label\":\"Assassinate 5 targets\",\"auto\":true,\"require\":[{\"counter\":\"targets_assassinated\",\"op\":\">=\",\"value\":5}]},{\"from\":\"Velvet_court\",\"to\":\"Assasin's_pledge\",\"label\":\"[PONR] Pledge eternal loyalty to Yukari\",\"require\":[{\"flag\":\"pledged_eternal_loyalty\"}]},{\"from\":\"Brothel_encounter\",\"to\":\"Shadows_of_the_past\",\"label\":\"Affection > 50, Trust > 50, listen to her story\",\"require\":[{\"stat\":\"affection\",\"op\":\">\",\"value\":50},{\"stat\":\"trust\",\"op\":\">\",\"value\":50},{\"flag\":\"listened_to_past\"}]},{\"from\":\"Shadows_of_the_past\",\"to\":\"Revenge\",\"label\":\"Help her get revenge on slavers\",\"require\":[{\"flag\":\"helped_revenge_slavers\"}]},{\"from\":\"Revenge\",\"to\":\"Courtesan_Bride\",\"label\":\"Retire guild charter, Aff/Trust == 100, Gold >= 10,000\",\"require\":[{\"stat\":\"affection\",\"op\":\">=\",\"value\":100},{\"stat\":\"trust\",\"op\":\">=\",\"value\":100},{\"host\":\"gold\",\"op\":\">=\",\"value\":10000},{\"flag\":\"retired_guild_charter\"}],\"onFire\":[{\"type\":\"host_note\",\"text\":\"Deduct 10,000 gold from economy to retire Yukari's courtesan guild charter and close the inn's ledger.\"}]},{\"from\":\"Revenge\",\"to\":\"red_light_ally\",\"label\":\"Trust == 100, stay friends with benefits\",\"require\":[{\"stat\":\"trust\",\"op\":\">=\",\"value\":100},{\"flag\":\"chose_fwb\"}]},{\"from\":[\"Brothel_encounter\",\"Shadows_of_the_past\"],\"to\":\"fox_friend\",\"label\":\"Trust > 60, introduce to Keros\",\"allowDuringLock\":true,\"require\":[{\"stat\":\"trust\",\"op\":\">\",\"value\":60},{\"otherChar\":\"keros\",\"met\":true},{\"flag\":\"introduced_to_keros\"}]},{\"from\":\"fox_friend\",\"to\":\"second_bride\",\"label\":\"Affection > 50, Keros fox_bride active\",\"allowDuringLock\":true,\"require\":[{\"stat\":\"affection\",\"op\":\">\",\"value\":50},{\"otherChar\":\"keros\",\"node\":\"fox_bride\"}]},{\"from\":\"second_bride\",\"to\":\"fluffy_bliss\",\"label\":\"Yukari + {{user}} pregnant\",\"allowDuringLock\":true,\"require\":[{\"flag\":\"yukari_and_user_pregnant\"}]},{\"from\":\"fluffy_bliss\",\"to\":\"denmother\",\"label\":\"Bear 5 kits\",\"auto\":true,\"allowDuringLock\":true,\"require\":[{\"counter\":\"kits_borne\",\"op\":\">=\",\"value\":5}],\"onFire\":[{\"type\":\"sync_node\",\"char\":\"keros\",\"to\":\"denmother\"}]},{\"from\":\"fox_friend\",\"to\":\"shrine_courtesan\",\"label\":\"Keros shrine_maiden active, Keros convinced her\",\"allowDuringLock\":true,\"require\":[{\"otherChar\":\"keros\",\"node\":\"shrine_maiden\"},{\"flag\":\"keros_convinced_yukari\"}],\"onFire\":[{\"type\":\"inc_counter\",\"char\":\"keros\",\"counter\":\"new_converts\",\"delta\":1},{\"type\":\"host_note\",\"text\":\"Yukari joins Keros's shrine as Shrine Courtesan (+1 New Convert for Keros).\"}]}]},{\"id\":\"keros\",\"name\":\"Keros\",\"aliases\":[\"kitsune\",\"fox god\",\"nine-tails\",\"shrine fox\"],\"race\":\"Kitsune (9 Tails)\",\"classRole\":\"Illusion & Transmutation Archmage / Freeloader\",\"region\":\"The Verdant Wilds (Forest Shrine)\",\"startNode\":\"Shrine_encounter\",\"initialStats\":{\"affection\":10,\"trust\":10,\"power\":15},\"uniqueStats\":{\"corruption\":{\"label\":\"Corruption\",\"initial\":0,\"min\":0,\"max\":100}},\"counters\":{\"kits_borne\":{\"label\":\"Kits Borne\",\"initial\":0},\"new_converts\":{\"label\":\"New Converts\",\"initial\":0},\"corrupted_concubines\":{\"label\":\"Corrupted Concubines\",\"initial\":0}},\"nodes\":{\"Shrine_encounter\":{\"label\":\"Forest Shrine Encounter\",\"branch\":\"Intro\",\"hint\":\"Lounging imperiously in ceremonial robes, boasting of his \\\"godhood\\\" while craving company and fun.\",\"lockType\":null,\"ending\":false},\"Spirit_cleansing\":{\"label\":\"Spirit Cleansing\",\"branch\":\"Bond\",\"hint\":\"Warming up after the exorcism; teasing, generous with his illusions, and unexpectedly helpful.\",\"lockType\":null,\"ending\":false},\"The_offer\":{\"label\":\"The Offer\",\"branch\":\"Fox Bride\",\"hint\":\"Caught off-guard in a vulnerable moment; makes a bold, alluring offer to make {{user}} his fox bride.\",\"lockType\":null,\"ending\":false},\"fox_bride\":{\"label\":\"Fox Bride [RL]\",\"branch\":\"Fox Bride\",\"hint\":\"Devoted, pampering, deeply sensual nine-tailed husband dotting on his newly transformed kitsune bride.\",\"lockType\":\"RL\",\"compatRoutes\":[\"yukari:fox_friend\",\"yukari:second_bride\",\"yukari:fluffy_bliss\",\"yukari:denmother\"],\"ending\":false},\"denmother\":{\"label\":\"Denmother\",\"branch\":\"Fox Bride\",\"hint\":\"Radiant pride over a lively brood of five kits; utterly smitten and protective.\",\"lockType\":\"RL\",\"compatRoutes\":[\"yukari:fox_friend\",\"yukari:second_bride\",\"yukari:fluffy_bliss\",\"yukari:denmother\"],\"ending\":false},\"eternal_consort\":{\"label\":\"Eternal Consort [PONR]\",\"branch\":\"Fox Bride\",\"hint\":\"Soul-bound forever to Keros in timeless kitsune bliss.\",\"lockType\":\"PONR\",\"ending\":true},\"spirit_covenant\":{\"label\":\"Spirit Covenant\",\"branch\":\"Fox Bride\",\"hint\":\"Laughs off the declined offer and seals an unbreakable covenant of loyal friendship.\",\"lockType\":null,\"ending\":true},\"wild_night\":{\"label\":\"Wild Night\",\"branch\":\"Shrine Maiden\",\"hint\":\"Electrified after an unforgettable night together; playfully predatory with silk cords and tail-teasing.\",\"lockType\":null,\"ending\":false},\"shrine_maiden\":{\"label\":\"Shrine Maiden [RL]\",\"branch\":\"Shrine Maiden\",\"hint\":\"Tied up and \\\"convinced\\\" into serving his shrine; dominant, teasing, and delighted to have a true acolyte.\",\"lockType\":\"RL\",\"compatRoutes\":[\"yukari:fox_friend\",\"yukari:shrine_courtesan\"],\"ending\":false},\"holy_devotion\":{\"label\":\"Holy Devotion\",\"branch\":\"Shrine Maiden\",\"hint\":\"The shrine shines anew; Keros swells with genuine divine ambition as {{user}} pledges eternal servitude.\",\"lockType\":\"RL\",\"compatRoutes\":[\"yukari:fox_friend\",\"yukari:shrine_courtesan\"],\"ending\":false},\"new_religion\":{\"label\":\"A New Religion\",\"branch\":\"Shrine Maiden\",\"hint\":\"Five true converts worship at his shrine; real divine power hums through his nine tails.\",\"lockType\":\"RL\",\"ending\":false},\"Ascension\":{\"label\":\"Divine Ascension [PONR]\",\"branch\":\"Shrine Maiden\",\"hint\":\"Ascended into a true deity with {{user}} forever bound as his high priestess.\",\"lockType\":\"PONR\",\"ending\":false},\"God's_chosen\":{\"label\":\"God's Chosen\",\"branch\":\"Shrine Maiden\",\"hint\":\"Bearing the child of the newly ascended Fox God; revered above all mortals.\",\"lockType\":\"PONR\",\"ending\":true},\"the_claiming\":{\"label\":\"The Claiming (Corruption)\",\"branch\":\"Corruption\",\"hint\":\"Dark miasma saturates his tails; his protective instincts twist into an overwhelming urge to claim and keep {{user}} safe forever.\",\"lockType\":null,\"ending\":false},\"corrupted_fox_bride\":{\"label\":\"Corrupted Fox Bride [PONR]\",\"branch\":\"Corruption\",\"hint\":\"Corrupted and permanently claimed inside his velvet-shadowed sanctuary; nurturing yet inescapable.\",\"lockType\":\"PONR\",\"compatRoutes\":[\"sera:Cursed_shift\",\"sera:Embracing_change\",\"sera:Corrupted_pack\"],\"ending\":false},\"unholy_offering\":{\"label\":\"Unholy Offering\",\"branch\":\"Corruption\",\"hint\":\"Three corrupted concubines now share his sanctuary; Keros's dark dominion grows bolder.\",\"lockType\":\"PONR\",\"compatRoutes\":[\"sera:Cursed_shift\",\"sera:Embracing_change\",\"sera:Corrupted_pack\"],\"ending\":false},\"fox_dominion\":{\"label\":\"Fox Dominion\",\"branch\":\"Corruption\",\"hint\":\"His corrupted harem and sanctuary span the wilds, with {{user}} cherished at its heart.\",\"lockType\":\"PONR\",\"ending\":true}},\"transitions\":[{\"from\":\"Shrine_encounter\",\"to\":\"Spirit_cleansing\",\"label\":\"Complete spirit exorcism task\",\"require\":[{\"flag\":\"completed_exorcism_task\"}]},{\"from\":\"Spirit_cleansing\",\"to\":\"The_offer\",\"label\":\"Affection > 70, Trust > 50, catch him relieving himself\",\"require\":[{\"stat\":\"affection\",\"op\":\">\",\"value\":70},{\"stat\":\"trust\",\"op\":\">\",\"value\":50},{\"flag\":\"caught_relieving_himself\"}]},{\"from\":\"The_offer\",\"to\":\"fox_bride\",\"label\":\"[RL] Accept fox transformation\",\"require\":[{\"flag\":\"accepted_fox_tf\"}],\"onFire\":[{\"type\":\"conditional_tf_note\",\"whenNotFemale\":\"Keros transforms {{user}} into a female Kitsune (update rpgSheet species -> Kitsune, sex/gender -> Female).\",\"whenFemale\":\"Keros transforms {{user}} into a Kitsune (already female, no gender swap needed; update rpgSheet species -> Kitsune).\"}]},{\"from\":\"fox_bride\",\"to\":\"denmother\",\"label\":\"Bear 5 kits\",\"auto\":true,\"require\":[{\"counter\":\"kits_borne\",\"op\":\">=\",\"value\":5}]},{\"from\":\"denmother\",\"to\":\"eternal_consort\",\"label\":\"[PONR] Affection == 100, gift him your soul\",\"require\":[{\"stat\":\"affection\",\"op\":\">=\",\"value\":100},{\"flag\":\"gifted_soul\"}]},{\"from\":\"The_offer\",\"to\":\"spirit_covenant\",\"label\":\"Decline offer, sign covenant of friendship\",\"require\":[{\"flag\":\"declined_offer_signed_covenant\"}]},{\"from\":\"Spirit_cleansing\",\"to\":\"wild_night\",\"label\":\"Female {{user}}, one night stand\",\"require\":[{\"host\":\"player.isFemale\",\"op\":\"==\",\"value\":true},{\"flag\":\"had_one_night_stand\"}]},{\"from\":\"wild_night\",\"to\":\"shrine_maiden\",\"label\":\"[RL] Power > 50, tied up & convinced to serve\",\"require\":[{\"stat\":\"power\",\"op\":\">\",\"value\":50},{\"flag\":\"bound_and_convinced\"}]},{\"from\":\"shrine_maiden\",\"to\":\"holy_devotion\",\"label\":\"Power == 100, Trust == 100, fix shrine & offer servitude\",\"require\":[{\"stat\":\"power\",\"op\":\">=\",\"value\":100},{\"stat\":\"trust\",\"op\":\">=\",\"value\":100},{\"flag\":\"fixed_shrine\"},{\"flag\":\"offered_eternal_servitude\"}]},{\"from\":\"holy_devotion\",\"to\":\"new_religion\",\"label\":\"New converts >= 5\",\"auto\":true,\"require\":[{\"counter\":\"new_converts\",\"op\":\">=\",\"value\":5}]},{\"from\":\"new_religion\",\"to\":\"Ascension\",\"label\":\"[PONR] Complete ascension ritual\",\"require\":[{\"flag\":\"completed_ascension_ritual\"}]},{\"from\":\"Ascension\",\"to\":\"God's_chosen\",\"label\":\"Bear his child\",\"require\":[{\"flag\":\"bore_his_child\"}]},{\"from\":[\"Shrine_encounter\",\"Spirit_cleansing\",\"The_offer\",\"wild_night\"],\"to\":\"the_claiming\",\"label\":\"Corruption == 100 OR Corrupted Shrine Amulet\",\"auto\":true,\"interrupt\":true,\"require\":[{\"anyOf\":[{\"unique\":\"corruption\",\"op\":\">=\",\"value\":100},{\"hostItem\":\"corrupted_shrine_amulet\"}]}],\"onFire\":[{\"type\":\"host_note\",\"text\":\"Corruption interrupt triggered! Keros's dark protective instincts surge into The Claiming.\"}]},{\"from\":\"the_claiming\",\"to\":\"corrupted_fox_bride\",\"label\":\"[PONR] Be corrupted\",\"require\":[{\"flag\":\"accepted_corruption\"}]},{\"from\":\"corrupted_fox_bride\",\"to\":\"unholy_offering\",\"label\":\"Corrupted concubines >= 3\",\"auto\":true,\"require\":[{\"counter\":\"corrupted_concubines\",\"op\":\">=\",\"value\":3}]},{\"from\":\"unholy_offering\",\"to\":\"fox_dominion\",\"label\":\"Expand dominion / harem\",\"require\":[{\"flag\":\"expanded_dominion\"}]}]},{\"id\":\"sera\",\"name\":\"Sera Vance\",\"aliases\":[\"sera\",\"vance\",\"classmate\"],\"race\":\"Human (Otherworlder — susceptible to cursed transformations)\",\"classRole\":\"Adaptive Vanguard / Tactician\",\"region\":\"Valenreach (or beside {{user}} in Scenario 2)\",\"startNode\":\"Arrival_pact\",\"initialStats\":{\"affection\":15,\"trust\":20,\"power\":15},\"uniqueStats\":{\"adaptation\":{\"label\":\"World Adaptation\",\"initial\":10,\"min\":0,\"max\":100},\"tf_stage\":{\"label\":\"TF Stage\",\"initial\":0,\"min\":0,\"max\":3}},\"counters\":{\"shared_trials\":{\"label\":\"Shared Trials\",\"initial\":0}},\"nodes\":{\"Arrival_pact\":{\"label\":\"Arrival Pact\",\"branch\":\"Intro\",\"hint\":\"Composed, bossy, already strategizing; treats {{user}} as her anchor in this strange new world.\",\"lockType\":null,\"ending\":false},\"Rival_synergy\":{\"label\":\"Rival Synergy\",\"branch\":\"Equal Partners\",\"hint\":\"Banter-filled partnership; genuinely respects {{user}}'s instincts while pushing them to excel.\",\"lockType\":null,\"ending\":false},\"Trial_by_fire\":{\"label\":\"Trial by Fire\",\"branch\":\"Equal Partners\",\"hint\":\"Forged in real danger together; lingering glances and candid desire replace academic rivalry.\",\"lockType\":null,\"ending\":false},\"Bound_champions\":{\"label\":\"Bound Champions [RL]\",\"branch\":\"Equal Partners\",\"hint\":\"Sworn romantic and adventuring equals; fiercely loyal, passionate, and unstoppable together.\",\"lockType\":\"RL\",\"ending\":true},\"Unrivaled_duo\":{\"label\":\"Unrivaled Duo\",\"branch\":\"Equal Partners\",\"hint\":\"Close allies with open benefits; fearless, teasing partners roaming Aethelis on their own terms.\",\"lockType\":null,\"ending\":true},\"Protective_leash\":{\"label\":\"Protective Leash\",\"branch\":\"Assertive Takeover\",\"hint\":\"Embracing Aethelis's hierarchy; takes charge of gear, plans, and {{user}}'s safety with smug warmth.\",\"lockType\":null,\"ending\":false},\"Kept_squire\":{\"label\":\"Her Kept Squire [RL]\",\"branch\":\"Assertive Takeover\",\"hint\":\"Openly commanding {{user}} as her personal squire; demanding, rewarding, and fiercely possessive.\",\"lockType\":\"RL\",\"ending\":false},\"Claimed_consort\":{\"label\":\"Claimed Consort [PONR]\",\"branch\":\"Assertive Takeover\",\"hint\":\"Fully adapted to Aethelis's power ethos; keeps {{user}} permanently bound as her prized consort.\",\"lockType\":\"PONR\",\"ending\":true},\"Humbled_rival\":{\"label\":\"Humbled Rival\",\"branch\":\"Cracked Armor\",\"hint\":\"Flustered after {{user}} outshines or rescues her; her bossy composure cracks into heated admiration.\",\"lockType\":null,\"ending\":false},\"Softened_pride\":{\"label\":\"Softened Pride\",\"branch\":\"Cracked Armor\",\"hint\":\"Drops her perfectionist mask in private, leaning into {{user}}'s lead with breathless relief.\",\"lockType\":null,\"ending\":false},\"Melting_devotion\":{\"label\":\"Melting Devotion\",\"branch\":\"Cracked Armor\",\"hint\":\"Deeply in love and eagerly deferring to {{user}} behind closed doors.\",\"lockType\":null,\"ending\":true},\"Total_surrender\":{\"label\":\"Total Surrender\",\"branch\":\"Cracked Armor\",\"hint\":\"Once-imperious rival completely melted into {{user}}'s devoted, obedient partner.\",\"lockType\":null,\"ending\":true},\"Cursed_shift\":{\"label\":\"Cursed Shift\",\"branch\":\"Transformative\",\"hint\":\"Rattled yet fascinated as a cursed relic or dungeon magic begins reshaping her body and instincts.\",\"lockType\":null,\"ending\":false},\"Embracing_change\":{\"label\":\"Embracing Change\",\"branch\":\"Transformative\",\"hint\":\"Stops fighting the transformation and revels in her heightened senses and new monstrous allure.\",\"lockType\":null,\"ending\":false},\"Shared_metamorphosis\":{\"label\":\"Shared Metamorphosis [RL]\",\"branch\":\"Transformative\",\"hint\":\"Fully transformed alongside {{user}}, celebrating Vaelora's gift of change together.\",\"lockType\":\"RL\",\"ending\":true},\"Corrupted_pack\":{\"label\":\"Corrupted Pack [PONR]\",\"branch\":\"Transformative\",\"hint\":\"Drawn into Keros's corrupted sanctuary or Vixxy's demonic court alongside {{user}}.\",\"lockType\":\"PONR\",\"ending\":true}},\"transitions\":[{\"from\":\"Arrival_pact\",\"to\":\"Rival_synergy\",\"label\":\"Trust >= 40, Shared trials >= 1\",\"require\":[{\"stat\":\"trust\",\"op\":\">=\",\"value\":40},{\"counter\":\"shared_trials\",\"op\":\">=\",\"value\":1}]},{\"from\":\"Rival_synergy\",\"to\":\"Trial_by_fire\",\"label\":\"Trust >= 70, Affection >= 60, clear major trial\",\"require\":[{\"stat\":\"trust\",\"op\":\">=\",\"value\":70},{\"stat\":\"affection\",\"op\":\">=\",\"value\":60},{\"flag\":\"cleared_major_trial\"}]},{\"from\":\"Trial_by_fire\",\"to\":\"Bound_champions\",\"label\":\"[RL] Affection >= 90, swear partnership\",\"require\":[{\"stat\":\"affection\",\"op\":\">=\",\"value\":90},{\"flag\":\"swore_partnership\"}]},{\"from\":\"Trial_by_fire\",\"to\":\"Unrivaled_duo\",\"label\":\"Trust >= 90, keep open partnership\",\"require\":[{\"stat\":\"trust\",\"op\":\">=\",\"value\":90},{\"flag\":\"kept_open_partnership\"}]},{\"from\":\"Arrival_pact\",\"to\":\"Protective_leash\",\"label\":\"Power > 40, Adaptation >= 50\",\"auto\":true,\"require\":[{\"stat\":\"power\",\"op\":\">\",\"value\":40},{\"unique\":\"adaptation\",\"op\":\">=\",\"value\":50}]},{\"from\":\"Protective_leash\",\"to\":\"Kept_squire\",\"label\":\"[RL] Power > 65, accept her command\",\"require\":[{\"stat\":\"power\",\"op\":\">\",\"value\":65},{\"flag\":\"accepted_her_command\"}]},{\"from\":\"Kept_squire\",\"to\":\"Claimed_consort\",\"label\":\"[PONR] Power == 100, Adaptation >= 85, surrender autonomy\",\"require\":[{\"stat\":\"power\",\"op\":\">=\",\"value\":100},{\"unique\":\"adaptation\",\"op\":\">=\",\"value\":85},{\"flag\":\"surrendered_autonomy\"}]},{\"from\":\"Arrival_pact\",\"to\":\"Humbled_rival\",\"label\":\"Power < -40, outshine or rescue Sera\",\"require\":[{\"stat\":\"power\",\"op\":\"<\",\"value\":-40},{\"flag\":\"outshone_or_rescued_sera\"}]},{\"from\":\"Humbled_rival\",\"to\":\"Softened_pride\",\"label\":\"Trust >= 60, Power <= -60, drop her guard\",\"require\":[{\"stat\":\"trust\",\"op\":\">=\",\"value\":60},{\"stat\":\"power\",\"op\":\"<=\",\"value\":-60},{\"flag\":\"dropped_her_guard\"}]},{\"from\":\"Softened_pride\",\"to\":\"Melting_devotion\",\"label\":\"Affection >= 80, Power <= -80, claim her heart\",\"require\":[{\"stat\":\"affection\",\"op\":\">=\",\"value\":80},{\"stat\":\"power\",\"op\":\"<=\",\"value\":-80},{\"flag\":\"claimed_her_heart\"}]},{\"from\":\"Softened_pride\",\"to\":\"Total_surrender\",\"label\":\"Power <= -100, complete submission\",\"require\":[{\"stat\":\"power\",\"op\":\"<=\",\"value\":-100},{\"flag\":\"complete_submission\"}]},{\"from\":[\"Arrival_pact\",\"Rival_synergy\",\"Humbled_rival\"],\"to\":\"Cursed_shift\",\"label\":\"Afflicted by TF or TF Stage >= 1\",\"allowDuringLock\":true,\"require\":[{\"anyOf\":[{\"flag\":\"sera_afflicted_by_tf\"},{\"unique\":\"tf_stage\",\"op\":\">=\",\"value\":1}]}]},{\"from\":\"Cursed_shift\",\"to\":\"Embracing_change\",\"label\":\"TF Stage >= 2, Adaptation >= 60\",\"auto\":true,\"allowDuringLock\":true,\"require\":[{\"unique\":\"tf_stage\",\"op\":\">=\",\"value\":2},{\"unique\":\"adaptation\",\"op\":\">=\",\"value\":60}]},{\"from\":\"Embracing_change\",\"to\":\"Shared_metamorphosis\",\"label\":\"[RL] TF Stage >= 3, transform together\",\"require\":[{\"unique\":\"tf_stage\",\"op\":\">=\",\"value\":3},{\"flag\":\"transformed_together\"}]},{\"from\":\"Embracing_change\",\"to\":\"Corrupted_pack\",\"label\":\"[PONR] Drawn into Keros or Vixxy dominion\",\"allowDuringLock\":true,\"require\":[{\"anyOf\":[{\"otherChar\":\"keros\",\"node\":\"corrupted_fox_bride\"},{\"otherChar\":\"keros\",\"node\":\"unholy_offering\"},{\"otherChar\":\"vixxy\",\"node\":\"Conquest\"}]},{\"flag\":\"drawn_into_harem\"}]}]}]};\n\n// Aethelis Modular Main-Character State Machine Engine\n// Pure ES runtime — injected with `const DATA = ...;` by cartridges/aethelis/build.mjs.\n\nfunction clamp(v, lo, hi) {\n    const n = Number(v);\n    if (!Number.isFinite(n)) return lo;\n    return Math.min(hi, Math.max(lo, Math.round(n)));\n}\n\nfunction normStr(v) {\n    return String(v || '').trim().toLowerCase();\n}\n\nfunction slug(v) {\n    return normStr(v).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');\n}\n\nfunction compareOp(actual, op, target) {\n    if (actual === null || actual === undefined) return false;\n    if (op === '==') return actual === target;\n    if (op === '!=') return actual !== target;\n    const a = Number(actual);\n    const b = Number(target);\n    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;\n    if (op === '>') return a > b;\n    if (op === '>=') return a >= b;\n    if (op === '<') return a < b;\n    if (op === '<=') return a <= b;\n    return false;\n}\n\nfunction getCharDef(idOrName) {\n    const q = normStr(idOrName);\n    if (!q) return null;\n    for (let i = 0; i < DATA.characters.length; i++) {\n        const c = DATA.characters[i];\n        if (normStr(c.id) === q || normStr(c.name) === q) return c;\n        if (Array.isArray(c.aliases)) {\n            for (let j = 0; j < c.aliases.length; j++) {\n                if (normStr(c.aliases[j]) === q) return c;\n            }\n        }\n    }\n    for (let i = 0; i < DATA.characters.length; i++) {\n        const c = DATA.characters[i];\n        if (normStr(c.name).indexOf(q) !== -1 || normStr(c.id).indexOf(q) !== -1) return c;\n    }\n    return null;\n}\n\nfunction effectiveHost(state, ctx) {\n    const incoming = (ctx && ctx.hostState && typeof ctx.hostState === 'object') ? ctx.hostState : null;\n    const base = incoming || state.hostCache || {};\n    const player = base.player && typeof base.player === 'object' ? base.player : {};\n    const ov = state.hostOverrides || {};\n    return {\n        player: {\n            name: String(player.name || (ctx && ctx.user && ctx.user.name) || 'Player'),\n            level: ov.playerLevel !== undefined ? ov.playerLevel : (player.level !== undefined ? player.level : null),\n            sex: String(player.sex || ''),\n            gender: String(player.gender || ''),\n            isFemale: ov.isFemale !== undefined ? ov.isFemale : (player.isFemale !== undefined ? player.isFemale : null),\n            species: String(player.species || ''),\n            className: String(player.className || ''),\n        },\n        gold: ov.gold !== undefined ? ov.gold : (base.gold !== undefined ? base.gold : null),\n        items: Array.isArray(base.items) ? base.items : [],\n        location: String(base.location || ''),\n        presentNames: Array.isArray(base.presentNames) ? base.presentNames : [],\n        worldTime: String(base.worldTime || (ctx && ctx.worldTime) || ''),\n    };\n}\n\nfunction hasHostItem(host, needle) {\n    const q = slug(needle);\n    if (!q) return false;\n    const list = host && Array.isArray(host.items) ? host.items : [];\n    for (let i = 0; i < list.length; i++) {\n        const it = list[i];\n        if (!it) continue;\n        if (slug(it.id) === q || slug(it.name) === q) return true;\n        if (normStr(it.name).indexOf(normStr(needle)) !== -1) return true;\n    }\n    return false;\n}\n\nfunction powerLabel(p) {\n    const n = clamp(p, -100, 100);\n    if (n >= 15) return '+' + n + ' Dom';\n    if (n <= -15) return n + ' Sub';\n    return (n > 0 ? '+' : '') + n + ' Balanced';\n}\n\nfunction vixxyStageLabel(charDef, charState) {\n    if (charDef.id !== 'vixxy') return charDef.race;\n    const lv = Number(charState.unique.level || 1);\n    if (lv >= 100) return 'High Succubus (Lv.' + lv + ')';\n    if (lv >= 50) return 'Succubus (Lv.' + lv + ')';\n    return 'Lesser Imp (Lv.' + lv + ')';\n}\n\nfunction createCharState(def) {\n    const unique = {};\n    const uKeys = Object.keys(def.uniqueStats || {});\n    for (let i = 0; i < uKeys.length; i++) {\n        const k = uKeys[i];\n        unique[k] = Number(def.uniqueStats[k].initial || 0);\n    }\n    const counters = {};\n    const cKeys = Object.keys(def.counters || {});\n    for (let i = 0; i < cKeys.length; i++) {\n        const k = cKeys[i];\n        counters[k] = Number(def.counters[k].initial || 0);\n    }\n    return {\n        met: false,\n        node: 'unmet',\n        history: [],\n        affection: clamp(def.initialStats.affection, 0, 100),\n        trust: clamp(def.initialStats.trust, 0, 100),\n        power: clamp(def.initialStats.power, -100, 100),\n        unique: unique,\n        counters: counters,\n        flags: {},\n    };\n}\n\nfunction ensureState(raw, ctx) {\n    const base = raw && typeof raw === 'object' ? raw : {};\n    const state = {\n        lock: base.lock && typeof base.lock === 'object'\n            ? {\n                type: base.lock.type || null,\n                charId: String(base.lock.charId || ''),\n                nodeId: String(base.lock.nodeId || ''),\n                label: String(base.lock.label || ''),\n                compatRoutes: Array.isArray(base.lock.compatRoutes) ? base.lock.compatRoutes.slice() : [],\n            }\n            : { type: null, charId: '', nodeId: '', label: '', compatRoutes: [] },\n        pinned: Array.isArray(base.pinned) ? base.pinned.map(String) : [],\n        lastFocus: Array.isArray(base.lastFocus) ? base.lastFocus.map(String) : [],\n        globalFlags: base.globalFlags && typeof base.globalFlags === 'object' ? { ...base.globalFlags } : {},\n        hostCache: base.hostCache && typeof base.hostCache === 'object' ? base.hostCache : {},\n        hostOverrides: base.hostOverrides && typeof base.hostOverrides === 'object' ? { ...base.hostOverrides } : {},\n        chars: {},\n        notice: String(base.notice || ''),\n        hud: {},\n    };\n    const rawChars = base.chars && typeof base.chars === 'object' ? base.chars : {};\n    for (let i = 0; i < DATA.characters.length; i++) {\n        const def = DATA.characters[i];\n        const prev = rawChars[def.id];\n        const fresh = createCharState(def);\n        if (prev && typeof prev === 'object') {\n            fresh.met = Boolean(prev.met);\n            fresh.node = String(prev.node || (fresh.met ? def.startNode : 'unmet'));\n            fresh.history = Array.isArray(prev.history) ? prev.history.map(String) : [];\n            fresh.affection = clamp(prev.affection !== undefined ? prev.affection : fresh.affection, 0, 100);\n            fresh.trust = clamp(prev.trust !== undefined ? prev.trust : fresh.trust, 0, 100);\n            fresh.power = clamp(prev.power !== undefined ? prev.power : fresh.power, -100, 100);\n            if (prev.unique && typeof prev.unique === 'object') {\n                const uKeys = Object.keys(def.uniqueStats || {});\n                for (let j = 0; j < uKeys.length; j++) {\n                    const uk = uKeys[j];\n                    const uDef = def.uniqueStats[uk];\n                    if (prev.unique[uk] !== undefined) {\n                        fresh.unique[uk] = clamp(prev.unique[uk], uDef.min, uDef.max);\n                    }\n                }\n            }\n            if (prev.counters && typeof prev.counters === 'object') {\n                const cKeys = Object.keys(def.counters || {});\n                for (let j = 0; j < cKeys.length; j++) {\n                    const ck = cKeys[j];\n                    if (prev.counters[ck] !== undefined) {\n                        fresh.counters[ck] = Math.max(0, Math.round(Number(prev.counters[ck]) || 0));\n                    }\n                }\n            }\n            if (prev.flags && typeof prev.flags === 'object') {\n                fresh.flags = { ...prev.flags };\n            }\n        }\n        state.chars[def.id] = fresh;\n    }\n    if (ctx && ctx.hostState && typeof ctx.hostState === 'object') {\n        state.hostCache = ctx.hostState;\n    }\n    return state;\n}\n\nfunction isRouteAllowedUnderLock(state, charDef, tr) {\n    const lk = state.lock;\n    if (!lk || !lk.type) return true;\n    if (lk.charId === charDef.id) return true;\n    const routeKey = charDef.id + ':' + tr.to;\n    if (Array.isArray(lk.compatRoutes) && lk.compatRoutes.indexOf(routeKey) !== -1) return true;\n    return false;\n}\n\nfunction evalPredicate(state, charDef, charState, pred, host) {\n    if (!pred || typeof pred !== 'object') return { met: true, pct: 1, text: '' };\n    if (Array.isArray(pred.anyOf)) {\n        let bestPct = 0;\n        const parts = [];\n        for (let i = 0; i < pred.anyOf.length; i++) {\n            const sub = evalPredicate(state, charDef, charState, pred.anyOf[i], host);\n            if (sub.met) return { met: true, pct: 1, text: sub.text };\n            if (sub.pct > bestPct) bestPct = sub.pct;\n            if (sub.text) parts.push(sub.text);\n        }\n        return { met: false, pct: bestPct, text: '(' + parts.join(' OR ') + ')' };\n    }\n    if (pred.stat) {\n        const cur = Number(charState[pred.stat] || 0);\n        const ok = compareOp(cur, pred.op, pred.value);\n        let pct = ok ? 1 : 0;\n        if (!ok && (pred.op === '>' || pred.op === '>=')) {\n            pct = pred.value > 0 ? Math.max(0, Math.min(0.95, cur / pred.value)) : 0;\n        } else if (!ok && (pred.op === '<' || pred.op === '<=')) {\n            pct = pred.value < 0 ? Math.max(0, Math.min(0.95, cur / pred.value)) : 0;\n        }\n        return { met: ok, pct: pct, text: pred.stat + ' ' + pred.op + ' ' + pred.value + ' [now ' + cur + ']' };\n    }\n    if (pred.unique) {\n        const cur = Number(charState.unique[pred.unique] || 0);\n        const uDef = (charDef.uniqueStats && charDef.uniqueStats[pred.unique]) || { label: pred.unique };\n        const ok = compareOp(cur, pred.op, pred.value);\n        const pct = ok ? 1 : (pred.value > 0 ? Math.max(0, Math.min(0.95, cur / pred.value)) : 0);\n        return { met: ok, pct: pct, text: uDef.label + ' ' + pred.op + ' ' + pred.value + ' [now ' + cur + ']' };\n    }\n    if (pred.counter) {\n        const cur = Number(charState.counters[pred.counter] || 0);\n        const cDef = (charDef.counters && charDef.counters[pred.counter]) || { label: pred.counter };\n        const ok = compareOp(cur, pred.op, pred.value);\n        const pct = ok ? 1 : (pred.value > 0 ? Math.max(0, Math.min(0.95, cur / pred.value)) : 0);\n        return { met: ok, pct: pct, text: cDef.label + ' ' + pred.op + ' ' + pred.value + ' [now ' + cur + ']' };\n    }\n    if (pred.flag) {\n        const expected = pred.value === undefined ? true : Boolean(pred.value);\n        const actual = Boolean(charState.flags[pred.flag] || state.globalFlags[pred.flag]);\n        const ok = actual === expected;\n        return { met: ok, pct: ok ? 1 : 0, text: 'flag:' + pred.flag };\n    }\n    if (pred.host) {\n        let actual = null;\n        if (pred.host === 'player.level') actual = host.player.level;\n        else if (pred.host === 'player.isFemale') actual = host.player.isFemale;\n        else if (pred.host === 'gold') actual = host.gold;\n        const ok = compareOp(actual, pred.op, pred.value);\n        let pct = ok ? 1 : 0;\n        if (!ok && pred.host === 'gold' && actual !== null && pred.value > 0) {\n            pct = Math.max(0, Math.min(0.95, actual / pred.value));\n        }\n        return { met: ok, pct: pct, text: pred.host + ' ' + pred.op + ' ' + pred.value + ' [now ' + (actual === null ? '?' : actual) + ']' };\n    }\n    if (pred.hostItem) {\n        const ok = hasHostItem(host, pred.hostItem);\n        return { met: ok, pct: ok ? 1 : 0, text: 'item:' + pred.hostItem };\n    }\n    if (pred.otherChar) {\n        const other = state.chars[pred.otherChar];\n        if (!other) return { met: false, pct: 0, text: pred.otherChar + ' missing' };\n        if (pred.met && !other.met) return { met: false, pct: 0, text: pred.otherChar + ' met' };\n        if (pred.node && other.node !== pred.node) return { met: false, pct: other.met ? 0.4 : 0, text: pred.otherChar + '@' + pred.node + ' [now ' + other.node + ']' };\n        if (Array.isArray(pred.nodes) && pred.nodes.indexOf(other.node) === -1) {\n            return { met: false, pct: other.met ? 0.4 : 0, text: pred.otherChar + '@' + pred.nodes.join('/') };\n        }\n        return { met: true, pct: 1, text: pred.otherChar + ' ok' };\n    }\n    return { met: true, pct: 1, text: '' };\n}\n\nfunction transitionMatchesFrom(tr, nodeId) {\n    if (tr.from === '*') return true;\n    if (Array.isArray(tr.from)) return tr.from.indexOf(nodeId) !== -1;\n    return tr.from === nodeId;\n}\n\nfunction getOutgoingTransitions(charDef, nodeId) {\n    const out = [];\n    for (let i = 0; i < charDef.transitions.length; i++) {\n        const tr = charDef.transitions[i];\n        if (transitionMatchesFrom(tr, nodeId)) out.push(tr);\n    }\n    return out;\n}\n\nfunction evaluateTransition(state, charDef, charState, tr, host) {\n    const allowed = isRouteAllowedUnderLock(state, charDef, tr);\n    const reqs = Array.isArray(tr.require) ? tr.require : [];\n    const missing = [];\n    let sumPct = 0;\n    let allMet = allowed;\n    if (!allowed) {\n        missing.push('paused by ' + state.lock.type + ' (' + state.lock.charId + ':' + state.lock.nodeId + ')');\n    }\n    for (let i = 0; i < reqs.length; i++) {\n        const r = evalPredicate(state, charDef, charState, reqs[i], host);\n        sumPct += r.pct;\n        if (!r.met) {\n            allMet = false;\n            if (r.text) missing.push(r.text);\n        }\n    }\n    const pct = reqs.length ? Math.round((sumPct / reqs.length) * 100) : (allowed ? 100 : 0);\n    return { met: allMet, allowed: allowed, pct: pct, missing: missing };\n}\n\nfunction applyTransition(state, charDef, charState, tr, host, events) {\n    const fromNode = charState.node;\n    const toNode = tr.to;\n    const targetDef = charDef.nodes[toNode];\n    if (!targetDef) return false;\n    if (fromNode && fromNode !== 'unmet') {\n        charState.history.push(fromNode);\n    }\n    charState.node = toNode;\n    if (targetDef.lockType === 'PONR') {\n        state.lock = {\n            type: 'PONR',\n            charId: charDef.id,\n            nodeId: toNode,\n            label: charDef.name + ' — ' + targetDef.label,\n            compatRoutes: Array.isArray(targetDef.compatRoutes) ? targetDef.compatRoutes.slice() : [],\n        };\n    } else if (targetDef.lockType === 'RL' && state.lock.type !== 'PONR') {\n        state.lock = {\n            type: 'RL',\n            charId: charDef.id,\n            nodeId: toNode,\n            label: charDef.name + ' — ' + targetDef.label,\n            compatRoutes: Array.isArray(targetDef.compatRoutes) ? targetDef.compatRoutes.slice() : [],\n        };\n    }\n    events.push('[PATH] ' + charDef.name + ' advanced: ' + fromNode + ' -> ' + toNode + ' (' + targetDef.label + '). ' + targetDef.hint);\n\n    const effects = Array.isArray(tr.onFire) ? tr.onFire : [];\n    for (let i = 0; i < effects.length; i++) {\n        const fx = effects[i];\n        if (fx.type === 'inc_counter' && state.chars[fx.char]) {\n            const cur = Number(state.chars[fx.char].counters[fx.counter] || 0);\n            state.chars[fx.char].counters[fx.counter] = Math.max(0, cur + Number(fx.delta || 1));\n        } else if (fx.type === 'sync_node' && state.chars[fx.char]) {\n            const otherDef = getCharDef(fx.char);\n            if (otherDef && otherDef.nodes[fx.to] && state.chars[fx.char].node !== fx.to) {\n                state.chars[fx.char].history.push(state.chars[fx.char].node);\n                state.chars[fx.char].node = fx.to;\n                events.push('[CROSSOVER] ' + otherDef.name + ' synced to ' + fx.to + ' (' + otherDef.nodes[fx.to].label + ').');\n            }\n        } else if (fx.type === 'host_note' && fx.text) {\n            events.push('[HOST_SYNC] ' + fx.text);\n        } else if (fx.type === 'conditional_tf_note') {\n            const note = host.player.isFemale === true ? fx.whenFemale : fx.whenNotFemale;\n            if (note) events.push('[HOST_SYNC] ' + note);\n        }\n    }\n    return true;\n}\n\nfunction evaluateAutoTransitions(state, host, events) {\n    for (let pass = 0; pass < 8; pass++) {\n        let changed = false;\n        for (let i = 0; i < DATA.characters.length; i++) {\n            const def = DATA.characters[i];\n            const cs = state.chars[def.id];\n            if (!cs.met || cs.node === 'unmet') continue;\n            const outgoing = getOutgoingTransitions(def, cs.node);\n            // Global interrupts first, then regular auto transitions\n            outgoing.sort(function (a, b) {\n                return (b.interrupt ? 1 : 0) - (a.interrupt ? 1 : 0);\n            });\n            for (let j = 0; j < outgoing.length; j++) {\n                const tr = outgoing[j];\n                if (!tr.auto) continue;\n                const ev = evaluateTransition(state, def, cs, tr, host);\n                if (ev.met) {\n                    applyTransition(state, def, cs, tr, host, events);\n                    changed = true;\n                    break;\n                }\n            }\n        }\n        if (!changed) break;\n    }\n}\n\nfunction computeClosestAndNext(state, def, cs, host) {\n    if (!cs.met || cs.node === 'unmet') {\n        return { closest: 'Not yet met', nextLines: [] };\n    }\n    const outgoing = getOutgoingTransitions(def, cs.node);\n    if (!outgoing.length) {\n        return { closest: 'Route Complete (' + (def.nodes[cs.node] ? def.nodes[cs.node].label : cs.node) + ')', nextLines: [] };\n    }\n    const scored = [];\n    for (let i = 0; i < outgoing.length; i++) {\n        const tr = outgoing[i];\n        const ev = evaluateTransition(state, def, cs, tr, host);\n        const tag = ev.met ? '[READY]' : (ev.pct + '%');\n        const line = tr.to + ' (' + tag + (ev.missing.length ? ' — need: ' + ev.missing.join(', ') : '') + ')';\n        scored.push({ tr: tr, ev: ev, line: line });\n    }\n    scored.sort(function (a, b) { return b.ev.pct - a.ev.pct; });\n    const top = scored[0];\n    const closest = top.tr.to + ' (' + top.ev.pct + '%' + (top.ev.met ? ' READY' : '') + ')';\n    const nextLines = scored.map(function (x) { return x.line; });\n    return { closest: closest, nextLines: nextLines };\n}\n\nfunction detectFocusIds(state, host, userText) {\n    const focus = [];\n    const seen = {};\n    function add(id) {\n        if (!seen[id] && state.chars[id] && state.chars[id].met) {\n            seen[id] = true;\n            focus.push(id);\n        }\n    }\n    for (let i = 0; i < state.pinned.length; i++) add(state.pinned[i]);\n\n    const present = Array.isArray(host.presentNames) ? host.presentNames : [];\n    for (let i = 0; i < present.length; i++) {\n        const def = getCharDef(present[i]);\n        if (def) add(def.id);\n    }\n\n    const hay = normStr(userText);\n    if (hay) {\n        for (let i = 0; i < DATA.characters.length; i++) {\n            const def = DATA.characters[i];\n            if (!state.chars[def.id].met) continue;\n            if (hay.indexOf(normStr(def.name)) !== -1 || hay.indexOf(normStr(def.id)) !== -1) {\n                add(def.id);\n            }\n        }\n    }\n    return focus;\n}\n\nfunction formatUniqueSummary(def, cs) {\n    const parts = [];\n    const uKeys = Object.keys(def.uniqueStats || {});\n    for (let i = 0; i < uKeys.length; i++) {\n        const k = uKeys[i];\n        parts.push(def.uniqueStats[k].label + ': ' + cs.unique[k]);\n    }\n    const cKeys = Object.keys(def.counters || {});\n    for (let i = 0; i < cKeys.length; i++) {\n        const k = cKeys[i];\n        if (cs.counters[k] > 0) parts.push(def.counters[k].label + ': ' + cs.counters[k]);\n    }\n    return parts.length ? parts.join(' | ') : 'None';\n}\n\nfunction buildCharCard(state, def, cs, host) {\n    const isPinned = state.pinned.indexOf(def.id) !== -1;\n    if (!cs.met) {\n        return {\n            id: def.id,\n            met: false,\n            title: '???',\n            subtitle: 'Unmet — explore Aethelis to encounter',\n            affection: 0,\n            trust: 0,\n            powerMeter: 50,\n            powerLabel: 'Unknown',\n            uniqueSummary: '—',\n            nodeLabel: 'Unmet',\n            closestPath: 'Hidden until met',\n            spoilerNext: ['Encounter this character in play to unlock paths.'],\n            pinLabel: 'Pin',\n            pinCmd: '!aethelis pin ' + def.id,\n        };\n    }\n    const nodeDef = def.nodes[cs.node] || { label: cs.node, hint: '' };\n    const cn = computeClosestAndNext(state, def, cs, host);\n    return {\n        id: def.id,\n        met: true,\n        title: def.name,\n        subtitle: vixxyStageLabel(def, cs) + ' · ' + def.region,\n        affection: cs.affection,\n        trust: cs.trust,\n        powerMeter: Math.round((cs.power + 100) / 2),\n        powerLabel: powerLabel(cs.power),\n        uniqueSummary: formatUniqueSummary(def, cs),\n        nodeLabel: nodeDef.label + (nodeDef.lockType ? ' [' + nodeDef.lockType + ']' : ''),\n        closestPath: cn.closest,\n        spoilerNext: cn.nextLines.length ? cn.nextLines : ['No further transitions from this node.'],\n        pinLabel: isPinned ? 'Unpin' : 'Pin to Scene',\n        pinCmd: (isPinned ? '!aethelis unpin ' : '!aethelis pin ') + def.id,\n    };\n}\n\nfunction syncHudViews(state, host, focusIds) {\n    const lk = state.lock;\n    const hasLock = Boolean(lk && lk.type);\n    const lockBanner = hasLock\n        ? (lk.type + ': ' + lk.label + (lk.compatRoutes.length ? ' (Crossovers: ' + lk.compatRoutes.join(', ') + ')' : ''))\n        : 'None — all met routes open';\n\n    const p = host.player;\n    const playerSummary = [\n        p.name || 'PC',\n        p.level !== null ? ('Lv.' + p.level) : 'Lv.?',\n        host.gold !== null ? (host.gold + 'g') : 'Gold:?',\n        p.isFemale === true ? 'Female' : (p.isFemale === false ? 'Non-Female' : 'Sex:?'),\n    ].join(' · ');\n\n    const focus = Array.isArray(focusIds) ? focusIds : state.lastFocus;\n    state.lastFocus = focus.slice();\n\n    const activeCards = [];\n    const rosterCards = [];\n    let metCount = 0;\n    for (let i = 0; i < DATA.characters.length; i++) {\n        const def = DATA.characters[i];\n        const cs = state.chars[def.id];\n        if (cs.met) metCount++;\n        const card = buildCharCard(state, def, cs, host);\n        rosterCards.push(card);\n        if (cs.met && focus.indexOf(def.id) !== -1) {\n            activeCards.push(card);\n        }\n    }\n\n    state.hud = {\n        hasLock: hasLock,\n        lockBanner: lockBanner,\n        playerSummary: playerSummary,\n        metSummary: metCount + '/' + DATA.characters.length + ' Main Characters Met',\n        notice: state.notice || '',\n        hasNotice: Boolean(state.notice),\n        activeCards: activeCards,\n        rosterCards: rosterCards,\n    };\n}\n\nfunction serializeCharDetail(state, def, host) {\n    const cs = state.chars[def.id];\n    const nodeDef = def.nodes[cs.node] || { label: cs.node, hint: '' };\n    const cn = computeClosestAndNext(state, def, cs, host);\n    return {\n        id: def.id,\n        name: def.name,\n        met: cs.met,\n        race: vixxyStageLabel(def, cs),\n        classRole: def.classRole,\n        region: def.region,\n        node: cs.node,\n        nodeLabel: nodeDef.label,\n        hint: nodeDef.hint,\n        stats: { affection: cs.affection, trust: cs.trust, power: cs.power, powerLabel: powerLabel(cs.power) },\n        unique: cs.unique,\n        counters: cs.counters,\n        flags: Object.keys(cs.flags).filter(function (k) { return cs.flags[k]; }),\n        closestPath: cn.closest,\n        nextTransitions: cn.nextLines,\n    };\n}\n\nfunction handleAction(state, action, args, host) {\n    const a = slug(action);\n    const events = [];\n    state.notice = '';\n\n    if (a === 'reset') {\n        const fresh = ensureState({}, { hostState: host });\n        syncHudViews(fresh, host, []);\n        return { state: fresh, ok: true, result: { ok: true, message: 'Aethelis state reset.' }, events: ['Aethelis script state reset.'] };\n    }\n\n    if (a === 'get_chars' || a === 'get' || a === 'status') {\n        const raw = String((args && (args.chars || args.raw)) || 'all').trim();\n        const list = [];\n        if (!raw || normStr(raw) === 'all') {\n            for (let i = 0; i < DATA.characters.length; i++) {\n                list.push(serializeCharDetail(state, DATA.characters[i], host));\n            }\n        } else {\n            const parts = raw.split(/[,\\s]+/).filter(Boolean);\n            for (let i = 0; i < parts.length; i++) {\n                const def = getCharDef(parts[i]);\n                if (def) list.push(serializeCharDetail(state, def, host));\n            }\n        }\n        return {\n            state: state,\n            ok: true,\n            result: { ok: true, lock: state.lock, characters: list },\n            events: ['[CHARS] ' + list.map(function (c) { return c.name + ' (' + c.node + ', Aff ' + c.stats.affection + ', Trust ' + c.stats.trust + ', Power ' + c.stats.powerLabel + ')'; }).join(' ; ')],\n        };\n    }\n\n    if (a === 'meet') {\n        const def = getCharDef(args.char || args.raw);\n        if (!def) return { state: state, ok: false, result: { ok: false, error: 'Unknown character.' }, events: [] };\n        const cs = state.chars[def.id];\n        if (!cs.met) {\n            cs.met = true;\n            cs.node = def.startNode;\n            events.push('[MET] ' + def.name + ' encountered (' + def.nodes[def.startNode].label + '). ' + def.nodes[def.startNode].hint);\n        }\n        if (state.pinned.indexOf(def.id) === -1) state.pinned.push(def.id);\n        evaluateAutoTransitions(state, host, events);\n        state.notice = 'Met ' + def.name;\n        return { state: state, ok: true, result: { ok: true, character: serializeCharDetail(state, def, host), events: events }, events: events };\n    }\n\n    if (a === 'update_stats' || a === 'stat') {\n        const def = getCharDef(args.char);\n        if (!def) return { state: state, ok: false, result: { ok: false, error: 'Unknown character.' }, events: [] };\n        const cs = state.chars[def.id];\n        if (!cs.met) { cs.met = true; cs.node = def.startNode; }\n        if (args.affection_delta !== undefined) cs.affection = clamp(cs.affection + Number(args.affection_delta), 0, 100);\n        if (args.trust_delta !== undefined) cs.trust = clamp(cs.trust + Number(args.trust_delta), 0, 100);\n        if (args.power_delta !== undefined) cs.power = clamp(cs.power + Number(args.power_delta), -100, 100);\n        if (args.unique_deltas && typeof args.unique_deltas === 'object') {\n            const uKeys = Object.keys(args.unique_deltas);\n            for (let i = 0; i < uKeys.length; i++) {\n                const k = uKeys[i];\n                if (def.uniqueStats && def.uniqueStats[k]) {\n                    const uDef = def.uniqueStats[k];\n                    cs.unique[k] = clamp(cs.unique[k] + Number(args.unique_deltas[k]), uDef.min, uDef.max);\n                }\n            }\n        }\n        if (args.counter_deltas && typeof args.counter_deltas === 'object') {\n            const cKeys = Object.keys(args.counter_deltas);\n            for (let i = 0; i < cKeys.length; i++) {\n                const k = cKeys[i];\n                if (def.counters && def.counters[k]) {\n                    cs.counters[k] = Math.max(0, Math.round(cs.counters[k] + Number(args.counter_deltas[k])));\n                }\n            }\n        }\n        evaluateAutoTransitions(state, host, events);\n        state.notice = 'Updated ' + def.name + ' stats';\n        return { state: state, ok: true, result: { ok: true, character: serializeCharDetail(state, def, host), events: events }, events: events };\n    }\n\n    if (a === 'set_flag' || a === 'flag') {\n        const flagName = slug(args.flag);\n        if (!flagName) return { state: state, ok: false, result: { ok: false, error: 'Provide a flag name.' }, events: [] };\n        const val = args.value === undefined ? true : Boolean(args.value);\n        if (!args.char || normStr(args.char) === 'global') {\n            state.globalFlags[flagName] = val;\n        } else {\n            const def = getCharDef(args.char);\n            if (!def) return { state: state, ok: false, result: { ok: false, error: 'Unknown character.' }, events: [] };\n            if (!state.chars[def.id].met) { state.chars[def.id].met = true; state.chars[def.id].node = def.startNode; }\n            state.chars[def.id].flags[flagName] = val;\n        }\n        evaluateAutoTransitions(state, host, events);\n        state.notice = 'Flag ' + flagName + '=' + val;\n        return { state: state, ok: true, result: { ok: true, flag: flagName, value: val, events: events }, events: events };\n    }\n\n    if (a === 'advance_node' || a === 'advance') {\n        const def = getCharDef(args.char);\n        if (!def) return { state: state, ok: false, result: { ok: false, error: 'Unknown character.' }, events: [] };\n        const cs = state.chars[def.id];\n        if (!cs.met) return { state: state, ok: false, result: { ok: false, error: def.name + ' has not been met yet.' }, events: [] };\n        const target = String(args.target_node || '').trim();\n        const outgoing = getOutgoingTransitions(def, cs.node);\n        let match = null;\n        for (let i = 0; i < outgoing.length; i++) {\n            if (normStr(outgoing[i].to) === normStr(target)) { match = outgoing[i]; break; }\n        }\n        if (!match) {\n            return { state: state, ok: false, result: { ok: false, error: 'No transition from ' + cs.node + ' to ' + target }, events: [] };\n        }\n        const ev = evaluateTransition(state, def, cs, match, host);\n        if (!ev.met) {\n            state.notice = 'Blocked: ' + ev.missing.join(', ');\n            return { state: state, ok: false, result: { ok: false, error: 'Requirements not met', missing: ev.missing }, events: ['[BLOCKED] ' + def.name + ' -> ' + match.to + ' missing: ' + ev.missing.join(', ')] };\n        }\n        applyTransition(state, def, cs, match, host, events);\n        evaluateAutoTransitions(state, host, events);\n        state.notice = def.name + ' -> ' + cs.node;\n        return { state: state, ok: true, result: { ok: true, character: serializeCharDetail(state, def, host), events: events }, events: events };\n    }\n\n    if (a === 'focus' || a === 'pin' || a === 'unpin' || a === 'unlock') {\n        const mode = a === 'focus' ? slug(args.mode || 'pin') : a;\n        if (mode === 'unlock' || mode === 'unlock_rl') {\n            if (state.lock.type === 'PONR') {\n                state.notice = 'Cannot unlock a Point of No Return (PONR).';\n                return { state: state, ok: false, result: { ok: false, error: 'Cannot unlock PONR.' }, events: ['[REFUSED] PONR lock cannot be removed.'] };\n            }\n            state.lock = { type: null, charId: '', nodeId: '', label: '', compatRoutes: [] };\n            state.notice = 'Route Lock cleared.';\n            return { state: state, ok: true, result: { ok: true, message: 'Route Lock cleared.' }, events: ['Route Lock cleared; other routes resumed.'] };\n        }\n        const def = getCharDef(args.char || args.raw);\n        if (!def) return { state: state, ok: false, result: { ok: false, error: 'Unknown character.' }, events: [] };\n        if (mode === 'pin') {\n            if (state.pinned.indexOf(def.id) === -1) state.pinned.push(def.id);\n            state.notice = 'Pinned ' + def.name;\n        } else if (mode === 'unpin') {\n            state.pinned = state.pinned.filter(function (x) { return x !== def.id; });\n            state.notice = 'Unpinned ' + def.name;\n        }\n        return { state: state, ok: true, result: { ok: true, pinned: state.pinned }, events: [] };\n    }\n\n    return { state: state, ok: false, result: { ok: false, error: 'Unknown action: ' + action }, events: [] };\n}\n\nfunction parseCommandArgs(action, argsText) {\n    const parts = String(argsText || '').trim().split(/\\s+/).filter(Boolean);\n    const a = slug(action);\n    if (a === 'stat' && parts.length >= 3) {\n        const char = parts[0];\n        const key = slug(parts[1]);\n        const val = Number(parts[2]);\n        const out = { char: char };\n        if (key === 'affection' || key === 'aff') out.affection_delta = val;\n        else if (key === 'trust') out.trust_delta = val;\n        else if (key === 'power' || key === 'dom') out.power_delta = val;\n        else if (key === 'sub') out.power_delta = -val;\n        else {\n            const def = getCharDef(char);\n            if (def && def.counters && def.counters[key]) out.counter_deltas = { [key]: val };\n            else out.unique_deltas = { [key]: val };\n        }\n        return out;\n    }\n    if (a === 'flag' && parts.length >= 2) {\n        return { char: parts[0], flag: parts[1], value: parts[2] === 'false' ? false : true };\n    }\n    if (a === 'advance' && parts.length >= 2) {\n        return { char: parts[0], target_node: parts[1] };\n    }\n    return { raw: String(argsText || '').trim(), char: parts[0] || '' };\n}\n\n// ── GameFramework Tier-2 Hooks ─────────────────────────────────────────────\n\nfunction initState(ctx) {\n    const state = ensureState({}, ctx);\n    const host = effectiveHost(state, ctx);\n    syncHudViews(state, host, []);\n    return state;\n}\n\nfunction onBeforeGenerate(rawState, ctx) {\n    let state = ensureState(rawState, ctx);\n    const host = effectiveHost(state, ctx);\n    const events = [];\n    let stripCommand = false;\n\n    if (ctx && ctx.command && ctx.command.action) {\n        const parsed = parseCommandArgs(ctx.command.action, ctx.command.argsText);\n        const res = handleAction(state, ctx.command.action, parsed, host);\n        state = res.state;\n        if (res.events && res.events.length) {\n            for (let i = 0; i < res.events.length; i++) events.push(res.events[i]);\n        }\n        stripCommand = true;\n    }\n\n    evaluateAutoTransitions(state, host, events);\n    const focus = detectFocusIds(state, host, ctx ? ctx.userText : '');\n    syncHudViews(state, host, focus);\n\n    return {\n        state: state,\n        promptInjection: events.join('\\n'),\n        stripCommand: stripCommand,\n    };\n}\n\nfunction onToolCall(rawState, call, ctx) {\n    let state = ensureState(rawState, ctx);\n    const host = effectiveHost(state, ctx);\n    const res = handleAction(state, call && call.action, (call && call.args) || {}, host);\n    state = res.state;\n    const focus = detectFocusIds(state, host, '');\n    syncHudViews(state, host, focus);\n    return {\n        state: state,\n        toolResult: res.result,\n    };\n}\n\nfunction renderMemo(rawState, ctx) {\n    const state = ensureState(rawState, ctx);\n    const host = effectiveHost(state, ctx);\n    const lines = [];\n\n    if (state.lock && state.lock.type) {\n        lines.push('((DANGER)) ' + state.lock.type + ': ' + state.lock.label + (state.lock.compatRoutes.length ? ' | Allowed crossovers: ' + state.lock.compatRoutes.join(', ') : ' | Other routes paused'));\n    }\n\n    const metParts = [];\n    for (let i = 0; i < DATA.characters.length; i++) {\n        const def = DATA.characters[i];\n        const cs = state.chars[def.id];\n        if (!cs.met) continue;\n        metParts.push(def.name + '[' + cs.node + ']');\n    }\n    lines.push('Met MCs: ' + (metParts.length ? metParts.join(', ') : 'none yet'));\n\n    const focus = state.lastFocus && state.lastFocus.length ? state.lastFocus : detectFocusIds(state, host, ctx ? ctx.userText : '');\n    for (let i = 0; i < focus.length; i++) {\n        const def = getCharDef(focus[i]);\n        if (!def) continue;\n        const cs = state.chars[def.id];\n        if (!cs.met) continue;\n        const nodeDef = def.nodes[cs.node] || { label: cs.node, hint: '' };\n        const cn = computeClosestAndNext(state, def, cs, host);\n        lines.push('((NPC)) ' + def.name + ' (' + vixxyStageLabel(def, cs) + ' | ' + cs.node + ')');\n        lines.push('Stats: Aff ' + cs.affection + ' | Trust ' + cs.trust + ' | Power ' + powerLabel(cs.power) + ' | ' + formatUniqueSummary(def, cs));\n        lines.push('Tone: ' + nodeDef.hint);\n        lines.push('Closest: ' + cn.closest);\n        if (cn.nextLines.length) {\n            lines.push('Next: ' + cn.nextLines.slice(0, 3).join(' ; '));\n        }\n    }\n\n    return { AETHELIS_PATHS: lines.join('\\n') };\n}\n"
+}

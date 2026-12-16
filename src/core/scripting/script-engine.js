@@ -19,6 +19,74 @@ function hostCtx({ character = '', user = '' } = {}) {
     return { character: { name: character }, characterName: character, user: { name: user } };
 }
 
+/**
+ * Builds a compact, read-only snapshot of GameFramework's host state (RPG sheet, economy, world)
+ * for card scripts to inspect without mutating host modules directly.
+ * Pure JS — zero DOM/SillyTavern dependencies.
+ */
+export function buildHostStateSnapshot({ world = null, rpgSheet = null, economy = null, names = {} } = {}) {
+    const pc = rpgSheet?.pc && typeof rpgSheet.pc === 'object' ? rpgSheet.pc : {};
+    const sex = String(pc.sex || '').trim();
+    const gender = String(pc.gender || '').trim();
+    const sexGenderText = `${sex} ${gender}`.trim();
+    const isFemale = sexGenderText
+        ? /\b(female|woman|girl|she|her|f)\b/i.test(sexGenderText)
+        : null;
+
+    const rawLevel = pc.level;
+    const level = (rawLevel !== undefined && rawLevel !== null && rawLevel !== '' && Number.isFinite(Number(rawLevel)))
+        ? Number(rawLevel)
+        : null;
+
+    let gold = null;
+    const curr = economy?.currency && typeof economy.currency === 'object' ? economy.currency : null;
+    if (curr) {
+        if (Number.isFinite(Number(curr.gold))) gold = Number(curr.gold);
+        else if (Number.isFinite(Number(curr.gp))) gold = Number(curr.gp);
+        else {
+            const firstNum = Object.values(curr).find(v => v !== '' && v !== null && Number.isFinite(Number(v)));
+            if (firstNum !== undefined) gold = Number(firstNum);
+        }
+    }
+
+    const items = Array.isArray(economy?.items)
+        ? economy.items
+            .filter(i => i && (i.id || i.name))
+            .map(i => ({
+                id: String(i.id || ''),
+                name: String(i.name || ''),
+                qty: Number.isFinite(Number(i.qty)) ? Number(i.qty) : 1,
+                equipped: Boolean(i.equipped),
+            }))
+        : [];
+
+    const presentNames = [];
+    if (world?.cast && typeof world.cast === 'object') {
+        for (const c of Object.values(world.cast)) {
+            if (c && (c.presence === 'present' || c.presence === 'remote') && c.name) {
+                presentNames.push(String(c.name));
+            }
+        }
+    }
+
+    return {
+        player: {
+            name: String(pc.name || names?.user || ''),
+            level,
+            sex,
+            gender,
+            isFemale,
+            species: String(pc.species || ''),
+            className: String(pc.className || pc.classId || ''),
+        },
+        gold,
+        items,
+        location: String(world?.location || ''),
+        presentNames,
+        worldTime: String(world?.time || ''),
+    };
+}
+
 async function invokeTier2(script, hookName, payload, opts = {}) {
     if (script.language === 'javascript' && script.code?.trim()) {
         return await runJsHook({ code: script.code, hookName, payload, timeoutMs: opts.timeoutMs || 1500 });
@@ -88,6 +156,7 @@ export async function runScriptBeforeGenerate({
     elapsedHours = 0,
     dayChanged = false,
     otherScripts = {},
+    hostState = null,
     ledger = null,
     names = {},
     opts = {},
@@ -121,6 +190,7 @@ export async function runScriptBeforeGenerate({
             current: worldTime,
         },
         otherScripts,
+        hostState: hostState ? deepClone(hostState) : null,
     };
 
     // Tier 2 hook
@@ -173,6 +243,7 @@ export async function runScriptToolCall({
     args = {},
     worldTime = '',
     otherScripts = {},
+    hostState = null,
     ledger = null,
     names = {},
     opts = {},
@@ -200,7 +271,13 @@ export async function runScriptToolCall({
     let appendMarkdown = '';
     let error = null;
 
-    const ctx = { ...hostCtx(names), worldTime, time: { worldTime, current: worldTime }, otherScripts };
+    const ctx = {
+        ...hostCtx(names),
+        worldTime,
+        time: { worldTime, current: worldTime },
+        otherScripts,
+        hostState: hostState ? deepClone(hostState) : null,
+    };
     if (script.language !== 'declarative' && script.code?.trim()) {
         const res = await invokeTier2(script, 'onToolCall', { state: data, call: { action, args }, ctx }, opts);
         logs.push(...(res.logs || []));
@@ -252,6 +329,7 @@ export async function runScriptAfterGenerate({
     assistantText = '',
     worldTime = '',
     otherScripts = {},
+    hostState = null,
     ledger = null,
     names = {},
     opts = {},
@@ -271,6 +349,7 @@ export async function runScriptAfterGenerate({
             worldTime,
             time: { worldTime, current: worldTime },
             otherScripts,
+            hostState: hostState ? deepClone(hostState) : null,
         };
         const res = await invokeTier2(script, 'onAfterGenerate', { state: data, ctx }, opts);
         logs.push(...(res.logs || []));
