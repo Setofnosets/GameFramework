@@ -1014,6 +1014,33 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         });
     }
 
+    /**
+     * Shows/hides the HUD. When settings keep it hidden (GameFramework turned off, or "Show Floating
+     * HUD" unchecked), say so instead of silently doing nothing.
+     */
+    function toggleHudVisible() {
+        const cfg = runtime.getConfig();
+        const blockedBy = !cfg.enabled
+            ? 'GameFramework is turned off (the Active switch in Settings).'
+            : cfg.ui?.showHud === false
+                ? '"Show Floating HUD" is off in Settings → Appearance & Themes.'
+                : '';
+        if (blockedBy) {
+            hudVisible = true;
+            render();
+            const toastr = window.toastr;
+            if (toastr?.info) {
+                toastr.info(`${blockedBy} Click here to open Settings.`, 'GameFramework HUD is hidden', {
+                    onclick: () => onOpenSettings?.(),
+                    timeOut: 6000,
+                });
+            }
+            return;
+        }
+        hudVisible = !hudVisible;
+        render();
+    }
+
     function mount() {
         if (!launcherEl) {
             launcherEl = document.createElement('div');
@@ -1024,10 +1051,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 <button type="button" class="gf-launcher-comp" title="Adventure Companion (OOC)"><i class="fa-solid fa-comments" aria-hidden="true"></i></button>
                 <button type="button" class="gf-launcher-gear" title="Open GameFramework Settings"><i class="fa-solid fa-gear" aria-hidden="true"></i></button>
             `;
-            launcherEl.querySelector('.gf-launcher-main').addEventListener('click', () => {
-                hudVisible = !hudVisible;
-                render();
-            });
+            launcherEl.querySelector('.gf-launcher-main').addEventListener('click', () => toggleHudVisible());
             launcherEl.querySelector('.gf-launcher-comp').addEventListener('click', () => onToggleCompanion?.());
             launcherEl.querySelector('.gf-launcher-gear').addEventListener('click', () => onOpenSettings?.());
             document.body.appendChild(launcherEl);
@@ -1119,10 +1143,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
      * (shown on mobile, where the floating launcher is hidden) and items in the wand menu.
      */
     function mountHostEntryPoints() {
-        const toggleHud = () => {
-            hudVisible = !hudVisible;
-            render();
-        };
+        const toggleHud = () => toggleHudVisible();
         const activateOnKey = (el, fn) => el.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
         });
