@@ -386,7 +386,6 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const world = runtime.store.getState('world') || {};
             const present = Object.values(world.cast || {}).filter(c => c.presence === 'present');
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
                 <div class="gf-card">
                     <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene">🎨 Generate Scene</button></div>
                     ${cache.lastUrl ? `<img src="${esc(cache.lastUrl)}" class="gf-custom-hud-portrait" alt="Scene" />` : ''}
@@ -654,7 +653,6 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const loadout = computeActiveClassLoadout(st, state?.codex || {});
             const unlockedSkills = [...(loadout.activeSkills || []), ...(loadout.capstoneSkills || [])];
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
                 <div class="gf-card">
                     <div class="gf-card-title">${esc(st.activeClassName)} <span class="gf-badge">${esc(st.tier.toUpperCase())}</span></div>
                     <div class="gf-meter-label"><span>Mastery</span><span>${st.mastery}/100</span></div>
@@ -691,7 +689,6 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const bonuses = computeEquipmentBonuses(state);
             const items = state?.items || [];
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
                 <div class="gf-card">
                     <div class="gf-kv"><span>Currency</span><strong>${esc(curr)}</strong></div>
                     <div class="gf-kv"><span>Equip Bonuses</span><span>AC +${bonuses.ac} · Atk +${bonuses.atk} · Dmg +${bonuses.dmg}</span></div>
@@ -804,7 +801,6 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
 
         if (moduleId === 'combat') {
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
                 <div class="gf-card">
                     <div class="gf-card-title">Launch Combat Board</div>
                     <div class="gf-chips">
@@ -928,7 +924,6 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const world = runtime.store.getState('world') || {};
             const present = Object.values(world.cast || {}).filter(c => c.presence === 'present');
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
                 <div class="gf-card">
                     <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene">🎨 Generate Scene</button></div>
                     ${cache.lastUrl ? `<img src="${esc(cache.lastUrl)}" class="gf-custom-hud-portrait" alt="Scene" />` : ''}
