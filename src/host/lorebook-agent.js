@@ -35,10 +35,14 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
             meta.gf_lore_state = {
                 pinnedIds: [],
                 agentIds: [],
+                decisionIds: [],
                 keywordIds: [],
                 externalBook: '',
                 rollbackHistory: {},
             };
+        }
+        if (!Array.isArray(meta.gf_lore_state.decisionIds)) {
+            meta.gf_lore_state.decisionIds = [];
         }
         if (!meta.gf_lore_state.rollbackHistory) {
             meta.gf_lore_state.rollbackHistory = {};
@@ -132,10 +136,18 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         return selectActiveLoreEntries({
             allEntries: cachedEntries,
             pinnedIds: lm.pinnedIds,
-            agentIds: lm.agentIds,
+            agentIds: [...new Set([...(lm.decisionIds || []), ...(lm.agentIds || [])])],
             keywordIds: lm.keywordIds,
             maxActivations: cfg.lorebook?.maxActivations ?? 12,
         });
+    }
+
+    function setDecisionActiveIds(ids = []) {
+        const lm = getLoreMeta();
+        if (!lm) return [];
+        lm.decisionIds = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))];
+        saveMetadataDebounced();
+        return getActiveEntries();
     }
 
     function togglePin(entryId) {
@@ -324,6 +336,8 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         getActiveEntries,
         getAllEntries: () => cachedEntries,
         getPinnedIds: () => getLoreMeta()?.pinnedIds || [],
+        getKeywordIds: () => getLoreMeta()?.keywordIds || [],
+        setDecisionActiveIds,
         togglePin,
         runAgentPass,
         upsertCategoryEntry,

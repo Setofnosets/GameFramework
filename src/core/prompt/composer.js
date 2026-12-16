@@ -40,6 +40,8 @@ export function composePromptZones({
     pendingCombatOutcome = null,
     activeScripts = [],
     pendingScriptEvents = [],
+    activeCyoaSlots = null,
+    pendingDecisionDirectives = [],
 }) {
     const enabled = config?.modules || {};
     const staticParts = [];
@@ -65,11 +67,17 @@ export function composePromptZones({
     }
 
     // Phase 2 Static Zone: Dice Strictness, Active Ruleset, Combat Mode
+    const branchCfg = config?.decisions?.enabled ? config?.decisions?.tasks?.branchResolution : null;
+    const decisionsBranchMode = (branchCfg && branchCfg.enabled !== false && branchCfg.engineCoexistence !== 'dice_only')
+        ? (branchCfg.engineCoexistence || 'hybrid')
+        : 'off';
+
     const diceDirs = buildDiceDirectives({
         strictness: config?.diceStrictness || 'off',
         useQueue: config?.combat?.style === 'narration' && enabled.combat,
         queueText: (config?.combat?.style === 'narration' && enabled.combat) ? generateRngQueue() : '',
         boardActive: combatBoardActive,
+        decisionsBranchMode,
     });
     if (diceDirs.staticText) {
         staticParts.push({ id: 'dice_rules', label: 'Dice & Resolution Rules', text: diceDirs.staticText });
@@ -273,8 +281,18 @@ export function composePromptZones({
         });
     }
 
+    if (Array.isArray(pendingDecisionDirectives) && pendingDecisionDirectives.length) {
+        dynamicCandidates.push({
+            id: 'decision_directives',
+            label: 'Decision Directives',
+            priority: 10,
+            required: true,
+            fullText: pendingDecisionDirectives.join('\n'),
+        });
+    }
+
     if (enabled.cyoa) {
-        const cyoaText = buildCyoaDirective(config.cyoa);
+        const cyoaText = buildCyoaDirective(config.cyoa, activeCyoaSlots);
         if (cyoaText) {
             dynamicCandidates.push({
                 id: 'cyoa',

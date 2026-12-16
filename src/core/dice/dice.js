@@ -229,7 +229,7 @@ export function generateRngQueue(rng = null, { includeD100 = false, count = 6 } 
 /**
  * Builds Static & Dynamic Zone directives for the 3-level Dice Strictness dial.
  */
-export function buildDiceDirectives({ strictness = 'off', useQueue = false, queueText = '', boardActive = false } = {}) {
+export function buildDiceDirectives({ strictness = 'off', useQueue = false, queueText = '', boardActive = false, decisionsBranchMode = 'off' } = {}) {
     if (strictness === 'off') return { staticText: '', dynamicText: '' };
 
     if (boardActive) {
@@ -243,9 +243,16 @@ export function buildDiceDirectives({ strictness = 'off', useQueue = false, queu
         ? 'Only call for rolls on genuinely uncertain, high-stakes dramatic moments. Routine actions succeed narratively without rolls.'
         : 'Enforce full tabletop resolution: any contested, risky, or uncertain action must be resolved by an authentic roll. Never invent or fudge roll results, and never soften a failed check into roundabout success.';
 
-    const mechLine = useQueue
-        ? 'Consume pre-rolled numbers strictly in order from [RNG_QUEUE] below; never invent numbers.'
-        : 'Call the RollTheDice tool (committing who, forAction, and DC BEFORE rolling) and honor the returned verdict strictly.';
+    let mechLine;
+    if (useQueue) {
+        mechLine = 'Consume pre-rolled numbers strictly in order from [RNG_QUEUE] below; never invent numbers.';
+    } else if (decisionsBranchMode === 'decisions_only') {
+        mechLine = 'Call the ResolveNarrativeBranch tool (providing who, forAction, situational context, and 2-5 candidate outcome branches) and honor the chosen branch strictly.';
+    } else if (decisionsBranchMode === 'hybrid') {
+        mechLine = 'For quantitative/numeric checks, call RollTheDice (committing who, forAction, and DC BEFORE rolling); for multi-path narrative dilemmas, call ResolveNarrativeBranch with 2-5 candidate outcome paths. Honor the returned verdict strictly.';
+    } else {
+        mechLine = 'Call the RollTheDice tool (committing who, forAction, and DC BEFORE rolling) and honor the returned verdict strictly.';
+    }
 
     return {
         staticText: `<Dice_Rules>\n${scopeLine}\n${mechLine}\n</Dice_Rules>`,

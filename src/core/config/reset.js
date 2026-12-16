@@ -14,6 +14,8 @@ export const TAB_USER_CONTENT = {
     workers: [
         { path: ['workers', 'defaultClerkProfileId'], label: 'default connection profile' },
         { path: ['workers', 'overrides'], label: 'per-worker connection profiles' },
+        { path: ['decisions', 'apiKey'], label: 'Decisions API key' },
+        { path: ['decisions', 'customList'], label: 'custom decisions list' },
     ],
     trackers: [
         { path: ['customTrackers', 'schemas'], label: 'custom trackers' },

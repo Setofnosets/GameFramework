@@ -16,6 +16,7 @@ export const CARTRIDGE_GROUPS = [
     'classCodex',
     'skillRegistry',
     'scripts',
+    'decisions',
 ];
 
 /**
@@ -64,6 +65,15 @@ export function exportCartridge({
         } else if (g === 'scripts') {
             const val = scripts ?? config?.scripts;
             if (val !== undefined && val !== null) payload.scripts = deepClone(val);
+        } else if (g === 'decisions') {
+            const val = config?.decisions;
+            if (val !== undefined && val !== null) {
+                const clean = deepClone(val);
+                if (clean && typeof clean === 'object' && !Array.isArray(clean)) {
+                    clean.apiKey = '';
+                }
+                payload.decisions = clean;
+            }
         }
     }
 
@@ -172,10 +182,18 @@ export function applyCartridgeSelective(targetConfig = {}, rawCartridge, selecte
                 nextConfig[group] = value;
             }
         } else {
-            // classCodex, skillRegistry, scripts live both in extras and optionally on config
+            // classCodex, skillRegistry, scripts, decisions live both in extras and optionally on config
             if (group === 'scripts' && value && typeof value === 'object' && !Array.isArray(value)) {
                 const scriptsObj = (value.scripts && typeof value.scripts === 'object') ? value.scripts : value;
                 nextConfig.scripts = { ...(nextConfig.scripts || {}), ...scriptsObj };
+            } else if (group === 'decisions' && value && typeof value === 'object' && !Array.isArray(value)) {
+                const prev = nextConfig.decisions && typeof nextConfig.decisions === 'object' ? nextConfig.decisions : {};
+                nextConfig.decisions = {
+                    ...prev,
+                    ...value,
+                    apiKey: value.apiKey || prev.apiKey || '',
+                    tasks: { ...(prev.tasks || {}), ...(value.tasks || {}) },
+                };
             } else {
                 nextConfig[group] = value;
             }

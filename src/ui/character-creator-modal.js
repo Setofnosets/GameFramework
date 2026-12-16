@@ -518,6 +518,16 @@ export function openCartridgeModal(runtime = {}) {
                     }
                     t.scripts = { ...(t.scripts || {}), ...(Array.isArray(slice) ? {} : slice), library: merged };
                 });
+            } else if (g === 'decisions' && slice && typeof slice === 'object' && !Array.isArray(slice)) {
+                updateScopedConfig('workers', charKey, t => {
+                    const prev = t.decisions && typeof t.decisions === 'object' ? t.decisions : {};
+                    t.decisions = {
+                        ...prev,
+                        ...slice,
+                        apiKey: slice.apiKey || prev.apiKey || '',
+                        tasks: { ...(prev.tasks || {}), ...(slice.tasks || {}) },
+                    };
+                });
             } else if (g === 'classCodex') {
                 runtime.store?.recordUserEdit?.('classSystem', { delta: { hydrateCards: slice }, summary: 'Imported Class Codex from cartridge' });
             } else if (g === 'skillRegistry') {

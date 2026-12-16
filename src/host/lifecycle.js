@@ -43,7 +43,7 @@ import { npcsModule } from '../modules/npcs.js';
 import { customTrackersModule } from '../modules/custom-trackers.js';
 import { chatterModule } from '../modules/chatter.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
-import { rpgSheetModule, progressionSnapshotOutdated } from '../modules/rpg-sheet.js';
+import { rpgSheetModule, progressionSnapshotOutdated, hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { economyModule } from '../modules/economy-module.js';
 import { factionsModule } from '../modules/factions.js';
 import { skillsModule } from '../modules/skills-module.js';
@@ -89,10 +89,12 @@ import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-impo
 import { draftScriptWithAi } from './script-wizard.js';
 import { filterActiveScripts, parseCommandInvocation } from '../core/scripting/script-schema.js';
 import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
-import { createLewdEncounter } from '../core/combat/lewd-combat.js';
+import { createLewdEncounter, canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 import { syncNativeTools } from './tools.js';
 import { createLorebookAgentController } from './lorebook-agent.js';
 import { createWorldProgressionRunner } from './world-progression-runner.js';
+import { createDecisionsController } from './decisions-agent.js';
+import { sceneSignature } from '../core/entities/npc-casting.js';
 
 function scriptStateChanged(before, after) {
     const { updatedAt: _a, ...prev } = before || {};
@@ -130,6 +132,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     let clerkArmedForChat = false;
     let activeTurnLedger = createTurnLedger();
     let pendingScriptEvents = [];
+    let activeCyoaSlots = null;
+    let pendingDecisionDirectives = [];
     const initializingScriptIds = new Set();
 
     const getCharKey = () => getActiveCharacterIdentity();
@@ -209,9 +213,73 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         try { uiCallbacks.onRefresh?.(); } catch (e) { console.error('[GameFramework] UI refresh error:', e); }
     };
 
+    async function handlePostTurnDecisions({ latestAssistantText = '', signal = null } = {}) {
+        const config = getConfig();
+        if (!config.enabled || !config.decisions?.enabled) return null;
+        const post = await decisions.runPostTurnPass({
+            latestAssistantText,
+            recentText: getRecentText(4),
+            combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+            signal,
+        });
+        if (!post?.ok || post.skipped) return null;
+
+        if (post.customDirectives?.length) {
+            pendingDecisionDirectives.push(...post.customDirectives);
+        }
+
+        // Stage 3 Post-Turn Combat / Lewd Combat auto-trigger
+        const fightingAlive = !config.modules?.rpgSheet || hasFightingPlayer(store.getState('rpgSheet'));
+        if (!activeCombat && !activeLewdCombat && config.modules?.combat && fightingAlive) {
+            const trig = post.combatTrigger;
+            if (trig?.startCombat && trig.action !== 'off') {
+                if (trig.action === 'auto_launch') {
+                    startCombat({ mode: config.combat?.style || 'tactical', enemyNames: trig.enemies });
+                } else if (trig.action === 'confirm_toast') {
+                    uiCallbacks.onToasts?.([{
+                        level: 'warning',
+                        text: `Combat detected (${Math.round((trig.probability || 0) * 100)}%): ${trig.enemies.join(', ')}`,
+                        actionLabel: 'Launch Combat',
+                        onAction: () => startCombat({ mode: config.combat?.style || 'tactical', enemyNames: trig.enemies }),
+                    }]);
+                }
+            } else if (config.combat?.lewdEnabled && trig?.startLewdCombat && trig.action !== 'off') {
+                const check = canTriggerLewdTool({
+                    triggerMode: config.combat?.lewdTriggerMode || 'competitions',
+                    isContest: true,
+                    cooldownTurnsRemaining: lewdCooldownTurns,
+                });
+                if (check.allowed) {
+                    if (trig.action === 'auto_launch') {
+                        startLewdCombat({ partnerNames: trig.partners });
+                    } else if (trig.action === 'confirm_toast') {
+                        uiCallbacks.onToasts?.([{
+                            level: 'info',
+                            text: `Intimate contest detected (${Math.round((trig.lewdProbability || 0) * 100)}%): ${trig.partners.join(', ')}`,
+                            actionLabel: 'Launch Board',
+                            onAction: () => startLewdCombat({ partnerNames: trig.partners }),
+                        }]);
+                    }
+                }
+            }
+        }
+
+        // Post-Turn Lorebook Chronicle Gate
+        if (config.modules?.lorebookAgent && config.decisions?.tasks?.lorebookChronicleGate?.enabled) {
+            if (post.shouldRunChronicleAgent === true) {
+                lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+            } else if (post.shouldRunChronicleAgent === null && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
+                lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+            }
+        }
+
+        return post;
+    }
+
     const clerk = createClerkController({
         store,
         getConfig: () => ({ ...getConfig(), _combatBoardActive: Boolean(activeCombat || activeLewdCombat) }),
+        preparePostTurn: (args) => handlePostTurnDecisions(args),
         onStateChanged: () => {
             refreshAllUi();
             // A Clerk-detected form swap with a "fit to story" link adapts the new form now.
@@ -221,8 +289,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             if (getConfig().worldProgression?.autoRun !== false) {
                 worldProg.maybeRun().catch(() => {});
             }
-            // Re-cast NPC context every N turns or on a scene change (only when enabled).
-            casting.maybeRun().catch(err => console.warn('[GameFramework] Casting director failed:', err));
+            // Re-cast NPC context every N turns or on a scene change (only when enabled and not handled by Decisions).
+            const cfgNow = getConfig();
+            if (!(cfgNow.decisions?.enabled && cfgNow.decisions?.tasks?.npcCasting?.enabled)) {
+                casting.maybeRun().catch(err => console.warn('[GameFramework] Casting director failed:', err));
+            }
             // Off-screen NPC life: mark revealed events, then tick every N turns / X in-world hours.
             try { offscreenLife.markMet(); } catch (err) { console.warn('[GameFramework] Off-screen life:', err); }
             offscreenLife.maybeRun().catch(err => console.warn('[GameFramework] Off-screen life failed:', err));
@@ -231,6 +302,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             // Races: species the Clerk recorded become races; Draft races compile in the background.
             raceDrafts.run();
         },
+    });
+    const decisions = createDecisionsController({
+        store,
+        getConfig,
+        logPrompt: (job, msgs) => clerk.logPrompt(job, msgs),
     });
     const raceDrafts = createRaceDraftRunner({
         store,
@@ -280,6 +356,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             rpgSheet: store.getState('rpgSheet'),
             economy: store.getState('economy'),
             names,
+            decisions: decisions.getLastDecisionsState(),
         });
         return {
             script,
@@ -307,6 +384,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             rpgSheet: store.getState('rpgSheet'),
             economy: store.getState('economy'),
             names: { character: charName, user: name1 || getContext()?.name1 || '' },
+            decisions: decisions.getLastDecisionsState(),
         });
 
         for (const script of active) {
@@ -498,6 +576,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             pendingCombatOutcome,
             activeScripts: getActiveScripts(),
             pendingScriptEvents,
+            activeCyoaSlots,
+            pendingDecisionDirectives,
         });
         return composed.xray;
     }
@@ -750,6 +830,58 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (config.modules?.lorebookAgent) {
             await lorebook.scanKeywords(getRecentText(4));
         }
+
+        // Phase 2.5: Batched Pre-Turn Decisions Pass (Lorebook, NPC Casting, CYOA, Combat Nudge, Custom/Script Watchers)
+        activeCyoaSlots = null;
+        if (config.decisions?.enabled) {
+            const liveChat = getContext()?.chat || [];
+            const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+            const decRes = await decisions.runPreTurnPass({
+                recentText: getRecentText(4),
+                userText,
+                activeScripts: getActiveScripts(),
+                loreEntries: lorebook.getAllEntries(),
+                pinnedLoreIds: lorebook.getPinnedIds(),
+                keywordLoreIds: lorebook.getKeywordIds(),
+                combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+            });
+            if (decRes?.ok && !decRes.skipped) {
+                if (config.modules?.lorebookAgent && config.decisions?.tasks?.lorebookActivation?.enabled) {
+                    lorebook.setDecisionActiveIds(decRes.activatedLoreIds || []);
+                }
+                if (config.modules?.npcs && config.decisions?.tasks?.npcCasting?.enabled && Array.isArray(decRes.selectedCastNpcKeys) && decRes.selectedCastNpcKeys.length) {
+                    const world = store.getState('world') || {};
+                    const presentNames = Object.values(world?.cast || {})
+                        .filter(c => c && (c.presence === 'present' || c.presence === 'remote'))
+                        .map(c => c.name);
+                    store.recordUserEdit('npcs', {
+                        delta: {
+                            setCasting: {
+                                selected: decRes.selectedCastNpcKeys,
+                                seq: turnCounter,
+                                sceneSig: sceneSignature(world, presentNames),
+                                note: 'Decisions pre-turn cast',
+                                at: Date.now(),
+                            },
+                        },
+                        summary: `Decisions NPC casting (${decRes.selectedCastNpcKeys.length})`,
+                    });
+                }
+                if (decRes.selectedCyoaSlots?.length) {
+                    activeCyoaSlots = decRes.selectedCyoaSlots;
+                }
+                const preDirectives = [
+                    ...(decRes.combatPreTurnNudge ? [decRes.combatPreTurnNudge] : []),
+                    ...(decRes.customDirectives || []),
+                ];
+                if (preDirectives.length) {
+                    pendingDecisionDirectives = [...pendingDecisionDirectives, ...preDirectives];
+                }
+            }
+        } else if (config.modules?.lorebookAgent) {
+            lorebook.setDecisionActiveIds([]);
+        }
+
         // Phase 3: Run active Card Scripts pre-turn (!commands + EventPacks)
         if (config.modules?.scripting && type !== 'continue') {
             await runScriptsPreTurn(chat, type);
@@ -784,6 +916,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             pendingCombatOutcome,
             activeScripts: getActiveScripts(),
             pendingScriptEvents,
+            activeCyoaSlots,
+            pendingDecisionDirectives,
         });
 
         lastXray = composed.xray;
@@ -812,6 +946,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (!eventData.dryRun) {
             pendingCombatOutcome = null;
             pendingScriptEvents = [];
+            pendingDecisionDirectives = [];
             if (store.getState('economy')?.pendingPlayerActions?.length) {
                 store.recordUserEdit('economy', { delta: { consumePlayerActions: true }, summary: 'Consumed HUD actions' });
             }
@@ -853,16 +988,20 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             clerkArmed: clerkArmedForChat,
         });
 
-        if (config.workers?.autoRunClerk !== false && canAutoRun) {
+        const clerkRuns = config.workers?.autoRunClerk !== false && canAutoRun;
+        if (clerkRuns) {
             clerk.enqueueClerkTurn({
                 msgIndex: idx,
                 swipe: typeof msg.swipe_id === 'number' ? msg.swipe_id : 0,
                 reason: 'message_received',
             });
+        } else if (canAutoRun && config.decisions?.enabled) {
+            handlePostTurnDecisions({ latestAssistantText: String(msg.mes || '') }).catch(() => {});
         }
         if (canAutoRun) {
             turnCounter += 1;
-            if (config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
+            const decChronicleGate = Boolean(config.decisions?.enabled && config.decisions?.tasks?.lorebookChronicleGate?.enabled);
+            if (!decChronicleGate && config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
                 lorebook.runAgentPass(getRecentText(4)).catch(() => {});
             }
         }
@@ -929,6 +1068,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             replyTracker.reset();
             initializingScriptIds.clear();
             clerk.stopAll('Chat switched');
+            decisions.resetSessionState();
             invalidateChatCommitGuards();
             store.invalidateCache();
             store.stampAll();
@@ -939,6 +1079,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             lewdCooldownTurns = 0;
             lastXray = null;
             lastSentBondKeys = [];
+            activeCyoaSlots = null;
+            pendingDecisionDirectives = [];
             setTimeout(() => {
                 // Settings and scripts can belong to one character, so the tools on offer change with the chat.
                 syncNativeTools(runtimeApi);
@@ -971,6 +1113,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         modules,
         store,
         clerk,
+        decisions,
         lorebook,
         worldProg,
         casting,
@@ -981,6 +1124,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         companion,
         getConfig,
         getCharKey,
+        getRecentText,
         getLastXray: () => lastXray,
         computeDryRunXray,
         refreshAllUi: () => { syncNativeTools(runtimeApi); refreshAllUi(); },
@@ -1004,11 +1148,18 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 maxTokens: getConfig().workers?.maxTokens || 3000,
             });
         },
-        chooseAiTurnWithAgent: (opts = {}) => chooseAiTurnWithAgent({
-            ...opts,
-            profileId: getConfig().workers?.overrides?.combatAi || getConfig().workers?.defaultClerkProfileId || '',
-            maxTokens: getConfig().workers?.maxTokens || 2000,
-        }),
+        chooseAiTurnWithAgent: async (opts = {}) => {
+            const cfg = getConfig();
+            if (cfg.decisions?.enabled && cfg.decisions?.tasks?.combatAi?.enabled) {
+                const picked = await decisions.chooseCombatTurn(opts).catch(() => null);
+                if (picked) return picked;
+            }
+            return chooseAiTurnWithAgent({
+                ...opts,
+                profileId: cfg.workers?.overrides?.combatAi || cfg.workers?.defaultClerkProfileId || '',
+                maxTokens: cfg.workers?.maxTokens || 2000,
+            });
+        },
         narrateLewdBeat: (opts = {}) => narrateLewdBeat({
             ...opts,
             profileId: getConfig().workers?.overrides?.wizards || getConfig().workers?.defaultClerkProfileId || '',

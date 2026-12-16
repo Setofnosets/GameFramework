@@ -856,8 +856,8 @@ export const npcsModule = {
             presentNames: ctx.presentNames,
             limit,
             maxStubs,
-            // A manual "Recast now" counts even while the automatic director is off.
-            casting: (ctx.config?.npcs?.casting?.enabled || state?.casting?.manual) ? state?.casting : null,
+            // A manual "Recast now" or Decisions NPC Casting counts even while the LLM director is off.
+            casting: (ctx.config?.npcs?.casting?.enabled || (ctx.config?.decisions?.enabled && ctx.config?.decisions?.tasks?.npcCasting?.enabled) || state?.casting?.manual) ? state?.casting : null,
             score: (records) => selectRelevantNpcs(records, ctx.recentText, ctx.presentNames, Object.keys(records).length)
                 .map(x => ({ key: x.key, score: x.score })),
         });
