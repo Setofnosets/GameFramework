@@ -59,7 +59,7 @@ export function bindNpcLifePanel(root, runtime, key, rec, reopen, recordEdit) {
     panel.querySelector('.gf-life-run')?.addEventListener('click', async (e) => {
         const status = panel.querySelector('.gf-life-status');
         e.target.disabled = true;
-        e.target.textContent = 'Advancing…';
+        e.target.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Advancing…';
         try {
             const res = await runtime.offscreenLife?.maybeRun({ force: true });
             if (res?.ok) {

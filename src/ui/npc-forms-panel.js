@@ -101,7 +101,7 @@ export function bindNpcFormsPanel(root, runtime, key, rawRec, reopen) {
         const target = rec.forms.find(f => f.id === btn.dataset.form);
         const reason = await promptDialog(`What happened? (optional, helps the fit-to-story pass)`, '', { title: `Swap ${rec.name} → ${target?.label}`, confirmLabel: 'Swap' });
         if (reason === null) return;
-        btn.textContent = 'Swapping…';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Swapping…';
         const res = await swapNpcForm(runtime, key, btn.dataset.form, { reason });
         if (res.failed?.length) window.toastr?.warning?.(`Swapped as-is: ${res.failed[0].error}`, 'GameFramework');
     })));
@@ -136,7 +136,7 @@ export function bindNpcFormsPanel(root, runtime, key, rawRec, reopen) {
     });
 
     panel.querySelector('.gf-npcf-runfit')?.addEventListener('click', (e) => guard(e.target, async () => {
-        e.target.textContent = 'Fitting…';
+        e.target.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Fitting…';
         await runPendingFormFits(runtime, { keys: [key] });
     }));
 

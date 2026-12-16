@@ -455,7 +455,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         const btn = e.currentTarget;
         const label = btn.innerHTML;
         btn.disabled = true;
-        btn.textContent = 'Scanning...';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Scanning…';
         let res = null;
         try {
             res = await runtime.clerk?.scanStoryForNpcs?.({ depth: 12 });
