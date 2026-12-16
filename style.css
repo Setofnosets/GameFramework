@@ -85,7 +85,9 @@
     padding: 8px 10px; background: var(--gf-surface);
     border-bottom: 1px solid var(--gf-border); cursor: grab; user-select: none;
 }
-.gf-hud-title-wrap { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.gf-hud-title-wrap { display: flex; align-items: center; gap: 6px; overflow: hidden; min-width: 0; }
+.gf-hud-title-wrap .gf-bp-pill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 140px; }
+.gf-hud-title { white-space: nowrap; }
 .gf-hud-title { font-weight: 700; font-size: var(--gf-fs-lg); }
 .gf-bp-pill, .gf-badge {
     font-size: var(--gf-fs-xs); padding: 2px 6px; border-radius: var(--gf-radius-pill);
@@ -99,10 +101,13 @@
 .gf-icon-btn:hover { background: var(--gf-surface-2); color: var(--gf-text); }
 
 .gf-clerk-status {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 5px 10px; font-size: var(--gf-fs-sm); color: var(--gf-muted);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 2px 6px 2px 10px; min-height: 26px; font-size: var(--gf-fs-sm); color: var(--gf-muted);
     border-bottom: 1px solid var(--gf-border);
 }
+.gf-clerk-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-clerk-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; opacity: 0.8; }
+.gf-clerk-status .gf-icon-btn { padding: 2px 6px; }
 .gf-status-running { color: var(--gf-accent); }
 .gf-status-holding_send { color: var(--gf-warn); }
 .gf-status-error { color: var(--gf-danger); }
@@ -117,7 +122,7 @@
 }
 .gf-tab-btn.active { background: var(--gf-accent); color: #fff; font-weight: 600; }
 
-.gf-hud-content, .gf-pop-content { flex: 1; overflow-y: auto; padding: 8px 10px; }
+.gf-hud-content, .gf-pop-content { flex: 1; overflow-y: auto; padding: 8px 10px; container-type: inline-size; }
 .gf-card {
     background: var(--gf-surface); border: 1px solid var(--gf-border);
     border-radius: var(--gf-radius-md); padding: 8px 10px; margin-bottom: 8px;
@@ -696,3 +701,82 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 .gf-theme-dots i:nth-child(2) { background: var(--sw-warn); }
 .gf-theme-dots i:nth-child(3) { background: var(--sw-danger); }
 .gf-theme-name { font-size: var(--gf-fs-sm); font-weight: 600; padding: 0 2px 2px; }
+
+/* ── P3: layout & flow ─────────────────────────────────────────────────── */
+
+/* Edge fades on horizontally scrolling strips (src/ui/scroll-fade.js). */
+.gf-scroll-fade.gf-fade-end { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.gf-scroll-fade.gf-fade-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); }
+.gf-scroll-fade.gf-fade-start.gf-fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.gf-hud-tabs, .gf-present-strip { scroll-behavior: smooth; }
+
+/* World tab: compact cast rows. */
+.gf-cast-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--gf-space-2); }
+.gf-cast-row {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    background: var(--gf-surface); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-md);
+}
+.gf-cast-row .gf-cast-avatar, .gf-cast-row .gf-cast-avatar-img { width: 26px; height: 26px; font-size: var(--gf-fs-xs); }
+.gf-cast-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.gf-cast-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gf-cast-row-sub { font-size: var(--gf-fs-sm); color: var(--gf-muted); overflow-wrap: anywhere; }
+.gf-cast-row-sub .gf-muted { opacity: 0.8; }
+
+/* Empty states. */
+.gf-empty-hint { margin-top: 6px; font-style: normal; line-height: 1.45; }
+.gf-empty-state {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+    padding: 28px 16px; margin-top: var(--gf-space-2);
+    border: 1px dashed var(--gf-border); border-radius: var(--gf-radius-lg); color: var(--gf-text);
+}
+.gf-empty-icon { font-size: 22px; color: var(--gf-muted); opacity: 0.7; margin-bottom: 2px; }
+.gf-empty-state .gf-muted-sm { max-width: 380px; line-height: 1.45; }
+
+/* Segmented control (RPG sub-tabs). */
+.gf-segmented {
+    display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; margin-bottom: var(--gf-space-2);
+    background: var(--gf-surface-2); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-md);
+}
+.gf-seg-btn {
+    background: transparent; border: none; color: var(--gf-muted); cursor: pointer; white-space: nowrap;
+    padding: 4px 10px; border-radius: var(--gf-radius-sm); font-size: var(--gf-fs-sm);
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+.gf-seg-btn:hover { color: var(--gf-text); }
+.gf-seg-btn.active { background: var(--gf-accent); color: #fff; font-weight: 600; }
+
+/* Compact tool strip: icon + short label; labels drop out when the panel is narrow. */
+.gf-tool-strip { gap: 4px; }
+.gf-tool-strip .gf-btn-xs { padding: 3px 7px; }
+.gf-tool-system-name { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+@container (max-width: 360px) {
+    .gf-tool-strip .gf-tool-label { display: none; }
+    .gf-tool-strip .gf-btn-xs { min-width: 32px; min-height: 28px; }
+}
+
+/* NPC Bank editor. */
+.gf-npcbank-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: var(--gf-space-2); }
+.gf-npcbank-toolbar .gf-toolbar { margin-bottom: 0; }
+.gf-npc-ignore { margin: 0 0 var(--gf-space-2); }
+.gf-npc-ignore .gf-chips { margin: 4px 0 6px; }
+.gf-npc-ignore .gf-form-inline { margin: 4px 0 2px; }
+.gf-npc-ignore .gf-form-inline .gf-input { flex: 1; min-width: 0; max-width: 260px; }
+.gf-ignored-chip { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; }
+.gf-ignored-chip .gf-icon-btn { padding: 0 4px; font-size: var(--gf-fs-xs); }
+.gf-npcbank-list, .gf-npcbank-detail { max-height: 460px; overflow: auto; }
+
+/* Settings: labelled number fields instead of inputs inside sentences. */
+.gf-field-grid { margin-bottom: 6px; }
+.gf-field-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gf-field-help { font-size: var(--gf-fs-xs); color: var(--gf-muted); }
+
+/* Settings nav: long labels on desktop, short ones on phones. */
+.gf-nav-short { display: none; }
+@media (max-width: 700px) {
+    .gf-nav-long { display: none; }
+    .gf-nav-short { display: inline; }
+}
+@media (max-width: 600px) {
+    .gf-field-grid-3 { grid-template-columns: minmax(0, 1fr); }
+    .gf-npcbank-toolbar { flex-direction: column; align-items: stretch; }
+}

@@ -35,6 +35,7 @@ import { tipAttr } from './tooltip.js';
 import { normalizeRichEntry } from '../modules/rpg-sheet.js';
 import { computeActiveClassLoadout } from '../core/class-system/engine.js';
 import { isMobileLayout, onMobileLayoutChange } from './mobile.js';
+import { attachScrollFade, revealInStrip } from './scroll-fade.js';
 import { openPointAllocationModal, getSheetProgressionRules, unitUnspentPoints } from './point-allocation-modal.js';
 import { isProgressionActive } from '../core/rulesets/progression.js';
 
@@ -46,6 +47,15 @@ function esc(s) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+}
+
+function initialsOf(name) {
+    return String(name || '?')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map(w => w[0].toUpperCase())
+        .join('') || '?';
 }
 
 function makeDraggable(panelEl, handleEl, geomKey) {
@@ -197,6 +207,27 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const present = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'present');
             const remote = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'remote');
             const offscreen = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'offscreen');
+            const npcRecords = runtime.store.getState('npcs')?.records || {};
+            // One compact row per cast member: avatar, name + mood, outfit · position underneath,
+            // agenda / secret as small lines. Same data as before, less vertical space.
+            const castRow = (c) => {
+                const npcKey = whoIs(npcRecords, c.name, { nickname: true });
+                const portrait = npcKey ? npcRecords[npcKey]?.portrait : '';
+                const avatar = portrait
+                    ? `<img src="${esc(portrait)}" alt="" class="gf-cast-avatar-img" />`
+                    : `<span class="gf-cast-avatar" aria-hidden="true">${esc(initialsOf(c.name))}</span>`;
+                const sub = [c.outfit, c.position].filter(Boolean).map(esc).join(' · ');
+                return `
+                    <div class="gf-cast-row">
+                        ${avatar}
+                        <div class="gf-cast-row-main">
+                            <div class="gf-cast-row-head"><strong>${esc(c.name)}</strong>${c.mood ? ` <span class="gf-badge">${esc(c.mood)}</span>` : ''}</div>
+                            ${sub ? `<div class="gf-cast-row-sub">${sub}</div>` : ''}
+                            ${c.agenda ? `<div class="gf-cast-row-sub"><span class="gf-muted">Agenda:</span> ${esc(c.agenda)}</div>` : ''}
+                            ${c.secret ? `<div class="gf-cast-row-sub"><span class="gf-muted">Secret:</span> <span class="gf-secret" title="Hover to reveal">${esc(c.secret)}</span></div>` : ''}
+                        </div>
+                    </div>`;
+            };
 
             container.innerHTML = `
                 <div class="gf-toolbar"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit World State</button></div>
@@ -214,16 +245,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     ${w.pc?.carrying?.length ? `<div class="gf-kv"><span>Carrying</span><span>${esc(w.pc.carrying.join(', '))}</span></div>` : ''}
                 </div>
                 <div class="gf-section-label">Present (${present.length})</div>
-                ${present.length ? present.map(([, c]) => `
-                    <div class="gf-card">
-                        <div class="gf-card-title">${esc(c.name)} <span class="gf-badge">${esc(c.mood || 'Present')}</span></div>
-                        ${c.outfit ? `<div class="gf-kv"><span>Outfit</span><span>${esc(c.outfit)}</span></div>` : ''}
-                        ${c.position ? `<div class="gf-kv"><span>Position</span><span>${esc(c.position)}</span></div>` : ''}
-                        ${c.agenda ? `<div class="gf-kv"><span>Agenda</span><span>${esc(c.agenda)}</span></div>` : ''}
-                        ${c.secret ? `<div class="gf-kv"><span>Secret</span><span class="gf-secret" title="Hover to reveal">${esc(c.secret)}</span></div>` : ''}
-                    </div>
-                `).join('') : '<div class="gf-empty">No present NPCs tracked yet.</div>'}
-                ${remote.length ? `<div class="gf-section-label">Remote (${remote.length})</div>` + remote.map(([, c]) => `<div class="gf-card"><strong>${esc(c.name)}</strong> — ${esc(c.mood || 'Remote')}</div>`).join('') : ''}
+                ${present.length ? `<div class="gf-cast-list">${present.map(([, c]) => castRow(c)).join('')}</div>` : '<div class="gf-empty">No present NPCs tracked yet.</div>'}
+                ${remote.length ? `<div class="gf-section-label">Remote (${remote.length})</div><div class="gf-cast-list">${remote.map(([, c]) => castRow(c)).join('')}</div>` : ''}
                 ${offscreen.length ? `<div class="gf-section-label">Offscreen (${offscreen.length})</div><div class="gf-chips">${offscreen.map(([, c]) => `<span class="gf-chip">${esc(c.name)}</span>`).join('')}</div>` : ''}
                 ${w.threads?.length ? `<div class="gf-section-label">Threads</div><ul class="gf-list">${w.threads.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
                 ${w.seeds?.length ? `<div class="gf-section-label">Seeds</div><ul class="gf-list">${w.seeds.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
@@ -294,7 +317,16 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             if (!records.length) {
                 const empty = document.createElement('div');
                 empty.className = 'gf-empty';
-                empty.textContent = 'No NPCs registered yet.';
+                // The scene cast (World / Scene Cast bar) and the NPC Bank are separate lists, so an empty
+                // bank while people are on screen looks broken. Say what the bank is and how to fill it.
+                const castNames = Object.values(runtime.store.getState('world')?.cast || {})
+                    .filter(c => c.presence !== 'offscreen').map(c => c.name).filter(Boolean);
+                if (castNames.length) {
+                    const shown = castNames.slice(0, 3).join(', ') + (castNames.length > 3 ? ` +${castNames.length - 3}` : '');
+                    empty.innerHTML = `No NPC dossiers yet.<div class="gf-muted-sm gf-empty-hint">${esc(shown)} ${castNames.length === 1 ? 'is' : 'are'} in the scene, but the NPC Bank keeps full dossiers separately. Open the NPC Bank Editor and use <strong>Scan Story</strong> to add them.</div>`;
+                } else {
+                    empty.textContent = 'No NPCs registered yet.';
+                }
                 container.appendChild(empty);
                 return container;
             }
@@ -498,18 +530,18 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const pcUnspent = progOn ? unitUnspentPoints(runtime, pc) : 0;
 
             container.innerHTML = `
-                <div class="gf-subtabs">
-                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'sheet' ? 'gf-btn-primary' : ''}" data-rst="sheet">Sheet</button>
-                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'abilities' ? 'gf-btn-primary' : ''}" data-rst="abilities">Abilities & Spells</button>
-                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'party' ? 'gf-btn-primary' : ''}" data-rst="party">Party (${party.length})</button>
-                    <button type="button" class="gf-btn-xs ${rpgSubTab === 'quests' ? 'gf-btn-primary' : ''}" data-rst="quests">Quests (${quests.length})</button>
+                <div class="gf-subtabs gf-segmented" role="tablist">
+                    <button type="button" role="tab" aria-selected="${rpgSubTab === 'sheet'}" class="gf-seg-btn ${rpgSubTab === 'sheet' ? 'active' : ''}" data-rst="sheet">Sheet</button>
+                    <button type="button" role="tab" aria-selected="${rpgSubTab === 'abilities'}" class="gf-seg-btn ${rpgSubTab === 'abilities' ? 'active' : ''}" data-rst="abilities">Abilities</button>
+                    <button type="button" role="tab" aria-selected="${rpgSubTab === 'party'}" class="gf-seg-btn ${rpgSubTab === 'party' ? 'active' : ''}" data-rst="party">Party (${party.length})</button>
+                    <button type="button" role="tab" aria-selected="${rpgSubTab === 'quests'}" class="gf-seg-btn ${rpgSubTab === 'quests' ? 'active' : ''}" data-rst="quests">Quests (${quests.length})</button>
                 </div>
-                <div class="gf-chips">
-                    <button type="button" class="gf-btn-xs gf-open-sheet-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Sheet</button>
-                    <button type="button" class="gf-btn-xs gf-open-char-creator"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Character Creator</button>
-                    <button type="button" class="gf-btn-xs gf-open-char-lib-rpg"><i class="fa-solid fa-book" aria-hidden="true"></i> Character Library</button>
-                    <button type="button" class="gf-btn-xs gf-open-skill-codex"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Skill Codex</button>
-                    <button type="button" class="gf-btn-xs gf-open-ruleset-ed"><i class="fa-solid fa-gear" aria-hidden="true"></i> Customize System (${esc(schema.name)})</button>
+                <div class="gf-toolbar gf-tool-strip">
+                    <button type="button" class="gf-btn-xs gf-open-sheet-ed" title="Edit Sheet" aria-label="Edit Sheet"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="gf-tool-label"> Edit</span></button>
+                    <button type="button" class="gf-btn-xs gf-open-char-creator" title="Character Creator" aria-label="Character Creator"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="gf-tool-label"> Creator</span></button>
+                    <button type="button" class="gf-btn-xs gf-open-char-lib-rpg" title="Character Library" aria-label="Character Library"><i class="fa-solid fa-book" aria-hidden="true"></i><span class="gf-tool-label"> Library</span></button>
+                    <button type="button" class="gf-btn-xs gf-open-skill-codex" title="Skill Codex" aria-label="Skill Codex"><i class="fa-solid fa-bolt" aria-hidden="true"></i><span class="gf-tool-label"> Skills</span></button>
+                    <button type="button" class="gf-btn-xs gf-open-ruleset-ed gf-tool-system" title="Customize System (${esc(schema.name)})" aria-label="Customize System"><i class="fa-solid fa-gear" aria-hidden="true"></i><span class="gf-tool-label gf-tool-system-name"> ${esc(schema.name)}</span></button>
                 </div>
                 <div class="gf-rpg-subbody"></div>
             `;
@@ -999,8 +1031,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         const st = clerkStatus;
         el.className = `gf-clerk-status gf-status-${st.state || 'idle'}`;
         el.innerHTML = `
-            <span>${st.state === 'running' ? '● Clerk running…' : st.state === 'holding_send' ? '● Holding send…' : st.state === 'error' ? `⚠ ${esc(st.message)}` : '● Clerk idle'}</span>
-            ${st.state === 'running' || st.state === 'holding_send' ? '<button type="button" class="gf-btn-xs gf-clerk-stop">Stop</button>' : '<button type="button" class="gf-btn-xs gf-clerk-reread" title="Re-read latest reply"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Read</button>'}
+            <span class="gf-clerk-text" title="${st.state === 'error' ? esc(st.message) : ''}"><span class="gf-clerk-dot" aria-hidden="true"></span>${st.state === 'running' ? 'Clerk running…' : st.state === 'holding_send' ? 'Holding send…' : st.state === 'error' ? `<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ${esc(st.message)}` : 'Clerk idle'}</span>
+            ${st.state === 'running' || st.state === 'holding_send' ? '<button type="button" class="gf-btn-xs gf-clerk-stop">Stop</button>' : '<button type="button" class="gf-icon-btn gf-clerk-reread" title="Re-read latest reply" aria-label="Re-read latest reply"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>'}
         `;
         el.querySelector('.gf-clerk-stop')?.addEventListener('click', () => runtime.clerk.stopAll('Stopped by user'));
         el.querySelector('.gf-clerk-reread')?.addEventListener('click', () => {
@@ -1206,7 +1238,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
 
         const bp = BLUEPRINTS[cfg.blueprintId] || BLUEPRINTS.lite_rp;
         const bpEl = hudEl.querySelector('.gf-bp-pill');
-        if (bpEl) bpEl.textContent = bp.name;
+        if (bpEl) { bpEl.textContent = bp.name; bpEl.title = bp.name; }
 
         const tabOrder = [
             ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'npcs', 'customTrackers', 'chatter']
@@ -1233,6 +1265,9 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             });
             tabsEl.appendChild(btn);
         }
+
+        attachScrollFade(tabsEl, { observe: true });
+        revealInStrip(tabsEl, tabsEl.querySelector('.gf-tab-btn.active'));
 
         const contentEl = hudEl.querySelector('.gf-hud-content');
         contentEl.innerHTML = '';

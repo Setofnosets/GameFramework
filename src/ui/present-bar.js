@@ -7,6 +7,7 @@
 import { name1, getContext } from '../host/st.js';
 import { whoIs } from '../core/entities/names.js';
 import { loadUiGeometry, saveUiGeometry } from '../host/storage.js';
+import { attachScrollFade } from './scroll-fade.js';
 
 function initialsOf(name) {
     return String(name || '?')
@@ -111,6 +112,7 @@ export function createPresentBarController(runtime, { onSelectNpc } = {}) {
         }
 
         el.appendChild(strip);
+        requestAnimationFrame(() => attachScrollFade(strip));
     }
 
     return { mount, render };

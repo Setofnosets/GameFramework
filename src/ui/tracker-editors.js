@@ -340,6 +340,9 @@ export function openNotebookEditor(runtime) {
     });
 }
 
+// Remembers whether the "Ignored names" section was open, since the editor re-renders after each change.
+let npcIgnoreOpen = false;
+
 export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     const state = runtime.store.getState('npcs') || { records: {}, ignoredNames: [] };
     const entries = Object.entries(state.records || {});
@@ -397,29 +400,43 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         ` : ''}
     ` : '<div class="gf-muted">Select or scan an NPC to edit.</div>';
 
-    const ignoredHtml = (state.ignoredNames || []).map(n => `
-        <span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid rgba(255,255,255,0.2);border-radius:4px;margin:2px;">
-            ${esc(n)} <button type="button" class="gf-btn gf-npc-unignore" data-name="${esc(n)}" style="padding:0 4px;"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-        </span>
+    const ignoredNames = state.ignoredNames || [];
+    const ignoredHtml = ignoredNames.map(n => `
+        <span class="gf-chip gf-ignored-chip">${esc(n)} <button type="button" class="gf-icon-btn gf-npc-unignore" data-name="${esc(n)}" title="Stop ignoring ${esc(n)}" aria-label="Stop ignoring ${esc(n)}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>
     `).join('');
 
     const html = `
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-            <button type="button" id="gf-npc-scan" class="gf-btn"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Scan Story</button>
-            <button type="button" id="gf-npc-global-lib" class="gf-btn"><i class="fa-solid fa-book" aria-hidden="true"></i> Global Library</button>
-            <button type="button" id="gf-npc-import-st" class="gf-btn gf-btn-primary" title="Pick one of your saved SillyTavern character cards"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import from SillyTavern</button>
-            <button type="button" id="gf-npc-import" class="gf-btn" title="Card (.png/.json), NPC backup, or .gfchar/.mnpc file"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Import File</button>
-            <button type="button" id="gf-npc-export" class="gf-btn" title="Download this chat's NPC Bank as a backup file"><i class="fa-solid fa-download" aria-hidden="true"></i> Export File</button>
+        <div class="gf-npcbank-toolbar">
+            <div class="gf-toolbar gf-npcbank-main">
+                <button type="button" id="gf-npc-scan" class="gf-btn gf-btn-primary" title="Find characters in the recent story and add or update their dossiers"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Scan Story</button>
+                <button type="button" id="gf-npc-import-st" class="gf-btn" title="Pick one of your saved SillyTavern character cards"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import from SillyTavern</button>
+                <button type="button" id="gf-npc-global-lib" class="gf-btn"><i class="fa-solid fa-book" aria-hidden="true"></i> Global Library</button>
+            </div>
+            <div class="gf-toolbar gf-npcbank-files">
+                <button type="button" id="gf-npc-import" class="gf-btn-xs" title="Card (.png/.json), NPC backup, or .gfchar/.mnpc file"><i class="fa-solid fa-upload" aria-hidden="true"></i> Import file</button>
+                <button type="button" id="gf-npc-export" class="gf-btn-xs" title="Download this chat's NPC Bank as a backup file"><i class="fa-solid fa-download" aria-hidden="true"></i> Export backup</button>
+            </div>
             <input id="gf-npc-import-file" type="file" accept=".json,.png,application/json,image/png" style="display:none;">
-            <input id="gf-npc-ignore-input" class="gf-input" placeholder="Ignore name..." style="width:140px;">
-            <button type="button" id="gf-npc-ignore-add" class="gf-btn">+ Ignore</button>
         </div>
-        ${ignoredHtml ? `<div style="margin-bottom:8px;"><small>Ignored:</small> ${ignoredHtml}</div>` : ''}
+        <details class="gf-details gf-npc-ignore" ${npcIgnoreOpen ? 'open' : ''}>
+            <summary>Ignored names (${ignoredNames.length}) <span class="gf-muted-sm">· the scanner skips these</span></summary>
+            ${ignoredHtml ? `<div class="gf-chips">${ignoredHtml}</div>` : ''}
+            <div class="gf-form-inline">
+                <input id="gf-npc-ignore-input" class="gf-input" placeholder="Name to ignore…">
+                <button type="button" id="gf-npc-ignore-add" class="gf-btn-xs"><i class="fa-solid fa-plus" aria-hidden="true"></i> Ignore</button>
+            </div>
+        </details>
         ${entries.length ? contextPreviewHtml(runtime, { open: ctxOpen }) : ''}
+        ${entries.length ? `
         <div class="gf-grid-side" style="gap:12px;">
-            <div style="max-height:460px;overflow:auto;">${listHtml || '<div class="gf-muted">No NPCs yet.</div>'}</div>
-            <div style="max-height:460px;overflow:auto;">${formHtml}</div>
-        </div>
+            <div class="gf-npcbank-list">${listHtml}</div>
+            <div class="gf-npcbank-detail">${formHtml}</div>
+        </div>` : `
+        <div class="gf-empty-state">
+            <i class="fa-solid fa-users gf-empty-icon" aria-hidden="true"></i>
+            <strong>No NPCs in this chat's bank yet</strong>
+            <span class="gf-muted-sm">Use <strong>Scan Story</strong> to pick up the characters already in your chat, or import a character card.</span>
+        </div>`}
     `;
 
     const { backdrop } = openModal('gf-npc-bank-modal', 'NPC Bank Editor', html, { maxWidth: '880px' });
@@ -436,7 +453,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     });
     backdrop.querySelector('#gf-npc-scan')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
-        const label = btn.textContent;
+        const label = btn.innerHTML;
         btn.disabled = true;
         btn.textContent = 'Scanning...';
         let res = null;
@@ -446,7 +463,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
             res = { ok: false, message: String(err?.message || err) };
         } finally {
             btn.disabled = false;
-            btn.textContent = label;
+            btn.innerHTML = label;
         }
         if (res?.ok) {
             window.toastr?.[res.created ? 'success' : 'info']?.(res.message, 'GameFramework');
@@ -518,6 +535,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         });
     });
 
+    backdrop.querySelector('.gf-npc-ignore')?.addEventListener('toggle', (e) => { npcIgnoreOpen = e.currentTarget.open; });
     backdrop.querySelector('#gf-npc-ignore-add')?.addEventListener('click', () => {
         const name = backdrop.querySelector('#gf-npc-ignore-input')?.value?.trim();
         if (!name) return;

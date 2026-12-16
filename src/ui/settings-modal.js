@@ -31,22 +31,23 @@ import {
     clearAllUiGeometry,
 } from '../host/storage.js';
 import { THEMES } from './themes.js';
+import { attachScrollFade, revealInStrip } from './scroll-fade.js';
 import { openTabResetDialog } from './tab-reset-dialog.js';
 import { cardSectionsSettingsHtml, bindCardSectionsSettings, mutateCardSectionsConfig } from './card-sections-settings.js';
 import { alertDialog } from './dialogs.js';
 
 const TABS = [
-    { id: 'blueprints', label: 'Blueprints & Modules' },
-    { id: 'workers', label: 'Workers & Connections' },
-    { id: 'trackers', label: 'Trackers & World' },
-    { id: 'npcs', label: 'NPC Registry' },
-    { id: 'writing', label: 'Writing & Rules' },
-    { id: 'cyoa', label: 'CYOA' },
-    { id: 'rpgCombat', label: 'RPG, Classes & Combat' },
-    { id: 'scripts', label: 'Scripts & MVU' },
-    { id: 'mapsVisuals', label: 'Maps & Visuals' },
-    { id: 'xray', label: 'Prompt & Token X-Ray' },
-    { id: 'appearance', label: 'Appearance & Themes' },
+    { id: 'blueprints', label: 'Blueprints & Modules', short: 'Blueprints' },
+    { id: 'workers', label: 'Workers & Connections', short: 'Workers' },
+    { id: 'trackers', label: 'Trackers & World', short: 'Trackers' },
+    { id: 'npcs', label: 'NPC Registry', short: 'NPCs' },
+    { id: 'writing', label: 'Writing & Rules', short: 'Writing' },
+    { id: 'cyoa', label: 'CYOA', short: 'CYOA' },
+    { id: 'rpgCombat', label: 'RPG, Classes & Combat', short: 'RPG & Combat' },
+    { id: 'scripts', label: 'Scripts & MVU', short: 'Scripts' },
+    { id: 'mapsVisuals', label: 'Maps & Visuals', short: 'Maps' },
+    { id: 'xray', label: 'Prompt & Token X-Ray', short: 'X-Ray' },
+    { id: 'appearance', label: 'Appearance & Themes', short: 'Appearance' },
 ];
 
 function esc(s) {
@@ -323,16 +324,31 @@ export function createSettingsModalController(runtime) {
                 </div>
                 <div class="gf-section-label">Casting Director (AI picks who gets the free full slots)</div>
                 <label class="gf-toggle-row"><input id="gf-cast-on" type="checkbox" ${cfg.npcs?.casting?.enabled ? 'checked' : ''}> <span>Enable the casting director (uses the "Casting Director" worker profile)</span></label>
-                <div class="gf-form-inline">
-                    <label>Every <input id="gf-cast-every" type="number" class="gf-input" min="0" max="50" style="width:70px;" value="${cfg.npcs?.casting?.everyTurns ?? 4}" /> turns (0 = never on a timer)</label>
-                    <label class="gf-toggle-row"><input id="gf-cast-scene" type="checkbox" ${cfg.npcs?.casting?.onSceneChange !== false ? 'checked' : ''}> <span>…and when the location or on-screen cast changes</span></label>
+                <div class="gf-form-grid gf-field-grid">
+                    <div class="gf-form-row">
+                        <label for="gf-cast-every">Recast every N turns</label>
+                        <input id="gf-cast-every" type="number" class="gf-input" min="0" max="50" value="${cfg.npcs?.casting?.everyTurns ?? 4}" />
+                        <span class="gf-field-help">0 = never on a timer</span>
+                    </div>
                 </div>
+                <label class="gf-toggle-row"><input id="gf-cast-scene" type="checkbox" ${cfg.npcs?.casting?.onSceneChange !== false ? 'checked' : ''}> <span>Also recast when the location or on-screen cast changes</span></label>
                 <div class="gf-section-label">Off-screen Life (NPCs with "Lives off-screen" on)</div>
                 <label class="gf-toggle-row"><input id="gf-life-on" type="checkbox" ${cfg.npcs?.life?.enabled ? 'checked' : ''}> <span>Advance NPCs automatically while they're away (uses the "Off-screen Life" worker profile)</span></label>
-                <div class="gf-form-inline">
-                    <label>Every <input id="gf-life-turns" type="number" class="gf-input" min="0" max="200" style="width:70px;" value="${cfg.npcs?.life?.everyTurns ?? 10}" /> turns</label>
-                    <label>or <input id="gf-life-hours" type="number" class="gf-input" min="0" max="720" style="width:70px;" value="${cfg.npcs?.life?.everyHours ?? 12}" /> in-world hours (first wins; 0 = ignore)</label>
-                    <label>Up to <input id="gf-life-batch" type="number" class="gf-input" min="1" max="12" style="width:60px;" value="${cfg.npcs?.life?.batchSize ?? 4}" /> NPCs per tick</label>
+                <div class="gf-form-grid gf-field-grid gf-field-grid-3">
+                    <div class="gf-form-row">
+                        <label for="gf-life-turns">Every N turns</label>
+                        <input id="gf-life-turns" type="number" class="gf-input" min="0" max="200" value="${cfg.npcs?.life?.everyTurns ?? 10}" />
+                        <span class="gf-field-help">0 = ignore</span>
+                    </div>
+                    <div class="gf-form-row">
+                        <label for="gf-life-hours">Or every N in-world hours</label>
+                        <input id="gf-life-hours" type="number" class="gf-input" min="0" max="720" value="${cfg.npcs?.life?.everyHours ?? 12}" />
+                        <span class="gf-field-help">Whichever comes first · 0 = ignore</span>
+                    </div>
+                    <div class="gf-form-row">
+                        <label for="gf-life-batch">NPCs per tick (max)</label>
+                        <input id="gf-life-batch" type="number" class="gf-input" min="1" max="12" value="${cfg.npcs?.life?.batchSize ?? 4}" />
+                    </div>
                 </div>
                 ${cardSectionsSettingsHtml(cfg)}
                 <div class="gf-section-label">Quick Add NPC (${npcs.length} registered)</div>
@@ -838,7 +854,7 @@ export function createSettingsModalController(runtime) {
                 </div>
                 <div class="gf-settings-shell">
                     <div class="gf-settings-nav">
-                        ${TABS.map(t => `<button type="button" class="gf-nav-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}">${esc(t.label)}</button>`).join('')}
+                        ${TABS.map(t => `<button type="button" class="gf-nav-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}" title="${esc(t.label)}"><span class="gf-nav-long">${esc(t.label)}</span><span class="gf-nav-short">${esc(t.short || t.label)}</span></button>`).join('')}
                     </div>
                     <div class="gf-settings-body"></div>
                 </div>
@@ -887,11 +903,13 @@ export function createSettingsModalController(runtime) {
             btn.addEventListener('click', () => {
                 activeTab = btn.dataset.tab;
                 backdropEl.querySelectorAll('.gf-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+                revealInStrip(backdropEl.querySelector('.gf-settings-nav'), btn);
                 renderTabBody();
             });
         });
 
         document.body.appendChild(backdropEl);
+        attachScrollFade(backdropEl.querySelector('.gf-settings-nav'), { observe: true });
         renderTabBody();
     }
 
