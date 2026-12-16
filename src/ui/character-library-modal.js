@@ -26,6 +26,7 @@ import {
     adaptLibraryNpcWithAi,
     commitCharacterDraftToRuntime,
 } from '../host/character-creator.js';
+import { confirmDialog } from './dialogs.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -36,14 +37,14 @@ function createShell(id, title, maxWidth = '780px') {
     const overlay = document.createElement('div');
     overlay.id = id;
     overlay.className = 'gf-modal-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.style.zIndex = '10000';
     const dialog = document.createElement('div');
-    dialog.className = 'gf-modal-dialog gf-card';
-    dialog.style.cssText = `width:min(${maxWidth},96vw);max-height:90vh;overflow:auto;padding:14px;border-radius:10px;background:#161925;color:#eef2ff;border:1px solid rgba(255,255,255,0.14);`;
+    dialog.className = 'gf-modal-dialog';
+    dialog.style.setProperty('--gf-dialog-w', maxWidth);
     dialog.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <strong style="font-size:15px;">${esc(title)}</strong>
-            <button type="button" class="gf-btn-xs gf-modal-close">✕</button>
+        <div class="gf-modal-header">
+            <strong>${esc(title)}</strong>
+            <button type="button" class="gf-icon-btn gf-modal-close" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="gf-modal-body"></div>
     `;
@@ -59,7 +60,7 @@ export function openSaveToLibraryDialog(runtime, candidateRecord, { hasBuildSnap
     const existing = candidateRecord?.id
         ? listLibraryCharacters().find(c => c.id === candidateRecord.id)
         : findLibraryCharacter(candidateRecord?.name);
-    const { body, close } = createShell('gf-save-lib-modal', `📚 Save "${candidateRecord?.name || 'Character'}" to Library`, '460px');
+    const { body, close } = createShell('gf-save-lib-modal', `Save "${candidateRecord?.name || 'Character'}" to Library`, '460px');
 
     body.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:8px;">
@@ -76,7 +77,7 @@ export function openSaveToLibraryDialog(runtime, candidateRecord, { hasBuildSnap
             ` : ''}
             <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
                 <button type="button" class="gf-btn gf-sl-cancel">Cancel</button>
-                <button type="button" class="gf-btn gf-btn-primary gf-sl-confirm">📚 Save to Library</button>
+                <button type="button" class="gf-btn gf-btn-primary gf-sl-confirm"><i class="fa-solid fa-book" aria-hidden="true"></i> Save to Library</button>
             </div>
         </div>
     `;
@@ -100,7 +101,7 @@ export function openSaveToLibraryDialog(runtime, candidateRecord, { hasBuildSnap
 }
 
 export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null } = {}) {
-    const { body, close } = createShell('gf-char-library-modal', '📚 Global Character Library', '860px');
+    const { body, close } = createShell('gf-char-library-modal', 'Global Character Library', '860px');
     let query = '';
     let editingId = null;
     let partyDraft = null;
@@ -117,14 +118,14 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
                 <input id="gf-lib-search" class="gf-input" placeholder="🔍 Search name, species, role, tag..." value="${esc(query)}" style="flex:1;min-width:180px;" />
                 <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-new">+ New Character</button>
-                <button type="button" class="gf-btn-xs gf-lib-import">⬆ Import (.gfchar / .mnpc)</button>
-                <button type="button" class="gf-btn-xs gf-lib-export-all" ${all.length ? '' : 'disabled'}>⬇ Export Pack</button>
+                <button type="button" class="gf-btn-xs gf-lib-import"><i class="fa-solid fa-upload" aria-hidden="true"></i> Import (.gfchar / .mnpc)</button>
+                <button type="button" class="gf-btn-xs gf-lib-export-all" ${all.length ? '' : 'disabled'}><i class="fa-solid fa-download" aria-hidden="true"></i> Export Pack</button>
             </div>
             ${statusMsg ? `<div class="gf-muted-sm" style="margin-bottom:6px;color:var(--gf-accent,#7c8cff);">${esc(statusMsg)}</div>` : ''}
 
             ${partyDraft ? `
                 <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-bottom:10px;">
-                    <div class="gf-card-title"><strong>🛡 Preview Party Member: ${esc(partyDraft.name)}</strong><button type="button" class="gf-btn-xs gf-lib-party-cancel">Cancel</button></div>
+                    <div class="gf-card-title"><strong><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Preview Party Member: ${esc(partyDraft.name)}</strong><button type="button" class="gf-btn-xs gf-lib-party-cancel">Cancel</button></div>
                     <div class="gf-grid-3" style="gap:6px;margin-top:6px;">
                         <label>Name<input id="gf-lp-name" class="gf-input" value="${esc(partyDraft.name)}" /></label>
                         <label>Species<input id="gf-lp-species" class="gf-input" value="${esc(partyDraft.species || '')}" /></label>
@@ -141,7 +142,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
 
             ${editing ? `
                 <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-bottom:10px;">
-                    <div class="gf-card-title"><strong>✎ Editing: ${esc(editing.name)}</strong><button type="button" class="gf-btn-xs gf-lib-ed-cancel">Cancel</button></div>
+                    <div class="gf-card-title"><strong><i class="fa-solid fa-pen" aria-hidden="true"></i> Editing: ${esc(editing.name)}</strong><button type="button" class="gf-btn-xs gf-lib-ed-cancel">Cancel</button></div>
                     <div class="gf-grid-2" style="gap:6px;margin-top:6px;">
                         <label>Name<input id="gf-le-name" class="gf-input" value="${esc(editing.name)}" /></label>
                         <label>Species / Race<input id="gf-le-species" class="gf-input" value="${esc(editing.species || '')}" /></label>
@@ -178,12 +179,12 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                             <div class="gf-chips" style="margin:0;">
                                 <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-pc" data-id="${esc(c.id)}">▶ Open in Creator (PC)</button>
                                 <button type="button" class="gf-btn-xs gf-lib-party-asis" data-id="${esc(c.id)}">+ Party (As-Is)</button>
-                                <button type="button" class="gf-btn-xs gf-lib-party-ai" data-id="${esc(c.id)}">🤖 Party (Fit Story)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-party-ai" data-id="${esc(c.id)}"><i class="fa-solid fa-robot" aria-hidden="true"></i> Party (Fit Story)</button>
                                 <button type="button" class="gf-btn-xs gf-lib-npc-asis" data-id="${esc(c.id)}">+ NPC (As-Is)</button>
-                                <button type="button" class="gf-btn-xs gf-lib-npc-ai" data-id="${esc(c.id)}">🤖 NPC (Fit Story)</button>
-                                <button type="button" class="gf-btn-xs gf-lib-edit" data-id="${esc(c.id)}">✎ Edit</button>
-                                <button type="button" class="gf-btn-xs gf-lib-exp" data-id="${esc(c.id)}">⬇ Export</button>
-                                <button type="button" class="gf-btn-xs gf-lib-del" data-id="${esc(c.id)}">🗑</button>
+                                <button type="button" class="gf-btn-xs gf-lib-npc-ai" data-id="${esc(c.id)}"><i class="fa-solid fa-robot" aria-hidden="true"></i> NPC (Fit Story)</button>
+                                <button type="button" class="gf-btn-xs gf-lib-edit" data-id="${esc(c.id)}"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+                                <button type="button" class="gf-btn-xs gf-lib-exp" data-id="${esc(c.id)}"><i class="fa-solid fa-download" aria-hidden="true"></i> Export</button>
+                                <button type="button" class="gf-btn-xs gf-lib-del" data-id="${esc(c.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                             </div>
                         </div>
                     </div>
@@ -349,10 +350,10 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             statusMsg = 'Exported .gfchar.json package.';
             render();
         }));
-        body.querySelectorAll('.gf-lib-del').forEach(b => b.addEventListener('click', () => {
+        body.querySelectorAll('.gf-lib-del').forEach(b => b.addEventListener('click', async () => {
             const rec = getById(b.dataset.id);
             if (!rec) return;
-            if (typeof window !== 'undefined' && !window.confirm(`Delete "${rec.name}" from Global Library?`)) return;
+            if (!(await confirmDialog(`Delete "${rec.name}" from Global Library?`, { title: 'Delete character?', confirmLabel: 'Delete', danger: true }))) return;
             deleteLibraryCharacter(rec.id);
             if (editingId === rec.id) editingId = null;
             statusMsg = `Deleted "${rec.name}".`;

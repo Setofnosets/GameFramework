@@ -28,7 +28,7 @@ function showUndoToast(text, onUndo) {
     el.className = 'gf-toast gf-toast-success gf-toast-action';
     el.innerHTML = `<span>${esc(text)}</span>
         <span><button type="button" class="gf-btn-xs gf-undo">Undo</button>
-        <button type="button" class="gf-icon-btn gf-dismiss" title="Dismiss">✕</button></span>`;
+        <button type="button" class="gf-icon-btn gf-dismiss" title="Dismiss"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
     el.querySelector('.gf-dismiss').addEventListener('click', () => el.remove());
     el.querySelector('.gf-undo').addEventListener('click', () => { el.remove(); onUndo(); });
     stack.appendChild(el);
@@ -89,7 +89,7 @@ export function openTabResetDialog({ runtime, tabs, from = 'defaults', onChanged
         <div class="gf-modal gf-modal-sm">
             <div class="gf-modal-header">
                 <strong>${copying ? `Copy ${esc(name)} from Global` : `Restore ${esc(name)} to defaults`}</strong>
-                <button type="button" class="gf-icon-btn gf-close">✕</button>
+                <button type="button" class="gf-icon-btn gf-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div class="gf-modal-body">
                 ${scopeHtml}
@@ -122,13 +122,19 @@ export function openTabResetDialog({ runtime, tabs, from = 'defaults', onChanged
         rulesetCb.disabled = contentCb.checked;
     });
     modal.querySelectorAll('.gf-close').forEach(b => b.addEventListener('click', () => modal.remove()));
-    modal.querySelector('.gf-apply').addEventListener('click', () => {
+    modal.querySelector('.gf-apply').addEventListener('click', async (e) => {
         const opts = {
             from,
             replaceContent: Boolean(contentCb?.checked),
             switchRuleset: Boolean(rulesetCb?.checked),
         };
-        if (opts.switchRuleset && !confirmProgressionSystemSwitch(runtime, ruleset.to)) return;
+        if (opts.switchRuleset) {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            const ok = await confirmProgressionSystemSwitch(runtime, ruleset.to);
+            btn.disabled = false;
+            if (!ok || !modal.isConnected) return;
+        }
         modal.remove();
         const undo = applyReset(runtime, tabIds, charKey, opts);
         onChanged?.();

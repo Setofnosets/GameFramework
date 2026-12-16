@@ -221,7 +221,7 @@ export function renderLewdCombatModal({
                         <h3>Intimate Contest — Round ${board.round} (${esc(board.mode)})</h3>
                     </div>
                     <div class="gf-lewd-header-actions">
-                        <button type="button" class="gf-btn gf-btn-danger gf-safeword-btn" data-action="safeword">🛑 Safe Word / Stop</button>
+                        <button type="button" class="gf-btn gf-btn-danger gf-safeword-btn" data-action="safeword"><i class="fa-solid fa-hand" aria-hidden="true"></i> Safe Word / Stop</button>
                     </div>
                 </div>
 

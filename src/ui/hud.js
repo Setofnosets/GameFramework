@@ -199,7 +199,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const offscreen = Object.entries(w.cast || {}).filter(([, c]) => c.presence === 'offscreen');
 
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed">✎ Edit World State</button></div>
+                <div class="gf-toolbar"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-world-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit World State</button></div>
                 <div class="gf-card">
                     <div class="gf-kv"><span>Time</span><strong>${esc(w.time || 'Not set')}</strong></div>
                     <div class="gf-kv"><span>Location</span><strong>${esc(w.location || 'Not set')}</strong></div>
@@ -236,7 +236,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         if (moduleId === 'bonds') {
             const fields = resolveBondFields(cfg.bonds);
             const chars = Object.entries(state?.characters || {});
-            const bondBar = `<div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-bonds-ed">✎ Edit Bonds</button></div>`;
+            const bondBar = `<div class="gf-toolbar"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-bonds-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Bonds</button></div>`;
             if (!chars.length) {
                 container.innerHTML = `${bondBar}<div class="gf-empty">No bonds tracked yet.</div>`;
                 container.querySelector('.gf-open-bonds-ed').addEventListener('click', () => openBondsEditor(runtime));
@@ -264,7 +264,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
 
         if (moduleId === 'notebook') {
             const truths = state?.truths || [];
-            const headerBar = `<div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-nb-ed">✎ Edit Notebook</button></div>`;
+            const headerBar = `<div class="gf-toolbar"><button type="button" class="gf-btn-xs gf-btn-primary gf-open-nb-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Notebook</button></div>`;
             if (!truths.length) {
                 container.innerHTML = `${headerBar}<div class="gf-empty">No hidden truths in Author's Notebook yet.</div>`;
                 container.querySelector('.gf-open-nb-ed').addEventListener('click', () => openNotebookEditor(runtime));
@@ -286,8 +286,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         if (moduleId === 'npcs') {
             const records = Object.entries(state?.records || {});
             const topBar = document.createElement('div');
-            topBar.className = 'gf-chips';
-            topBar.innerHTML = `<button type="button" class="gf-btn-xs gf-btn-primary gf-open-npc-ed">✎ Open NPC Bank Editor</button><button type="button" class="gf-btn-xs gf-open-char-lib">📚 Character Library</button>`;
+            topBar.className = 'gf-toolbar';
+            topBar.innerHTML = `<button type="button" class="gf-btn-xs gf-btn-primary gf-open-npc-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Open NPC Bank Editor</button><button type="button" class="gf-btn-xs gf-open-char-lib"><i class="fa-solid fa-book" aria-hidden="true"></i> Character Library</button>`;
             topBar.querySelector('.gf-open-npc-ed').addEventListener('click', () => openNpcBankEditor(runtime));
             topBar.querySelector('.gf-open-char-lib').addEventListener('click', () => openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) }));
             container.appendChild(topBar);
@@ -310,8 +310,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     ${rec.agenda ? `<div class="gf-kv"><span>Agenda</span><span>${esc(rec.agenda)}</span></div>` : ''}
                     ${rec.secrets?.length ? `<div class="gf-kv"><span>Secrets</span><span class="gf-secret">${esc(rec.secrets.join(' | '))}</span></div>` : ''}
                     <div class="gf-card-actions">
-                        <button type="button" class="gf-btn-xs gf-npc-edit">✎ Edit</button>
-                        <button type="button" class="gf-btn-xs gf-npc-save-lib">📚 Save</button>
+                        <button type="button" class="gf-btn-xs gf-npc-edit"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+                        <button type="button" class="gf-btn-xs gf-npc-save-lib"><i class="fa-solid fa-book" aria-hidden="true"></i> Save</button>
                         <button type="button" class="gf-btn-xs gf-npc-del">Delete</button>
                     </div>
                 `;
@@ -332,7 +332,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             controls.className = 'gf-chips';
             controls.innerHTML = `
                 <button type="button" class="gf-btn-xs gf-btn-primary gf-map-sample">+ Create Sample Dungeon</button>
-                ${site ? '<button type="button" class="gf-btn-xs gf-map-evolve">↻ Run Evolution Tick</button>' : ''}
+                ${site ? '<button type="button" class="gf-btn-xs gf-map-evolve"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Run Evolution Tick</button>' : ''}
             `;
             controls.querySelector('.gf-map-sample').addEventListener('click', () => {
                 runtime.store.recordUserEdit('maps', { delta: { upsertSite: createSampleDungeonSite() }, summary: 'Created sample dungeon' });
@@ -387,7 +387,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const present = Object.values(world.cast || {}).filter(c => c.presence === 'present');
             container.innerHTML = `
                 <div class="gf-card">
-                    <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene">🎨 Generate Scene</button></div>
+                    <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene"><i class="fa-solid fa-palette" aria-hidden="true"></i> Generate Scene</button></div>
                     ${cache.lastUrl ? `<img src="${esc(cache.lastUrl)}" class="gf-custom-hud-portrait" alt="Scene" />` : ''}
                     <div class="gf-muted-sm"><strong>Outfit-Aware Scene Prompt:</strong> ${esc(scenePrev.prompt)}</div>
                 </div>
@@ -396,7 +396,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     const pPrev = runtime.visuals.previewPortraitPrompt(c.name);
                     return `
                         <div class="gf-card">
-                            <div class="gf-card-title">${esc(c.name)} <button type="button" class="gf-btn-xs gf-gen-port" data-name="${esc(c.name)}">🎨 Portrait</button></div>
+                            <div class="gf-card-title">${esc(c.name)} <button type="button" class="gf-btn-xs gf-gen-port" data-name="${esc(c.name)}"><i class="fa-solid fa-palette" aria-hidden="true"></i> Portrait</button></div>
                             <div class="gf-muted-sm">${esc(pPrev.prompt)}</div>
                         </div>
                     `;
@@ -445,11 +445,11 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                             <span>${s.locked ? '🔒 ' : ''}${esc(s.name)} ${s.origin === 'dynamic' ? '<span class="gf-badge">Dynamic</span>' : ''}</span>
                             <div class="gf-chips" style="margin:0;">
                                 ${!isArch ? `<button type="button" class="gf-btn-xs gf-ct-prom" data-id="${esc(s.id)}" data-next="${s.scope === 'temporary' ? 'permanent' : 'temporary'}" title="Switch Permanent/Temporary">${s.scope === 'temporary' ? '↑ Perm' : '↓ Temp'}</button>` : ''}
-                                <button type="button" class="gf-btn-xs gf-ct-lock" data-id="${esc(s.id)}" title="Lock">${s.locked ? '🔓' : '🔒'}</button>
-                                ${!isArch ? `<button type="button" class="gf-btn-xs gf-ct-inj" data-id="${esc(s.id)}" title="Toggle Prompt Injection">${s.injectToPrompt ? '👁' : '🚫'}</button>` : ''}
+                                <button type="button" class="gf-btn-xs gf-ct-lock" data-id="${esc(s.id)}" title="Lock">${s.locked ? '<i class="fa-solid fa-lock-open" aria-hidden="true"></i>' : '<i class="fa-solid fa-lock" aria-hidden="true"></i>'}</button>
+                                ${!isArch ? `<button type="button" class="gf-btn-xs gf-ct-inj" data-id="${esc(s.id)}" title="Toggle Prompt Injection">${s.injectToPrompt ? '<i class="fa-solid fa-eye" aria-hidden="true"></i>' : '<i class="fa-solid fa-eye-slash" aria-hidden="true"></i>'}</button>` : ''}
                                 ${isArch
                                     ? `<button type="button" class="gf-btn-xs gf-ct-rest" data-id="${esc(s.id)}">Restore</button>`
-                                    : `<button type="button" class="gf-btn-xs gf-ct-arch" data-id="${esc(s.id)}" title="Archive">📦</button>`}
+                                    : `<button type="button" class="gf-btn-xs gf-ct-arch" data-id="${esc(s.id)}" title="Archive"><i class="fa-solid fa-box-archive" aria-hidden="true"></i></button>`}
                             </div>
                         </div>
                         ${s.goal ? `<div class="gf-muted-sm" style="margin-bottom:4px;">Goal: ${esc(s.goal)}</div>` : ''}
@@ -459,7 +459,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             };
 
             container.innerHTML = `
-                <div class="gf-chips" style="margin-bottom:6px;">
+                <div class="gf-toolbar">
                     <button type="button" class="gf-btn-xs gf-btn-primary gf-open-ct-ed">+ New / Edit Trackers</button>
                     <span class="gf-badge">Dynamic: ${cfg.customTrackers?.dynamicEnabled ? `ON (${temp.filter(t => t.origin === 'dynamic').length}/${cfg.customTrackers?.maxTemporary ?? 4} Temp · ${perm.filter(t => t.origin === 'dynamic').length}/${cfg.customTrackers?.maxPermanent ?? 4} Perm)` : 'OFF'}</span>
                 </div>
@@ -505,11 +505,11 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     <button type="button" class="gf-btn-xs ${rpgSubTab === 'quests' ? 'gf-btn-primary' : ''}" data-rst="quests">Quests (${quests.length})</button>
                 </div>
                 <div class="gf-chips">
-                    <button type="button" class="gf-btn-xs gf-open-sheet-ed">✎ Edit Sheet</button>
-                    <button type="button" class="gf-btn-xs gf-open-char-creator">✨ Character Creator</button>
-                    <button type="button" class="gf-btn-xs gf-open-char-lib-rpg">📚 Character Library</button>
-                    <button type="button" class="gf-btn-xs gf-open-skill-codex">⚡ Skill Codex</button>
-                    <button type="button" class="gf-btn-xs gf-open-ruleset-ed">⚙ Customize System (${esc(schema.name)})</button>
+                    <button type="button" class="gf-btn-xs gf-open-sheet-ed"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Sheet</button>
+                    <button type="button" class="gf-btn-xs gf-open-char-creator"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Character Creator</button>
+                    <button type="button" class="gf-btn-xs gf-open-char-lib-rpg"><i class="fa-solid fa-book" aria-hidden="true"></i> Character Library</button>
+                    <button type="button" class="gf-btn-xs gf-open-skill-codex"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Skill Codex</button>
+                    <button type="button" class="gf-btn-xs gf-open-ruleset-ed"><i class="fa-solid fa-gear" aria-hidden="true"></i> Customize System (${esc(schema.name)})</button>
                 </div>
                 <div class="gf-rpg-subbody"></div>
             `;
@@ -537,15 +537,15 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     <div class="gf-card">
                         <div class="gf-card-title">
                             <span>${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'No class')}</span></span>
-                            <button type="button" class="gf-btn-xs gf-save-pc-lib" title="Save PC to Global Character Library">📚 Save PC</button>
+                            <button type="button" class="gf-btn-xs gf-save-pc-lib" title="Save PC to Global Character Library"><i class="fa-solid fa-book" aria-hidden="true"></i> Save PC</button>
                         </div>
                         ${pc.bio ? `<div class="gf-muted-sm" style="margin-bottom:4px;">${esc(String(pc.bio).slice(0, 140))}</div>` : ''}
                         <div class="gf-kv"><span>HP · Willpower</span><strong>${pc.hp ?? 25}/${pc.maxHp ?? 25} · ${pc.willpower ?? 20}/${pc.maxWillpower ?? 20}</strong></div>
                         <div class="gf-kv"><span>${esc(schema.defenseLabel || 'AC')} (Base/Total)</span><strong>${derived.baseAc} / ${derived.totalAc}</strong></div>
                         ${sec.hitDice && pc.hitDice ? `<div class="gf-kv"><span>Hit Dice</span><span>${esc(pc.hitDice.die)} (${pc.hitDice.cur}/${pc.hitDice.max})</span></div>` : ''}
                         <div class="gf-kv"><span>XP</span><span>${pc.xp ?? 0}/${pc.xpToNext ?? 100}</span></div>
-                        ${pc.pendingLevelUp ? '<button type="button" class="gf-btn-xs gf-btn-primary gf-levelup-btn">★ Apply Level-Up</button>' : ''}
-                        ${progOn ? `<button type="button" class="gf-btn-xs ${pcUnspent ? 'gf-btn-primary' : ''} gf-alloc-open" data-k="pc">★ Allocate Points${pcUnspent ? ` <span class="gf-badge gf-alloc-badge">${pcUnspent} unspent</span>` : ''}</button>` : ''}
+                        ${pc.pendingLevelUp ? '<button type="button" class="gf-btn-xs gf-btn-primary gf-levelup-btn"><i class="fa-solid fa-star" aria-hidden="true"></i> Apply Level-Up</button>' : ''}
+                        ${progOn ? `<button type="button" class="gf-btn-xs ${pcUnspent ? 'gf-btn-primary' : ''} gf-alloc-open" data-k="pc"><i class="fa-solid fa-star" aria-hidden="true"></i> Allocate Points${pcUnspent ? ` <span class="gf-badge gf-alloc-badge">${pcUnspent} unspent</span>` : ''}</button>` : ''}
                     </div>
                     <div class="gf-stat-grid">
                         ${(schema.attributes || []).map(a => {
@@ -609,15 +609,15 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 `;
             } else if (rpgSubTab === 'party') {
                 sub.innerHTML = `
-                    <div class="gf-chips" style="margin-bottom:6px;"><button type="button" class="gf-btn-xs gf-btn-primary gf-party-add-lib">📚 Add from Character Library</button></div>
+                    <div class="gf-toolbar"><button type="button" class="gf-btn-xs gf-btn-primary gf-party-add-lib"><i class="fa-solid fa-book" aria-hidden="true"></i> Add from Character Library</button></div>
                     <div class="gf-section-label">Active Party (${party.length})</div>
                     ${party.length ? party.map(([k, m]) => `
                         <div class="gf-card">
                             <div class="gf-card-title">
                                 <span>${esc(m.name)} (${m.species ? `${esc(m.species)} ` : ''}${esc(m.className)})</span>
                                 <div class="gf-chips" style="margin:0;">
-                                    <button type="button" class="gf-btn-xs gf-party-save-lib" data-k="${k}">📚 Save</button>
-                                    ${progOn ? `<button type="button" class="gf-btn-xs gf-alloc-open" data-k="${k}">★ Points${unitUnspentPoints(runtime, m) ? ` (${unitUnspentPoints(runtime, m)})` : ''}</button>` : ''}
+                                    <button type="button" class="gf-btn-xs gf-party-save-lib" data-k="${k}"><i class="fa-solid fa-book" aria-hidden="true"></i> Save</button>
+                                    ${progOn ? `<button type="button" class="gf-btn-xs gf-alloc-open" data-k="${k}"><i class="fa-solid fa-star" aria-hidden="true"></i> Points${unitUnspentPoints(runtime, m) ? ` (${unitUnspentPoints(runtime, m)})` : ''}</button>` : ''}
                                     <button type="button" class="gf-btn-xs gf-bench-btn" data-k="${k}">Bench</button>
                                 </div>
                             </div>
@@ -658,8 +658,8 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     <div class="gf-meter-label"><span>Mastery</span><span>${st.mastery}/100</span></div>
                     <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${st.mastery}%"></div></div>
                     <div class="gf-chips" style="margin-top:8px;">
-                        <button type="button" class="gf-btn-xs gf-btn-primary gf-open-codex">📜 Open Class Codex</button>
-                        <button type="button" class="gf-btn-xs gf-open-skill-tab">⚡ Skill Codex</button>
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-open-codex"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Open Class Codex</button>
+                        <button type="button" class="gf-btn-xs gf-open-skill-tab"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Skill Codex</button>
                         <button type="button" class="gf-btn-xs gf-toggle-cwidget">${cfg.classSystem?.floatingWidget ? 'Hide' : 'Show'} Floating Widget</button>
                     </div>
                 </div>
@@ -761,7 +761,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                         <div class="gf-kv"><span>Heat</span><span>${f.heat}/100</span></div>
                     </div>
                 `).join('') : '<div class="gf-empty">No factions tracked yet.</div>'}
-                <div class="gf-section-label">World Progression <button type="button" class="gf-btn-xs gf-wp-tick">↻ Advance Now</button></div>
+                <div class="gf-section-label">World Progression <button type="button" class="gf-btn-xs gf-wp-tick"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Advance Now</button></div>
                 ${reports.length ? reports.slice(-3).reverse().map(r => `<div class="gf-card"><div class="gf-muted-sm">${esc(r.time)} (+${r.elapsedHours}h)</div><div>${esc(r.summary)}</div></div>`).join('') : '<div class="gf-empty">No world progression reports yet.</div>'}
             `;
             container.querySelector('.gf-fac-add')?.addEventListener('click', () => {
@@ -781,7 +781,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const pinned = new Set(runtime.lorebook.getPinnedIds());
             container.innerHTML = `
                 <div class="gf-chips">
-                    <button type="button" class="gf-btn-xs gf-lore-scan">↻ Scan Lorebooks (${all.length} indexed)</button>
+                    <button type="button" class="gf-btn-xs gf-lore-scan"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Scan Lorebooks (${all.length} indexed)</button>
                 </div>
                 <div class="gf-section-label">Active Entries (${active.length})</div>
                 ${active.length ? active.map(e => `
@@ -883,7 +883,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             controls.className = 'gf-chips';
             controls.innerHTML = `
                 <button type="button" class="gf-btn-xs gf-btn-primary gf-map-sample">+ Create Sample Dungeon</button>
-                ${site ? '<button type="button" class="gf-btn-xs gf-map-evolve">↻ Run Evolution Tick</button>' : ''}
+                ${site ? '<button type="button" class="gf-btn-xs gf-map-evolve"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Run Evolution Tick</button>' : ''}
             `;
             controls.querySelector('.gf-map-sample').addEventListener('click', () => {
                 runtime.store.recordUserEdit('maps', { delta: { upsertSite: createSampleDungeonSite() }, summary: 'Created sample dungeon' });
@@ -925,7 +925,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const present = Object.values(world.cast || {}).filter(c => c.presence === 'present');
             container.innerHTML = `
                 <div class="gf-card">
-                    <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene">🎨 Generate Scene</button></div>
+                    <div class="gf-card-title">Scene View <button type="button" class="gf-btn-xs gf-btn-primary gf-gen-scene"><i class="fa-solid fa-palette" aria-hidden="true"></i> Generate Scene</button></div>
                     ${cache.lastUrl ? `<img src="${esc(cache.lastUrl)}" class="gf-custom-hud-portrait" alt="Scene" />` : ''}
                     <div class="gf-muted-sm"><strong>Outfit-Aware Scene Prompt:</strong> ${esc(scenePrev.prompt)}</div>
                 </div>
@@ -934,7 +934,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     const pPrev = runtime.visuals.previewPortraitPrompt(c.name);
                     return `
                         <div class="gf-card">
-                            <div class="gf-card-title">${esc(c.name)} <button type="button" class="gf-btn-xs gf-gen-port" data-name="${esc(c.name)}">🎨 Portrait</button></div>
+                            <div class="gf-card-title">${esc(c.name)} <button type="button" class="gf-btn-xs gf-gen-port" data-name="${esc(c.name)}"><i class="fa-solid fa-palette" aria-hidden="true"></i> Portrait</button></div>
                             <div class="gf-muted-sm">${esc(pPrev.prompt)}</div>
                         </div>
                     `;
@@ -969,7 +969,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         pop.innerHTML = `
             <div class="gf-hud-header">
                 <span class="gf-hud-title">${esc(runtime.modules[moduleId]?.label || moduleId)}</span>
-                <button type="button" class="gf-icon-btn gf-pop-close" title="Close">✕</button>
+                <button type="button" class="gf-icon-btn gf-pop-close" title="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div class="gf-pop-content"></div>
         `;
@@ -1000,7 +1000,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         el.className = `gf-clerk-status gf-status-${st.state || 'idle'}`;
         el.innerHTML = `
             <span>${st.state === 'running' ? '● Clerk running…' : st.state === 'holding_send' ? '● Holding send…' : st.state === 'error' ? `⚠ ${esc(st.message)}` : '● Clerk idle'}</span>
-            ${st.state === 'running' || st.state === 'holding_send' ? '<button type="button" class="gf-btn-xs gf-clerk-stop">Stop</button>' : '<button type="button" class="gf-btn-xs gf-clerk-reread" title="Re-read latest reply">↻ Read</button>'}
+            ${st.state === 'running' || st.state === 'holding_send' ? '<button type="button" class="gf-btn-xs gf-clerk-stop">Stop</button>' : '<button type="button" class="gf-btn-xs gf-clerk-reread" title="Re-read latest reply"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Read</button>'}
         `;
         el.querySelector('.gf-clerk-stop')?.addEventListener('click', () => runtime.clerk.stopAll('Stopped by user'));
         el.querySelector('.gf-clerk-reread')?.addEventListener('click', () => {
@@ -1014,20 +1014,44 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         });
     }
 
+    /**
+     * Shows/hides the HUD. When settings keep it hidden (GameFramework turned off, or "Show Floating
+     * HUD" unchecked), say so instead of silently doing nothing.
+     */
+    function toggleHudVisible() {
+        const cfg = runtime.getConfig();
+        const blockedBy = !cfg.enabled
+            ? 'GameFramework is turned off (the Active switch in Settings).'
+            : cfg.ui?.showHud === false
+                ? '"Show Floating HUD" is off in Settings → Appearance & Themes.'
+                : '';
+        if (blockedBy) {
+            hudVisible = true;
+            render();
+            const toastr = window.toastr;
+            if (toastr?.info) {
+                toastr.info(`${blockedBy} Click here to open Settings.`, 'GameFramework HUD is hidden', {
+                    onclick: () => onOpenSettings?.(),
+                    timeOut: 6000,
+                });
+            }
+            return;
+        }
+        hudVisible = !hudVisible;
+        render();
+    }
+
     function mount() {
         if (!launcherEl) {
             launcherEl = document.createElement('div');
             launcherEl.id = 'gf-launcher-btn';
             launcherEl.className = 'gf-launcher';
             launcherEl.innerHTML = `
-                <button type="button" class="gf-launcher-main" title="Toggle GameFramework HUD">GF</button>
-                <button type="button" class="gf-launcher-comp" title="Adventure Companion (OOC)">💬</button>
-                <button type="button" class="gf-launcher-gear" title="Open GameFramework Settings">⚙</button>
+                <button type="button" class="gf-launcher-main" title="Toggle GameFramework HUD" aria-label="Toggle GameFramework HUD"><i class="fa-solid fa-dice-d20" aria-hidden="true"></i></button>
+                <button type="button" class="gf-launcher-comp" title="Adventure Companion (OOC)"><i class="fa-solid fa-comments" aria-hidden="true"></i></button>
+                <button type="button" class="gf-launcher-gear" title="Open GameFramework Settings"><i class="fa-solid fa-gear" aria-hidden="true"></i></button>
             `;
-            launcherEl.querySelector('.gf-launcher-main').addEventListener('click', () => {
-                hudVisible = !hudVisible;
-                render();
-            });
+            launcherEl.querySelector('.gf-launcher-main').addEventListener('click', () => toggleHudVisible());
             launcherEl.querySelector('.gf-launcher-comp').addEventListener('click', () => onToggleCompanion?.());
             launcherEl.querySelector('.gf-launcher-gear').addEventListener('click', () => onOpenSettings?.());
             document.body.appendChild(launcherEl);
@@ -1055,11 +1079,11 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                         <span class="gf-bp-pill"></span>
                     </div>
                     <div class="gf-hud-actions">
-                        <button type="button" class="gf-icon-btn gf-hud-dock gf-desktop-only" title="Cycle Float / Dock Left / Dock Right">◧</button>
+                        <button type="button" class="gf-icon-btn gf-hud-dock gf-desktop-only" title="Cycle Float / Dock Left / Dock Right"><i class="fa-solid fa-table-columns" aria-hidden="true"></i></button>
                         <button type="button" class="gf-icon-btn gf-hud-popout gf-desktop-only" title="Detach current tab">⧉</button>
-                        <button type="button" class="gf-icon-btn gf-hud-comp gf-mobile-only" title="Adventure Companion (OOC)">💬</button>
-                        <button type="button" class="gf-icon-btn gf-hud-settings" title="Settings">⚙</button>
-                        <button type="button" class="gf-icon-btn gf-hud-close" title="Hide HUD">✕</button>
+                        <button type="button" class="gf-icon-btn gf-hud-comp gf-mobile-only" title="Adventure Companion (OOC)"><i class="fa-solid fa-comments" aria-hidden="true"></i></button>
+                        <button type="button" class="gf-icon-btn gf-hud-settings" title="Settings"><i class="fa-solid fa-gear" aria-hidden="true"></i></button>
+                        <button type="button" class="gf-icon-btn gf-hud-close" title="Hide HUD"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="gf-clerk-status"></div>
@@ -1119,10 +1143,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
      * (shown on mobile, where the floating launcher is hidden) and items in the wand menu.
      */
     function mountHostEntryPoints() {
-        const toggleHud = () => {
-            hudVisible = !hudVisible;
-            render();
-        };
+        const toggleHud = () => toggleHudVisible();
         const activateOnKey = (el, fn) => el.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
         });
@@ -1235,7 +1256,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             <div class="gf-modal gf-modal-sm">
                 <div class="gf-modal-header">
                     <strong>${esc(rec.name)} — NPC Dossier</strong>
-                    <button type="button" class="gf-icon-btn gf-close">✕</button>
+                    <button type="button" class="gf-icon-btn gf-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
                 <div class="gf-modal-body">
                     ${npcCardLayout(runtime.getConfig(), rec).filter(f => f.id !== 'name').map(f => {

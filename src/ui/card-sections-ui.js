@@ -34,7 +34,7 @@ export function sectionInputsHtml(layout, values = {}, { cls = 'gf-card-section'
     return (layout || []).filter(e => e.storage === 'section').map(e => {
         const val = sectionInputValue(e.type, values?.[e.id]);
         const remove = allowRemove && e.scope === 'card'
-            ? ` <button type="button" class="gf-btn-xs gf-card-section-remove" data-section="${esc(e.id)}" title="Remove this section from this card">✕</button>`
+            ? ` <button type="button" class="gf-btn-xs gf-card-section-remove" data-section="${esc(e.id)}" title="Remove this section from this card"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`
             : '';
         const tag = e.scope === 'card' ? ' <span class="gf-muted-sm">(this card)</span>' : '';
         const title = e.hint ? ` title="${esc(e.hint)}"` : '';

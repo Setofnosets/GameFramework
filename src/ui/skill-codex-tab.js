@@ -45,7 +45,7 @@ export function renderSkillCodexTab({ runtime, state, rerender, setStatus }) {
             <div class="gf-card-title">
                 <strong>${editing._isNew ? '✨ Create Custom Skill' : `✎ Editing: ${esc(editing.name)}`}</strong>
                 <div class="gf-chips" style="margin:0;">
-                    <button type="button" class="gf-btn-xs gf-sk-ai-fill">⚡ AI Compile Mechanics</button>
+                    <button type="button" class="gf-btn-xs gf-sk-ai-fill"><i class="fa-solid fa-bolt" aria-hidden="true"></i> AI Compile Mechanics</button>
                     <button type="button" class="gf-btn-xs gf-btn-primary gf-sk-save">Save Skill</button>
                     <button type="button" class="gf-btn-xs gf-sk-cancel">Cancel</button>
                 </div>
@@ -93,17 +93,17 @@ export function renderSkillCodexTab({ runtime, state, rerender, setStatus }) {
             <div class="gf-chips" style="margin-top:6px;">
                 <label class="gf-toggle-row"><input type="checkbox" id="sked-bonus" ${editing.mechanics?.bonusAction ? 'checked' : ''} /><span>Bonus Action</span></label>
                 <label class="gf-toggle-row"><input type="checkbox" id="sked-unlim" ${editing.mechanics?.unlimited ? 'checked' : ''} /><span>Unlimited / At-Will</span></label>
-                <label class="gf-toggle-row"><input type="checkbox" id="sked-lock" ${editing.locked ? 'checked' : ''} /><span>🔒 Lock (protect from auto-overwrite)</span></label>
+                <label class="gf-toggle-row"><input type="checkbox" id="sked-lock" ${editing.locked ? 'checked' : ''} /><span><i class="fa-solid fa-lock" aria-hidden="true"></i> Lock (protect from auto-overwrite)</span></label>
             </div>
         </div>
     ` : '';
 
     const html = `
-        <div class="gf-chips" style="margin-bottom:6px;">
+        <div class="gf-toolbar">
             <button type="button" class="gf-btn-xs gf-btn-primary gf-sk-new">+ New Custom Skill</button>
-            <button type="button" class="gf-btn-xs gf-sk-scan">🔄 Scan Sheet & Classes</button>
-            <button type="button" class="gf-btn-xs gf-sk-compile-all" ${pendingCount ? '' : 'disabled'}>⚡ AI Compile Pending (${pendingCount})</button>
-            <button type="button" class="gf-btn-xs gf-sk-clear-rec">♻ Clear Unlocked Recipes</button>
+            <button type="button" class="gf-btn-xs gf-sk-scan"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Scan Sheet & Classes</button>
+            <button type="button" class="gf-btn-xs gf-sk-compile-all" ${pendingCount ? '' : 'disabled'}><i class="fa-solid fa-bolt" aria-hidden="true"></i> AI Compile Pending (${pendingCount})</button>
+            <button type="button" class="gf-btn-xs gf-sk-clear-rec"><i class="fa-solid fa-recycle" aria-hidden="true"></i> Clear Unlocked Recipes</button>
         </div>
 
         ${editorHtml}
@@ -148,13 +148,13 @@ export function renderSkillCodexTab({ runtime, state, rerender, setStatus }) {
                             ${m.damage ? `<span class="gf-chip">Dmg ${esc(m.damage)}</span>` : ''}
                             ${m.heal ? `<span class="gf-chip">Heal ${esc(m.heal)}</span>` : ''}
                             ${sk.check?.dc ? `<span class="gf-chip">${esc(sk.check.save.toUpperCase())} DC ${sk.check.dc}</span>` : ''}
-                            ${sk.conflicts?.length ? `<span class="gf-badge" style="color:var(--gf-warn);">⚠ ${sk.conflicts.length} conflict</span>` : ''}
+                            ${sk.conflicts?.length ? `<span class="gf-badge" style="color:var(--gf-warn);"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ${sk.conflicts.length} conflict</span>` : ''}
                         </div>
                         <div class="gf-chips" style="margin:4px 0 0;">
-                            <button type="button" class="gf-btn-xs gf-sk-compile-one" data-id="${esc(sk.id)}">⚡ Compile</button>
-                            <button type="button" class="gf-btn-xs gf-sk-edit-one" data-id="${esc(sk.id)}">✎ Edit</button>
+                            <button type="button" class="gf-btn-xs gf-sk-compile-one" data-id="${esc(sk.id)}"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Compile</button>
+                            <button type="button" class="gf-btn-xs gf-sk-edit-one" data-id="${esc(sk.id)}"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
                             <button type="button" class="gf-btn-xs gf-sk-lock-one" data-id="${esc(sk.id)}">${sk.locked ? '🔓 Unlock' : '🔒 Lock'}</button>
-                            <button type="button" class="gf-btn-xs gf-sk-del-one" data-id="${esc(sk.id)}">🗑</button>
+                            <button type="button" class="gf-btn-xs gf-sk-del-one" data-id="${esc(sk.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                         </div>
                     </div>
                 `;
@@ -309,7 +309,7 @@ export function renderCodexSyncTab({ runtime, rerender, setStatus }) {
 
     const html = `
         <div class="gf-card">
-            <div class="gf-card-title"><strong>📊 Campaign Codex Summary</strong></div>
+            <div class="gf-card-title"><strong><i class="fa-solid fa-chart-simple" aria-hidden="true"></i> Campaign Codex Summary</strong></div>
             <div class="gf-chips" style="margin-top:4px;">
                 <span class="gf-chip">${skillsArr.length} Skill(s)</span>
                 <span class="gf-chip">${resolved} Resolved</span>
@@ -321,19 +321,19 @@ export function renderCodexSyncTab({ runtime, rerender, setStatus }) {
         </div>
 
         <div class="gf-card">
-            <div class="gf-card-title"><strong>📚 SillyTavern Lorebook Mirror & Hydration</strong></div>
+            <div class="gf-card-title"><strong><i class="fa-solid fa-book" aria-hidden="true"></i> SillyTavern Lorebook Mirror & Hydration</strong></div>
             <div class="gf-muted-sm" style="margin:4px 0;">Mirrors custom/compiled Skills & Class Cards into a dedicated World Info lorebook with human-readable <code>[CORE]</code> entries + lossless JSON backup.</div>
             <div class="gf-form-inline" style="margin-top:6px;">
                 <input id="gf-sync-book" class="gf-input" value="${esc(defaultBook)}" style="flex:1;" />
-                <button type="button" class="gf-btn-xs gf-btn-primary gf-sync-mirror">💾 Mirror to Lorebook</button>
-                <button type="button" class="gf-btn-xs gf-sync-hydrate">📥 Hydrate from Lorebook</button>
+                <button type="button" class="gf-btn-xs gf-btn-primary gf-sync-mirror"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Mirror to Lorebook</button>
+                <button type="button" class="gf-btn-xs gf-sync-hydrate"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Hydrate from Lorebook</button>
             </div>
             <label class="gf-toggle-row" style="margin-top:6px;"><input type="checkbox" id="gf-sync-kw" /><span>Allow skill/class names to keyword-activate mirror entries in ST World Info</span></label>
         </div>
 
         <div class="gf-card">
             <div class="gf-card-title">
-                <strong>📦 Raw Codex JSON (Import / Export)</strong>
+                <strong><i class="fa-solid fa-box-archive" aria-hidden="true"></i> Raw Codex JSON (Import / Export)</strong>
                 <div class="gf-chips" style="margin:0;">
                     <button type="button" class="gf-btn-xs gf-btn-primary gf-json-import">Import JSON</button>
                     <button type="button" class="gf-btn-xs gf-json-reset">Reset Campaign Registry</button>

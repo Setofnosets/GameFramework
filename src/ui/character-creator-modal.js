@@ -41,16 +41,16 @@ function esc(s) {
 function createModalShell(title) {
     const overlay = document.createElement('div');
     overlay.className = 'gf-modal-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.68);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.style.zIndex = '9999';
 
     const dialog = document.createElement('div');
-    dialog.className = 'gf-modal-dialog gf-card';
-    dialog.style.cssText = 'width:min(580px,96vw);max-height:88vh;overflow:auto;padding:14px;border-radius:10px;background:#161925;color:#eef2ff;border:1px solid rgba(255,255,255,0.14);';
+    dialog.className = 'gf-modal-dialog';
+    dialog.style.setProperty('--gf-dialog-w', '580px');
 
     dialog.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <strong style="font-size:15px;">${esc(title)}</strong>
-            <button type="button" class="gf-btn-xs gf-modal-close">✕</button>
+        <div class="gf-modal-header">
+            <strong>${esc(title)}</strong>
+            <button type="button" class="gf-icon-btn gf-modal-close" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="gf-modal-body"></div>
     `;
@@ -146,24 +146,24 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     </label>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                    <button type="button" class="gf-btn gf-cc-ai">✨ Generate with AI</button>
-                    <button type="button" class="gf-btn gf-cc-quick">⚡ Instant Action Quick Start</button>
-                    <button type="button" class="gf-btn gf-cc-det">📝 Deterministic Draft</button>
+                    <button type="button" class="gf-btn gf-cc-ai"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Generate with AI</button>
+                    <button type="button" class="gf-btn gf-cc-quick"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Instant Action Quick Start</button>
+                    <button type="button" class="gf-btn gf-cc-det"><i class="fa-solid fa-file-pen" aria-hidden="true"></i> Deterministic Draft</button>
                 </div>
             `;
         } else if (sourceTab === 'library') {
             sourceHtml = `
                 <div style="display:flex;gap:6px;margin-bottom:8px;">
                     <input class="gf-input gf-cc-search" placeholder="🔍 Search Character Library..." value="${esc(searchFilter)}" style="flex:1;" />
-                    <button type="button" class="gf-btn-xs gf-cc-open-lib">📚 Full Library Manager</button>
+                    <button type="button" class="gf-btn-xs gf-cc-open-lib"><i class="fa-solid fa-book" aria-hidden="true"></i> Full Library Manager</button>
                 </div>
                 <div style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
                     ${filteredLib.length ? filteredLib.map(c => `
                         <div class="gf-card" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
                             <div style="min-width:0;"><strong>${esc(c.name)}</strong> ${c.species ? `<span class="gf-badge">${esc(c.species)}</span>` : ''} ${c.buildSnapshot ? `<span class="gf-badge">Lv.${c.buildSnapshot.level} ${esc(c.buildSnapshot.className)}</span>` : ''}</div>
                             <div class="gf-chips" style="margin:0;">
-                                <button type="button" class="gf-btn-xs gf-cc-lib-asis" data-id="${esc(c.id)}">📋 As-Is</button>
-                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-lib-ai" data-id="${esc(c.id)}">🤖 Fit Story</button>
+                                <button type="button" class="gf-btn-xs gf-cc-lib-asis" data-id="${esc(c.id)}"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>
+                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-lib-ai" data-id="${esc(c.id)}"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit Story</button>
                             </div>
                         </div>
                     `).join('') : '<div class="gf-muted-sm">No characters in Global Library yet.</div>'}
@@ -179,8 +179,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                         <div class="gf-card" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
                             <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(c.name)}</strong> ${c.shallow ? '<span class="gf-badge">Lazy</span>' : ''}</div>
                             <div class="gf-chips" style="margin:0;">
-                                <button type="button" class="gf-btn-xs gf-cc-card-asis" data-idx="${idx}">📋 As-Is</button>
-                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-card-ai" data-idx="${idx}">🤖 Fit Story</button>
+                                <button type="button" class="gf-btn-xs gf-cc-card-asis" data-idx="${idx}"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>
+                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-card-ai" data-idx="${idx}"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit Story</button>
                             </div>
                         </div>
                     `).join('') : '<div class="gf-muted-sm">No SillyTavern character cards detected.</div>'}
@@ -197,8 +197,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                         </label>
                         <div class="gf-muted-sm" style="background:rgba(0,0,0,0.25);padding:6px 8px;border-radius:6px;max-height:80px;overflow:auto;">${esc(activePersona?.description || '(No persona description set)')}</div>
                         <div style="display:flex;gap:8px;">
-                            <button type="button" class="gf-btn gf-cc-pers-asis">📋 Use As-Is</button>
-                            <button type="button" class="gf-btn gf-btn-primary gf-cc-pers-ai">🤖 Fit into Story (AI)</button>
+                            <button type="button" class="gf-btn gf-cc-pers-asis"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Use As-Is</button>
+                            <button type="button" class="gf-btn gf-btn-primary gf-cc-pers-ai"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit into Story (AI)</button>
                         </div>
                     ` : '<div class="gf-muted-sm">No SillyTavern personas detected in this session.</div>'}
                 </div>
@@ -207,7 +207,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
 
         const previewHtml = draft ? `
             <div class="gf-card" style="border-color:var(--gf-accent,#7c8cff);margin-top:8px;">
-                <div class="gf-card-title"><strong>✎ Review &amp; Edit Draft (${esc(draft.source || 'draft')})</strong></div>
+                <div class="gf-card-title"><strong><i class="fa-solid fa-pen" aria-hidden="true"></i> Review &amp; Edit Draft (${esc(draft.source || 'draft')})</strong></div>
                 <div class="gf-grid-2" style="gap:6px;margin-top:6px;">
                     <label>Name<input id="gf-cc-prev-name" class="gf-input" value="${esc(draft.name || '')}" /></label>
                     <label>Species / Race<input id="gf-cc-prev-species" class="gf-input" value="${esc(draft.species || '')}" /></label>
@@ -230,17 +230,17 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label class="gf-toggle-row"><input id="gf-cc-opt-persona" type="checkbox" /><span>Sync &amp; Lock SillyTavern Persona (name-only; preserves description if built from Persona)</span></label>
                 </div>
                 <div style="display:flex;justify-content:flex-end;margin-top:8px;">
-                    <button type="button" class="gf-btn gf-btn-primary gf-cc-apply">✔ Apply as Active PC</button>
+                    <button type="button" class="gf-btn gf-btn-primary gf-cc-apply"><i class="fa-solid fa-check" aria-hidden="true"></i> Apply as Active PC</button>
                 </div>
             </div>
         ` : '<div class="gf-muted-sm" style="margin-top:8px;">Pick a source above to generate or load a draft for review.</div>';
 
         body.innerHTML = `
             <div class="gf-subtabs" style="margin-bottom:10px;">
-                <button type="button" class="gf-btn-xs ${sourceTab === 'scratch' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="scratch">✨ Scratch</button>
-                <button type="button" class="gf-btn-xs ${sourceTab === 'library' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="library">📚 Library (${libChars.length})</button>
+                <button type="button" class="gf-btn-xs ${sourceTab === 'scratch' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="scratch"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Scratch</button>
+                <button type="button" class="gf-btn-xs ${sourceTab === 'library' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="library"><i class="fa-solid fa-book" aria-hidden="true"></i> Library (${libChars.length})</button>
                 <button type="button" class="gf-btn-xs ${sourceTab === 'st_card' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="st_card">🃏 ST Cards (${stCards.length})</button>
-                <button type="button" class="gf-btn-xs ${sourceTab === 'st_persona' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="st_persona">🎭 ST Persona</button>
+                <button type="button" class="gf-btn-xs ${sourceTab === 'st_persona' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="st_persona"><i class="fa-solid fa-masks-theater" aria-hidden="true"></i> ST Persona</button>
             </div>
             ${sourceHtml}
             ${statusMsg ? `<div class="gf-cc-status gf-muted-sm" style="margin:6px 0;color:var(--gf-accent,#7c8cff);">${esc(statusMsg)}</div>` : ''}
@@ -385,8 +385,8 @@ export function openCartridgeModal(runtime = {}) {
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="gf-btn gf-cart-export">Export Cartridge JSON</button>
                 <button type="button" class="gf-btn gf-cart-copy">Copy JSON</button>
-                <button type="button" class="gf-btn gf-cart-download">⬇ Download .json</button>
-                <button type="button" class="gf-btn gf-cart-upload">⬆ Upload .json File</button>
+                <button type="button" class="gf-btn gf-cart-download"><i class="fa-solid fa-download" aria-hidden="true"></i> Download .json</button>
+                <button type="button" class="gf-btn gf-cart-upload"><i class="fa-solid fa-upload" aria-hidden="true"></i> Upload .json File</button>
                 <button type="button" class="gf-btn gf-btn-primary gf-cart-import">Import (Auto-Detect)</button>
             </div>
             <div class="gf-cart-status gf-muted-sm"></div>
@@ -453,7 +453,7 @@ export function openCartridgeModal(runtime = {}) {
         inp.click();
     });
 
-    body.querySelector('.gf-cart-import')?.addEventListener('click', () => {
+    body.querySelector('.gf-cart-import')?.addEventListener('click', async () => {
         const raw = jsonEl.value.trim();
         if (!raw) return;
         let parsed;
@@ -475,7 +475,7 @@ export function openCartridgeModal(runtime = {}) {
         // 2. Auto-detect standalone Ruleset / GameSystem JSON
         if (!parsed.payload && Array.isArray(parsed.attributes)) {
             const schema = normalizeCustomRuleset(parsed);
-            if (!confirmProgressionSystemSwitch(runtime, schema.id)) {
+            if (!(await confirmProgressionSystemSwitch(runtime, schema.id))) {
                 statusEl.textContent = 'Import cancelled.';
                 return;
             }

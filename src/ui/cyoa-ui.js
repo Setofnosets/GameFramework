@@ -102,7 +102,7 @@ export function decorateCyoaMessage(msgIndex) {
         const send = document.createElement('button');
         send.type = 'button';
         send.className = 'gf-cyoa-send';
-        send.innerHTML = '➤';
+        send.innerHTML = '<i class="fa-solid fa-paper-plane" aria-hidden="true"></i>';
         send.title = 'Send immediately';
         send.addEventListener('click', () => fillTextarea(choiceText, true));
 

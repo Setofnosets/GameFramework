@@ -54,7 +54,7 @@ export function contextPreviewHtml(runtime, { open = false } = {}) {
     const offCount = Object.values(npcs.records || {}).filter(r => normalizeInjection(r?.injection) === 'off').length;
     return `
         <details class="gf-ctx-preview" ${open ? 'open' : ''}>
-            <summary>🎬 In context next turn: <b>${plan.full.length}</b> full, <b>${plan.stubs.length}</b> stubs${offCount ? `, ${offCount} off` : ''}</summary>
+            <summary><i class="fa-solid fa-clapperboard" aria-hidden="true"></i> In context next turn: <b>${plan.full.length}</b> full, <b>${plan.stubs.length}</b> stubs${offCount ? `, ${offCount} off` : ''}</summary>
             <div class="gf-ctx-body">
                 <div><b>Full dossiers</b> (limit ${cfg.npcs?.injectionLimit ?? 3}; pinned and on-screen NPCs always get one):</div>
                 ${plan.full.length ? plan.full.map(f => `<div>• ${esc(f.name)} <span class="gf-muted-sm">— ${esc(f.why)}</span></div>`).join('') : '<div class="gf-muted-sm">Nobody.</div>'}
@@ -64,7 +64,7 @@ export function contextPreviewHtml(runtime, { open = false } = {}) {
                     Casting director: ${castCfg.enabled ? `on — every ${castCfg.everyTurns ?? 4} turns${castCfg.onSceneChange !== false ? ' and on scene change' : ''}` : 'off (local relevance scoring only; turn it on in Settings → NPCs)'}.
                     ${casting ? `${casting.manual ? 'Manual pick' : 'Last pick'} (turn ${casting.seq}${!castCfg.enabled && !casting.manual ? ', not used while off' : ''}): ${casting.selected.length ? casting.selected.map(s => `${esc(name(s.key))}${s.why ? ` (${esc(s.why)})` : ''}`).join(', ') : 'nobody extra'}${casting.note ? ` — ${esc(casting.note)}` : ''}` : 'No pick yet.'}
                 </div>
-                <button type="button" class="gf-btn gf-btn-xs gf-ctx-recast" style="margin-top:4px;">🎬 Recast now</button>
+                <button type="button" class="gf-btn gf-btn-xs gf-ctx-recast" style="margin-top:4px;"><i class="fa-solid fa-clapperboard" aria-hidden="true"></i> Recast now</button>
                 <span class="gf-muted-sm gf-ctx-status"></span>
             </div>
         </details>`;
@@ -91,6 +91,6 @@ export function bindNpcCastingControls(root, runtime, key, reopen, recordEdit) {
             if (status) status.textContent = ` ${err?.message || err}`;
         }
         e.target.disabled = false;
-        e.target.textContent = '🎬 Recast now';
+        e.target.innerHTML = '<i class="fa-solid fa-clapperboard" aria-hidden="true"></i> Recast now';
     });
 }

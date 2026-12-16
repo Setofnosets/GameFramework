@@ -33,6 +33,7 @@ import {
 import { THEMES } from './themes.js';
 import { openTabResetDialog } from './tab-reset-dialog.js';
 import { cardSectionsSettingsHtml, bindCardSectionsSettings, mutateCardSectionsConfig } from './card-sections-settings.js';
+import { alertDialog } from './dialogs.js';
 
 const TABS = [
     { id: 'blueprints', label: 'Blueprints & Modules' },
@@ -77,7 +78,7 @@ export function createSettingsModalController(runtime) {
             <div class="gf-modal gf-modal-sm">
                 <div class="gf-modal-header">
                     <strong>Analyze Card & Bootstrap — ${esc(preview.cardName)}</strong>
-                    <button type="button" class="gf-icon-btn gf-close">✕</button>
+                    <button type="button" class="gf-icon-btn gf-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
                 <div class="gf-modal-body">
                     <div class="gf-kv"><span>Recommended Blueprint</span><strong>${esc(BLUEPRINTS[preview.recommendedBlueprint]?.name || preview.recommendedBlueprint)}</strong></div>
@@ -191,8 +192,8 @@ export function createSettingsModalController(runtime) {
                     <select id="gf-clerk-profile" class="gf-input">${makeOpts(cfg.workers?.defaultClerkProfileId || '')}</select>
                 </div>
                 <div class="gf-chips" style="margin-bottom:8px;">
-                    <button type="button" id="gf-test-worker" class="gf-btn-xs gf-btn-primary">🔌 Test Connection</button>
-                    <button type="button" id="gf-open-plog" class="gf-btn-xs">📋 Background Prompt Log</button>
+                    <button type="button" id="gf-test-worker" class="gf-btn-xs gf-btn-primary"><i class="fa-solid fa-plug" aria-hidden="true"></i> Test Connection</button>
+                    <button type="button" id="gf-open-plog" class="gf-btn-xs"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Background Prompt Log</button>
                     <span id="gf-test-worker-out" class="gf-muted-sm"></span>
                 </div>
                 <div class="gf-section-label">Per-Worker Profile Overrides</div>
@@ -266,8 +267,8 @@ export function createSettingsModalController(runtime) {
                     <div class="gf-form-row"><label>Max Dynamic Temporary Trackers (N)</label><input id="gf-ct-maxtemp" type="number" class="gf-input" min="1" max="12" value="${cfg.customTrackers?.maxTemporary ?? 4}" /></div>
                     <div class="gf-form-row"><label>Max Dynamic Permanent Trackers (N)</label><input id="gf-ct-maxperm" type="number" class="gf-input" min="1" max="12" value="${cfg.customTrackers?.maxPermanent ?? 4}" /></div>
                 </div>
-                <div class="gf-chips" style="margin-bottom:6px;">
-                    <button type="button" id="gf-open-ct-builder" class="gf-btn gf-btn-primary">✎ Open Visual Tracker Builder & Templates</button>
+                <div class="gf-toolbar">
+                    <button type="button" id="gf-open-ct-builder" class="gf-btn gf-btn-primary"><i class="fa-solid fa-pen" aria-hidden="true"></i> Open Visual Tracker Builder & Templates</button>
                 </div>
                 <div class="gf-form-inline">
                     <input id="gf-new-ct-name" type="text" class="gf-input" placeholder="Quick text tracker name (e.g. Sanity, Gold)" />
@@ -454,7 +455,7 @@ export function createSettingsModalController(runtime) {
                                 ${CYOA_SLOT_TYPES.map(t => `<option value="${t.id}" ${s.type === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
                             </select>
                             <input class="gf-input" data-slot-label="${i}" value="${esc(s.label || '')}" />
-                            <button type="button" class="gf-btn-xs" data-slot-del="${i}">✕</button>
+                            <button type="button" class="gf-btn-xs" data-slot-del="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                         </div>
                     `).join('')}
                 </div>
@@ -505,12 +506,12 @@ export function createSettingsModalController(runtime) {
                     </select>
                 </div>
                 <div class="gf-chips">
-                    <button type="button" id="gf-open-rb" class="gf-btn gf-btn-primary">⚙ Customize Stat Sheet & Ruleset</button>
-                    <button type="button" id="gf-open-codex-s" class="gf-btn">📜 Open Class Codex</button>
-                    <button type="button" id="gf-open-skill-codex-s" class="gf-btn">⚡ Open Skill Codex</button>
-                    <button type="button" id="gf-open-cc-s" class="gf-btn">✨ Character Creator</button>
-                    <button type="button" id="gf-open-lib-s" class="gf-btn">📚 Character Library</button>
-                    <button type="button" id="gf-open-cart-s" class="gf-btn">📦 Game Cartridges</button>
+                    <button type="button" id="gf-open-rb" class="gf-btn gf-btn-primary"><i class="fa-solid fa-gear" aria-hidden="true"></i> Customize Stat Sheet & Ruleset</button>
+                    <button type="button" id="gf-open-codex-s" class="gf-btn"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Open Class Codex</button>
+                    <button type="button" id="gf-open-skill-codex-s" class="gf-btn"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Open Skill Codex</button>
+                    <button type="button" id="gf-open-cc-s" class="gf-btn"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Character Creator</button>
+                    <button type="button" id="gf-open-lib-s" class="gf-btn"><i class="fa-solid fa-book" aria-hidden="true"></i> Character Library</button>
+                    <button type="button" id="gf-open-cart-s" class="gf-btn"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> Game Cartridges</button>
                 </div>
                 <div class="gf-section-label">Dynamic Class System Options</div>
                 <div class="gf-mod-grid">
@@ -555,8 +556,8 @@ export function createSettingsModalController(runtime) {
                 </div>
             `;
             body.querySelector('#gf-dice-strict').addEventListener('change', e => mutate('rpgCombat', t => { t.diceStrictness = e.target.value; }));
-            body.querySelector('#gf-ruleset-sel').addEventListener('change', e => {
-                if (!confirmProgressionSystemSwitch(runtime, e.target.value)) {
+            body.querySelector('#gf-ruleset-sel').addEventListener('change', async e => {
+                if (!(await confirmProgressionSystemSwitch(runtime, e.target.value))) {
                     e.target.value = runtime.getActiveSchema?.()?.id || e.target.value;
                     return;
                 }
@@ -617,11 +618,11 @@ export function createSettingsModalController(runtime) {
             body.innerHTML = `
                 <div class="gf-chips">
                     <button type="button" id="gf-new-script" class="gf-btn gf-btn-primary">+ Open Script Studio</button>
-                    <button type="button" id="gf-import-script-file" class="gf-btn">⬆ Import .script.json (GF / Multihog)</button>
-                    <button type="button" id="gf-import-mvu" class="gf-btn">🎮 Import Active Card (MVU)</button>
-                    <button type="button" id="gf-open-cart-sc" class="gf-btn">📦 Export / Import Hub</button>
+                    <button type="button" id="gf-import-script-file" class="gf-btn"><i class="fa-solid fa-upload" aria-hidden="true"></i> Import .script.json (GF / Multihog)</button>
+                    <button type="button" id="gf-import-mvu" class="gf-btn"><i class="fa-solid fa-gamepad" aria-hidden="true"></i> Import Active Card (MVU)</button>
+                    <button type="button" id="gf-open-cart-sc" class="gf-btn"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> Export / Import Hub</button>
                 </div>
-                ${collisions.length ? `<div class="gf-card" style="border-color:var(--gf-warn);">${collisions.map(c => `<div>⚠ ${esc(c)}</div>`).join('')}</div>` : ''}
+                ${collisions.length ? `<div class="gf-card" style="border-color:var(--gf-warn);">${collisions.map(c => `<div><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ${esc(c)}</div>`).join('')}</div>` : ''}
                 <div class="gf-section-label">Script Library (${lib.length})</div>
                 ${lib.length ? lib.map((s, idx) => `
                     <div class="gf-card ${s.enabled === false ? 'gf-script-disabled' : ''}">
@@ -665,7 +666,7 @@ export function createSettingsModalController(runtime) {
                     const file = inp.files?.[0];
                     if (!file) return;
                     const res = importScriptJson(await file.text());
-                    if (!res.ok) { window.alert(res.error); return; }
+                    if (!res.ok) { alertDialog(res.error, { title: 'Import failed' }); return; }
                     mutate('scripts', t => {
                         t.scripts = { ...(t.scripts || {}), library: [...(t.scripts?.library || []).filter(x => x.id !== res.script.id), res.script] };
                     });
@@ -676,7 +677,7 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-import-mvu').addEventListener('click', () => {
                 const res = runtime.importActiveMvuCard();
                 if (res.ok && res.script) saveScriptToLib(res.script);
-                else alert(res.error || 'Could not import active card.');
+                else alertDialog(res.error || 'Could not import active card.', { title: 'Import failed' });
             });
             body.querySelectorAll('.gf-toggle-script').forEach(cb => cb.addEventListener('change', () => {
                 const idx = Number(cb.dataset.idx);
@@ -763,8 +764,24 @@ export function createSettingsModalController(runtime) {
         if (activeTab === 'appearance') {
             body.innerHTML = `
                 <div class="gf-form-row">
-                    <label>Theme</label>
-                    <select id="gf-theme-sel" class="gf-input">
+                    <label for="gf-theme-sel">Theme</label>
+                    <div class="gf-theme-grid" role="radiogroup" aria-label="Theme">
+                        ${Object.entries(THEMES).map(([id, t]) => {
+                            const on = (cfg.ui?.theme || 'obsidian') === id;
+                            const v = t.vars;
+                            return `<button type="button" class="gf-theme-card ${on ? 'active' : ''}" data-theme="${id}" role="radio" aria-checked="${on}"
+                                style="--sw-bg:${v['--gf-bg']};--sw-surface:${v['--gf-surface']};--sw-border:${v['--gf-border']};--sw-text:${v['--gf-text']};--sw-muted:${v['--gf-muted']};--sw-accent:${v['--gf-accent']};--sw-good:${v['--gf-good']};--sw-warn:${v['--gf-warn']};--sw-danger:${v['--gf-danger']};">
+                                <span class="gf-theme-preview" aria-hidden="true">
+                                    <span class="gf-theme-bar"></span>
+                                    <span class="gf-theme-line"></span>
+                                    <span class="gf-theme-line gf-theme-line-short"></span>
+                                    <span class="gf-theme-dots"><i></i><i></i><i></i></span>
+                                </span>
+                                <span class="gf-theme-name">${esc(t.name)}</span>
+                            </button>`;
+                        }).join('')}
+                    </div>
+                    <select id="gf-theme-sel" class="gf-input gf-visually-hidden" tabindex="-1" aria-hidden="true">
                         ${Object.entries(THEMES).map(([id, t]) => `<option value="${id}" ${cfg.ui?.theme === id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
                     </select>
                 </div>
@@ -778,6 +795,13 @@ export function createSettingsModalController(runtime) {
                 <button type="button" id="gf-reset-geom" class="gf-btn">Reset Saved Window Positions</button>
             `;
             body.querySelector('#gf-theme-sel').addEventListener('change', e => mutate('appearance', t => { t.ui.theme = e.target.value; }));
+            // Swatch cards drive the (hidden) select, so the change goes through the same handler.
+            body.querySelectorAll('.gf-theme-card').forEach(card => card.addEventListener('click', () => {
+                const sel = body.querySelector('#gf-theme-sel');
+                if (sel.value === card.dataset.theme) return;
+                sel.value = card.dataset.theme;
+                sel.dispatchEvent(new Event('change'));
+            }));
             body.querySelector('#gf-accent-col').addEventListener('change', e => mutate('appearance', t => { t.ui.accentColor = e.target.value; }));
             body.querySelector('#gf-show-hud').addEventListener('change', e => mutate('appearance', t => { t.ui.showHud = e.target.checked; }));
             body.querySelector('#gf-show-pbar').addEventListener('change', e => mutate('appearance', t => { t.ui.showPresentBar = e.target.checked; }));
@@ -808,8 +832,8 @@ export function createSettingsModalController(runtime) {
                             <option value="global">Scope: Global</option>
                             <option value="character">Scope: This Character</option>
                         </select>
-                        <button type="button" id="gf-analyze-btn" class="gf-btn-xs">✨ Analyze Card</button>
-                        <button type="button" class="gf-icon-btn gf-close">✕</button>
+                        <button type="button" id="gf-analyze-btn" class="gf-btn-xs"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Analyze Card</button>
+                        <button type="button" class="gf-icon-btn gf-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="gf-settings-shell">
@@ -819,9 +843,9 @@ export function createSettingsModalController(runtime) {
                     <div class="gf-settings-body"></div>
                 </div>
                 <div class="gf-modal-footer">
-                    <button type="button" id="gf-reset-all-tabs" class="gf-btn-xs" title="Restore the settings of every tab">↺ Restore All Tabs…</button>
+                    <button type="button" id="gf-reset-all-tabs" class="gf-btn-xs" title="Restore the settings of every tab"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Restore All Tabs…</button>
                     <button type="button" id="gf-tab-copy-global" class="gf-btn-xs" title="Make this character's settings in this tab match Global">⧉ Copy from Global…</button>
-                    <button type="button" id="gf-tab-reset" class="gf-btn-xs">↺ Restore Defaults…</button>
+                    <button type="button" id="gf-tab-reset" class="gf-btn-xs"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Restore Defaults…</button>
                 </div>
             </div>
         `;
@@ -852,10 +876,10 @@ export function createSettingsModalController(runtime) {
                 const preview = await runtime.clerk.analyzeCardAndBootstrap();
                 openBootstrapConfirmModal(preview);
             } catch (err) {
-                alert(`Card Analyzer: ${err.message}`);
+                alertDialog(err.message, { title: 'Card Analyzer' });
             } finally {
                 btn.disabled = false;
-                btn.textContent = '✨ Analyze Card';
+                btn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Analyze Card';
             }
         });
 
