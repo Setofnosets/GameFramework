@@ -51,15 +51,21 @@ export function createReplyPillController(runtime) {
             }
             if (mergeChoice.has(newKey) && world.cast[mergeChoice.get(newKey)]) select.value = mergeChoice.get(newKey);
             select.addEventListener('click', (ev) => ev.stopPropagation());
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'gf-btn-xs gf-btn-primary';
+            button.textContent = 'Merge';
+            // Merge stays disabled until a target is chosen, so the empty-pick path below is only a fallback.
+            const syncMergeEnabled = () => {
+                button.disabled = !select.value;
+                button.title = select.value ? '' : `Choose who ${newcomer.name} is first`;
+            };
+            syncMergeEnabled();
             select.addEventListener('change', () => {
                 if (select.value) mergeChoice.set(newKey, select.value);
                 else mergeChoice.delete(newKey);
+                syncMergeEnabled();
             });
-
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'gf-btn-xs';
-            button.textContent = 'Merge';
             button.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 const toKey = select.value;
@@ -125,13 +131,14 @@ export function createReplyPillController(runtime) {
         wrap.className = 'gf-reply-pill-wrap';
 
         const activeCount = entries.filter(e => !e.disabled).length;
+        const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
         const summary = entries.find(e => e.summary)?.summary
-            || (entries.length ? `${activeCount} module(s) updated` : `${mergeRows.length} newcomer(s) to confirm`);
+            || (entries.length ? `${plural(activeCount, 'module')} updated` : `${plural(mergeRows.length, 'newcomer')} to confirm`);
 
         const pill = document.createElement('button');
         pill.type = 'button';
         pill.className = 'gf-reply-pill';
-        pill.innerHTML = `<span class="gf-pill-dot"></span> State: <span class="gf-pill-sum"></span> <span class="gf-pill-count">(${activeCount}/${entries.length})</span>`;
+        pill.innerHTML = `<span class="gf-pill-dot"></span> State: <span class="gf-pill-sum"></span> ${entries.length ? `<span class="gf-pill-count">(${activeCount}/${entries.length})</span>` : ''}`;
         pill.querySelector('.gf-pill-sum').textContent = summary;
 
         const drawerKey = uid || `idx_${msgIndex}`;

@@ -17,6 +17,7 @@ import { createCompanionDrawerController } from './src/ui/companion-drawer.js';
 import { createFloatingClassWidget, showNarrativeToasts } from './src/ui/class-codex.js';
 import { initRichTooltips } from './src/ui/tooltip.js';
 import { initMobileLayout } from './src/ui/mobile.js';
+import { initModalKeys } from './src/ui/modal-keys.js';
 
 let initialized = false;
 
@@ -80,6 +81,7 @@ function initGameFramework() {
     hud.mount();
     presentBar.mount();
     initRichTooltips();
+    initModalKeys();
     classWidget.render();
     decorateAllCyoaMessages();
     replyPill.renderAll();
