@@ -878,6 +878,19 @@ export const CLERK_GATE_MODULES = [
     { id: 'narratedCombat', desc: 'Did a fight start, end, or did any enemy take damage, heal, use a skill, or change status?' },
 ];
 
+/** Gate question for customTrackers while the Clerk may spawn trackers: a brand-new arc must count, or the first tracker can never appear. */
+export const CLERK_GATE_DYNAMIC_TRACKERS_DESC = 'Did any custom plot tracker, clock, alarm, or meter value change, OR did a new multi-turn pressure begin (a countdown, alarm, heist, ritual, investigation, hunt, curse or other lasting condition) that deserves its own tracker, OR did a tracked arc resolve?';
+
+/** True when dynamic spawning is on and nothing is being tracked yet (manual schemas or active dynamic trackers). */
+export function trackerSpawnOpen(config = {}, state = {}) {
+    if (!config.modules?.customTrackers || !config.customTrackers?.dynamicEnabled) return false;
+    const manual = (config.customTrackers?.schemas || []).filter(s => s && (s.name || s.id));
+    const metaMap = state.customTrackers?.meta || {};
+    const dyn = Object.values(state.customTrackers?.dynamicTrackers || {})
+        .filter(t => t && (metaMap[t.id]?.status || t.status) !== 'archived');
+    return manual.length === 0 && dyn.length === 0;
+}
+
 export function buildPostTurnDecisionQuestions({
     config = {},
     state = {},
@@ -891,6 +904,7 @@ export function buildPostTurnDecisionQuestions({
     const questions = {};
     const meta = {
         clerkModules: [],
+        trackerSpawnOpen: trackerSpawnOpen(config, state),
         customMap: {},
         combatChecked: false,
         lewdChecked: false,
@@ -906,9 +920,12 @@ export function buildPostTurnDecisionQuestions({
             } else if (!enabledMods[cfgKey]) continue;
             if (combatBoardActive && (m.id === 'rpgSheet' || m.id === 'economy')) continue;
             meta.clerkModules.push(m.id);
+            const desc = m.id === 'customTrackers' && config.customTrackers?.dynamicEnabled
+                ? CLERK_GATE_DYNAMIC_TRACKERS_DESC
+                : m.desc;
             questions[`clerk__${m.id}`] = {
                 type: 'noul',
-                instructions: `${tasks.clerkGatekeeper.instructions} Module "${m.id}": ${m.desc}`,
+                instructions: `${tasks.clerkGatekeeper.instructions} Module "${m.id}": ${desc}`,
             };
         }
     }
@@ -989,6 +1006,11 @@ export function applyPostTurnDecisionAnswers({ answers = {}, config = {}, meta =
                 if (!a || a.type === 'refusal' || a.refused) return true;
                 return a.type === 'noul' && a.noul >= threshold;
             });
+            // Chicken-and-egg guard: with dynamic spawning on and nothing tracked yet, keep the spawn
+            // schema in any Clerk pass that runs anyway, so the first tracker can be created.
+            if (meta.trackerSpawnOpen && triggeredClerkModules.length && meta.clerkModules.includes('customTrackers') && !triggeredClerkModules.includes('customTrackers')) {
+                triggeredClerkModules.push('customTrackers');
+            }
             shouldSkipClerk = triggeredClerkModules.length === 0;
         }
     }

@@ -837,6 +837,22 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
     .gf-flash { box-shadow: inset 0 0 0 1px var(--gf-accent); }
 }
 
+/* Custom / dynamic tracker field styles (src/ui/tracker-render.js) */
+.gf-ct-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; font-size: var(--gf-fs-sm); }
+.gf-ct-row-wrap { align-items: flex-start; }
+.gf-ct-label { color: var(--gf-muted); flex-shrink: 0; }
+.gf-ct-num { font-variant-numeric: tabular-nums; }
+.gf-ct-units { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: auto; margin-right: 6px; }
+.gf-ct-orb { width: 10px; height: 10px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--gf-ct-c) 70%, transparent); background: transparent; }
+.gf-ct-orb.gf-ct-on { background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--gf-ct-c) 55%, white), var(--gf-ct-c)); box-shadow: 0 0 5px color-mix(in srgb, var(--gf-ct-c) 60%, transparent); }
+.gf-ct-slot { width: 12px; height: 8px; border-radius: 2px; border: 1px solid color-mix(in srgb, var(--gf-ct-c) 60%, transparent); background: var(--gf-surface-2); }
+.gf-ct-slot.gf-ct-on { background: var(--gf-ct-c); }
+.gf-ct-pills { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.gf-ct-pill { display: inline-block; padding: 1px 8px; border-radius: var(--gf-radius-pill); color: var(--gf-ct-c); border: 1px solid color-mix(in srgb, var(--gf-ct-c) 45%, transparent); background: color-mix(in srgb, var(--gf-ct-c) 14%, transparent); font-size: var(--gf-fs-xs); }
+.gf-ct-pill.gf-ct-open { opacity: 0.6; }
+.gf-ct-pill.gf-ct-done { opacity: 1; }
+.gf-ct-colored { color: var(--gf-ct-c); font-weight: 600; }
+
 /* Narrated Combat panel (Combat tab, Narration style) */
 .gf-nc-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .gf-nc-title > span:first-child { flex: 1; min-width: 0; }

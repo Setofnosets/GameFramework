@@ -26,6 +26,8 @@ import { importLibraryPackagesFromText } from '../host/character-library.js';
 import {
     TRACKER_TEMPLATES,
     TRACKER_FIELD_TYPES,
+    TRACKER_DISPLAY_STYLES,
+    TRACKER_COLORS,
     resolveAllTrackers,
     slugifyTracker,
 } from '../modules/custom-trackers.js';
@@ -654,6 +656,13 @@ export function openCustomTrackerEditor(runtime) {
             <input class="gf-input gf-nf-label" placeholder="Field ${i + 1} label (e.g. Alert)" style="flex:1;" />
             <select class="gf-select-xs gf-nf-type">${TRACKER_FIELD_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}</select>
             <input class="gf-input gf-nf-max" type="number" value="100" style="width:65px;" title="Max (for meter)" />
+            <select class="gf-select-xs gf-nf-display" title="Look (bar, orbs, slots, pill, colored text, pills)">
+                <option value="">default look</option>
+                ${[...new Set(Object.values(TRACKER_DISPLAY_STYLES).flat())].map(d => `<option value="${d}">${d}</option>`).join('')}
+            </select>
+            <select class="gf-select-xs gf-nf-color" title="Color (heat: green to red as it rises, vital: red to green)">
+                ${TRACKER_COLORS.map(c => `<option value="${c}">${c}</option>`).join('')}
+            </select>
         </div>
     `;
 
@@ -749,7 +758,10 @@ export function openCustomTrackerEditor(runtime) {
                 if (!label) return;
                 const type = row.querySelector('.gf-nf-type')?.value || 'text';
                 const max = Number(row.querySelector('.gf-nf-max')?.value) || 100;
-                fields.push({ id: slugifyTracker(label) || `f_${i}`, label, type, ...(type === 'meter' ? { min: 0, max } : {}) });
+                const display = row.querySelector('.gf-nf-display')?.value || '';
+                const color = row.querySelector('.gf-nf-color')?.value || '';
+                // Styles that don't fit the field type are dropped by normalizeTrackerField.
+                fields.push({ id: slugifyTracker(label) || `f_${i}`, label, type, display, color, ...(type === 'meter' ? { min: 0, max } : {}) });
             });
         }
         recordUserEdit(runtime, 'customTrackers', {

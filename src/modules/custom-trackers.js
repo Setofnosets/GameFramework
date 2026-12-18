@@ -10,6 +10,26 @@ import { deepClone, clampNumber } from '../core/store/json-patch.js';
 
 export const TRACKER_FIELD_TYPES = ['meter', 'number', 'text', 'checklist', 'list'];
 
+/**
+ * Visual styles a field can be drawn with. The first style of each type is its default.
+ * - bar: colored progress bar · orbs: row of filled/empty orbs · slots: segmented boxes
+ * - plain: label + value · pill: value in a colored pill · colored: value as colored text
+ * - pills: each list/checklist entry as a pill
+ */
+export const TRACKER_DISPLAY_STYLES = {
+    meter: ['bar', 'orbs', 'slots', 'pill', 'colored', 'plain'],
+    number: ['plain', 'pill', 'colored', 'orbs', 'slots'],
+    text: ['plain', 'pill', 'colored'],
+    checklist: ['plain', 'pills'],
+    list: ['plain', 'pills'],
+};
+
+/**
+ * Colors a field can use. "heat" shifts green → red as the value rises (alarm, corruption);
+ * "vital" shifts red → green as it rises (health, integrity). Both only change with numeric values.
+ */
+export const TRACKER_COLORS = ['accent', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'purple', 'pink', 'gray', 'heat', 'vital'];
+
 export const TRACKER_TEMPLATES = {
     heist_alert: {
         id: 'heist_alert',
@@ -19,9 +39,9 @@ export const TRACKER_TEMPLATES = {
         goal: 'Escape with the vault prize before lockdown',
         expiryCondition: 'Heist concludes or alarm resets',
         fields: [
-            { id: 'alert', label: 'Alarm Level', type: 'meter', min: 0, max: 100, defaultValue: 0 },
-            { id: 'guards', label: 'Alerted Patrols', type: 'number', defaultValue: 0 },
-            { id: 'phase', label: 'Current Phase', type: 'text', defaultValue: 'Infiltration' },
+            { id: 'alert', label: 'Alarm Level', type: 'meter', min: 0, max: 100, defaultValue: 0, color: 'heat' },
+            { id: 'guards', label: 'Alerted Patrols', type: 'number', defaultValue: 0, display: 'pill', color: 'red' },
+            { id: 'phase', label: 'Current Phase', type: 'text', defaultValue: 'Infiltration', display: 'colored', color: 'amber' },
             { id: 'objectives', label: 'Objectives', type: 'checklist', defaultValue: [{ label: 'Bypass outer gate', done: false }, { label: 'Crack vault', done: false }] },
         ],
     },
@@ -33,9 +53,9 @@ export const TRACKER_TEMPLATES = {
         goal: 'Purge or master the creeping affliction',
         expiryCondition: '',
         fields: [
-            { id: 'stage', label: 'Corruption', type: 'meter', min: 0, max: 100, defaultValue: 10 },
-            { id: 'symptoms', label: 'Active Symptoms', type: 'list', defaultValue: [] },
-            { id: 'trigger', label: 'Trigger / Seal', type: 'text', defaultValue: 'Dormant' },
+            { id: 'stage', label: 'Corruption', type: 'meter', min: 0, max: 100, defaultValue: 10, color: 'purple' },
+            { id: 'symptoms', label: 'Active Symptoms', type: 'list', defaultValue: [], display: 'pills', color: 'pink' },
+            { id: 'trigger', label: 'Trigger / Seal', type: 'text', defaultValue: 'Dormant', display: 'colored', color: 'purple' },
         ],
     },
     base_ship: {
@@ -46,10 +66,10 @@ export const TRACKER_TEMPLATES = {
         goal: 'Maintain and upgrade headquarters or vessel',
         expiryCondition: '',
         fields: [
-            { id: 'integrity', label: 'Integrity', type: 'meter', min: 0, max: 100, defaultValue: 100 },
+            { id: 'integrity', label: 'Integrity', type: 'meter', min: 0, max: 100, defaultValue: 100, color: 'vital' },
             { id: 'supplies', label: 'Supplies (Days)', type: 'number', defaultValue: 10 },
-            { id: 'upgrades', label: 'Installed Upgrades', type: 'list', defaultValue: [] },
-            { id: 'morale', label: 'Crew Morale', type: 'text', defaultValue: 'Steady' },
+            { id: 'upgrades', label: 'Installed Upgrades', type: 'list', defaultValue: [], display: 'pills', color: 'teal' },
+            { id: 'morale', label: 'Crew Morale', type: 'text', defaultValue: 'Steady', display: 'pill', color: 'blue' },
         ],
     },
     investigation: {
@@ -60,8 +80,8 @@ export const TRACKER_TEMPLATES = {
         goal: 'Uncover the culprit and motive',
         expiryCondition: 'Case solved or trail goes cold',
         fields: [
-            { id: 'progress', label: 'Case Progress', type: 'meter', min: 0, max: 100, defaultValue: 0 },
-            { id: 'suspects', label: 'Suspects', type: 'list', defaultValue: [] },
+            { id: 'progress', label: 'Case Progress', type: 'meter', min: 0, max: 100, defaultValue: 0, color: 'blue' },
+            { id: 'suspects', label: 'Suspects', type: 'list', defaultValue: [], display: 'pills', color: 'orange' },
             { id: 'leads', label: 'Leads', type: 'checklist', defaultValue: [{ label: 'Inspect crime scene', done: false }] },
         ],
     },
@@ -73,8 +93,62 @@ export const TRACKER_TEMPLATES = {
         goal: 'Stop the looming deadline before segments fill',
         expiryCondition: 'Clock completes or threat is neutralized',
         fields: [
-            { id: 'segments', label: 'Clock Segments', type: 'meter', min: 0, max: 8, defaultValue: 0 },
-            { id: 'status', label: 'Omen / Escalation', type: 'text', defaultValue: 'Quiet' },
+            { id: 'segments', label: 'Clock Segments', type: 'meter', min: 0, max: 8, defaultValue: 0, display: 'slots', color: 'red' },
+            { id: 'status', label: 'Omen / Escalation', type: 'text', defaultValue: 'Quiet', display: 'colored', color: 'red' },
+        ],
+    },
+    resource_orbs: {
+        id: 'resource_orbs',
+        name: 'Resource Orbs',
+        scope: 'permanent',
+        kind: 'fields',
+        goal: 'Spend and recover a limited personal resource (mana, ki, luck)',
+        expiryCondition: '',
+        fields: [
+            { id: 'charges', label: 'Charges', type: 'meter', min: 0, max: 5, defaultValue: 5, display: 'orbs', color: 'blue' },
+            { id: 'overflow', label: 'Overflow', type: 'meter', min: 0, max: 3, defaultValue: 0, display: 'orbs', color: 'purple' },
+            { id: 'state', label: 'State', type: 'text', defaultValue: 'Rested', display: 'pill', color: 'teal' },
+        ],
+    },
+    supply_slots: {
+        id: 'supply_slots',
+        name: 'Supply Slots',
+        scope: 'temporary',
+        kind: 'fields',
+        goal: 'Make the expedition supplies last until the objective',
+        expiryCondition: 'Expedition ends or party resupplies',
+        fields: [
+            { id: 'rations', label: 'Rations', type: 'meter', min: 0, max: 6, defaultValue: 6, display: 'slots', color: 'amber' },
+            { id: 'torches', label: 'Torches / Light', type: 'meter', min: 0, max: 4, defaultValue: 4, display: 'slots', color: 'orange' },
+            { id: 'lost', label: 'Lost / Spent', type: 'list', defaultValue: [], display: 'pills', color: 'gray' },
+        ],
+    },
+    standing_pills: {
+        id: 'standing_pills',
+        name: 'Standing & Reputation',
+        scope: 'permanent',
+        kind: 'fields',
+        goal: 'Track how a town, court or crew sees the party',
+        expiryCondition: '',
+        fields: [
+            { id: 'standing', label: 'Standing', type: 'meter', min: 0, max: 100, defaultValue: 50, color: 'vital' },
+            { id: 'title', label: 'Known As', type: 'text', defaultValue: 'Strangers', display: 'pill', color: 'accent' },
+            { id: 'favors', label: 'Favors Owed', type: 'number', defaultValue: 0, display: 'orbs', color: 'green' },
+            { id: 'rumors', label: 'Rumors', type: 'list', defaultValue: [], display: 'pills', color: 'pink' },
+        ],
+    },
+    hunt_tracker: {
+        id: 'hunt_tracker',
+        name: 'The Hunt',
+        scope: 'temporary',
+        kind: 'fields',
+        goal: 'Run the quarry down before it escapes',
+        expiryCondition: 'Quarry caught, slain or lost',
+        fields: [
+            { id: 'trail', label: 'Trail Freshness', type: 'meter', min: 0, max: 100, defaultValue: 70, color: 'vital' },
+            { id: 'wounds', label: 'Wounds on Quarry', type: 'meter', min: 0, max: 4, defaultValue: 0, display: 'orbs', color: 'red' },
+            { id: 'mood', label: 'Quarry Behavior', type: 'text', defaultValue: 'Wary', display: 'colored', color: 'orange' },
+            { id: 'signs', label: 'Signs Found', type: 'checklist', defaultValue: [{ label: 'Tracks', done: false }, { label: 'Lair', done: false }], display: 'pills', color: 'green' },
         ],
     },
 };
@@ -97,6 +171,11 @@ export function normalizeTrackerField(raw = {}, idx = 0) {
         field.max = Number.isFinite(Number(raw.max)) ? Number(raw.max) : 100;
         if (field.max <= field.min) field.max = field.min + 100;
     }
+    const styles = TRACKER_DISPLAY_STYLES[type];
+    const display = String(raw.display || raw.style || '').trim().toLowerCase();
+    if (display && styles.includes(display) && display !== styles[0]) field.display = display;
+    const color = String(raw.color || '').trim().toLowerCase();
+    if (color && TRACKER_COLORS.includes(color)) field.color = color;
     if (raw.defaultValue !== undefined) field.defaultValue = deepClone(raw.defaultValue);
     return field;
 }
@@ -174,6 +253,23 @@ function coerceFieldValue(field, rawVal) {
     return String(rawVal ?? '');
 }
 
+/**
+ * Copies the dynamic-spawn policy (on/off and caps) into a Clerk delta at record time, so replaying
+ * the journal later gives the same result even if the settings changed since.
+ */
+export function stampSpawnPolicy(delta, config = {}) {
+    if (!delta || typeof delta !== 'object' || !Array.isArray(delta.spawnTrackers) || !delta.spawnTrackers.length) return delta;
+    const ct = config.customTrackers || {};
+    return {
+        ...delta,
+        _spawnPolicy: {
+            dynamicEnabled: Boolean(ct.dynamicEnabled),
+            maxTemporary: Math.max(1, Number(ct.maxTemporary ?? 4)),
+            maxPermanent: Math.max(1, Number(ct.maxPermanent ?? 4)),
+        },
+    };
+}
+
 export const customTrackersModule = {
     id: 'customTrackers',
     label: 'Custom & Dynamic Trackers',
@@ -202,14 +298,26 @@ export const customTrackersModule = {
         const ctCfg = cfg.customTrackers || {};
         const seq = ctx.seq || 0;
         const isUser = ctx.source === 'user';
-        const maxTemp = Math.max(1, Number(ctCfg.maxTemporary ?? 4));
-        const maxPerm = Math.max(1, Number(ctCfg.maxPermanent ?? 4));
+        // State is rebuilt by replaying the journal with the *current* config. A spawn recorded while
+        // dynamic trackers were on must survive turning them off (or lowering a cap) later, so the
+        // policy in force when it was recorded wins over the live one.
+        const policy = delta && typeof delta === 'object' && delta._spawnPolicy && typeof delta._spawnPolicy === 'object'
+            ? delta._spawnPolicy
+            : ctCfg;
+        const dynamicAllowed = Boolean(policy.dynamicEnabled);
+        const maxTemp = Math.max(1, Number(policy.maxTemporary ?? 4));
+        const maxPerm = Math.max(1, Number(policy.maxPermanent ?? 4));
 
         // 1. Spawn dynamic trackers (from Clerk or user)
         if (Array.isArray(delta.spawnTrackers)) {
-            for (const raw of delta.spawnTrackers) {
-                if (!raw?.name) continue;
-                if (!isUser && !ctCfg.dynamicEnabled) {
+            for (const rawIn of delta.spawnTrackers) {
+                // Models sometimes say "title" instead of "name".
+                const raw = rawIn && !rawIn.name && rawIn.title ? { ...rawIn, name: rawIn.title } : rawIn;
+                if (!raw?.name) {
+                    if (raw && typeof raw === 'object') notes.push('Skipped tracker spawn with no name');
+                    continue;
+                }
+                if (!isUser && !dynamicAllowed) {
                     notes.push(`Skipped dynamic spawn "${raw.name}" (dynamic trackers disabled)`);
                     continue;
                 }
@@ -336,7 +444,7 @@ export const customTrackersModule = {
         const valueUpdates = delta.trackers && typeof delta.trackers === 'object' ? delta.trackers : delta;
         const allTrackers = resolveAllTrackers(state, cfg);
         const schemaMap = Object.fromEntries(allTrackers.map(t => [t.id, t]));
-        const reservedKeys = new Set(['spawnTrackers', 'retireTrackers', 'promoteTracker', 'toggleLock', 'toggleInject', 'restoreTracker', 'deleteTracker', 'upsertTracker', 'trackers']);
+        const reservedKeys = new Set(['_spawnPolicy', 'spawnTrackers', 'retireTrackers', 'promoteTracker', 'toggleLock', 'toggleInject', 'restoreTracker', 'deleteTracker', 'upsertTracker', 'trackers']);
 
         for (const [tid, val] of Object.entries(valueUpdates)) {
             if (reservedKeys.has(tid)) continue;

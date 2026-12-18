@@ -137,7 +137,7 @@ export function buildClerkMessages({
                 const maxPerm = config.customTrackers?.maxPermanent ?? 4;
                 schemaParts.push(`"customTrackers": {
   "trackers": { ${list} },
-  "spawnTrackers": [{ "name": "string", "scope": "temporary|permanent", "goal": "string", "expiryCondition": "string (for temporary)", "kind": "fields|text", "fields": [{ "id": "slug", "label": "string", "type": "meter|number|text|checklist|list", "max": 100 }], "initialValues": {} }],
+  "spawnTrackers": [{ "name": "string", "scope": "temporary|permanent", "goal": "string", "expiryCondition": "string (for temporary)", "kind": "fields|text", "fields": [{ "id": "slug", "label": "string", "type": "meter|number|text|checklist|list", "max": 100, "display": "optional style", "color": "optional color" }], "initialValues": {} }],
   "retireTrackers": [{ "id": "trackerId", "reason": "why this temporary arc resolved" }]
 } // Dynamic caps: Temporary ${curTemp}/${maxTemp}, Permanent ${curPerm}/${maxPerm}`);
             } else {
@@ -253,7 +253,9 @@ export function buildClerkMessages({
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
         ] : []),
         ...(isModOn('customTrackers') && config.customTrackers?.dynamicEnabled ? [
-            '- Dynamic Trackers Rubric (Significant Arc/Mechanic Only): Spawn a temporary tracker ONLY for a distinct multi-turn arc/pressure (e.g. heist alarm, ritual clock, investigation) and retire it once resolved. Spawn a permanent tracker ONLY for a lasting campaign-wide system (e.g. curse, base/ship). NEVER duplicate World State, Bonds, Quests, Factions, or Class Mastery.',
+            '- Dynamic Trackers: you MAY create trackers. Spawning one is a change, so it is exempt from the "omit what did not change" rule. When the latest turn starts a distinct multi-turn arc with a pressure that rises or falls (an alarm, countdown, ritual, heist, investigation, hunt, siege, escape), add a temporary tracker in customTrackers.spawnTrackers with 1-4 measurable fields and retire it with retireTrackers once the arc resolves. When a lasting campaign-wide system appears (a curse, corruption, base/ship, reputation with a power, a limited resource), spawn a permanent tracker. Prefer a tracker over a bare world.timers or threadsAdd note when the pressure has a number or stages worth watching.',
+            '- Dynamic Trackers limits: stay within the caps shown beside the schema, never spawn a tracker whose name or purpose matches an existing one, and do not re-track what World State, Bonds, Quests, Factions or Class Mastery already hold (HP, gold, a bond meter, a quest checklist).',
+            '- Tracker looks: each field may set "display" (meter: bar|orbs|slots|pill|colored; number: plain|pill|colored|orbs|slots; text: plain|pill|colored; list/checklist: plain|pills) and "color" (accent|red|orange|amber|green|teal|blue|purple|pink|gray|heat|vital; heat goes green to red as it rises, vital red to green). Use orbs or slots for small meters (max 8 or less), heat for danger, vital for health or integrity.',
         ] : []),
         ...(narratedCombatPart ? narratedCombatPart.rules : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',

@@ -15,11 +15,26 @@ import {
     invalidateChatCommitGuards,
 } from './pass-affinity.js';
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
+import { customTrackersModule, stampSpawnPolicy } from '../modules/custom-trackers.js';
 import { isAutoPlayerCardOn } from '../modules/player-card.js';
 import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { npcAiSchema, npcCardLayout } from '../modules/npcs.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { uploadGzipArchive } from './storage.js';
+
+/**
+ * Dry-runs a Clerk customTrackers delta against the current state and returns the reasons any
+ * spawn/retire was refused (dynamic off, cap reached, locked, no name), so they can be shown.
+ */
+export function previewTrackerNotes(store, delta, config) {
+    try {
+        const prev = store.getState('customTrackers');
+        const res = customTrackersModule.apply(prev, delta, { config, source: 'clerk', seq: 0 });
+        return (res.notes || []).filter(n => /^Skipped|^Refused/.test(n));
+    } catch {
+        return [];
+    }
+}
 
 export function classifyWorkerError(err, rawText = '') {
     const msg = String(err?.message || err || '');
@@ -211,19 +226,29 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                 const moduleIds = ['world', 'bonds', 'notebook', 'npcs', 'customTrackers', 'chatter', 'rpgSheet', 'economy', 'factions', 'classSystem'];
                 const recorded = [];
 
+                const trackerNotes = [];
                 for (const mid of moduleIds) {
                     if (!config.modules?.[mid]) continue;
                     if (!updates[mid] || typeof updates[mid] !== 'object') continue;
+                    let delta = updates[mid];
+                    let notes = [];
+                    if (mid === 'customTrackers') {
+                        delta = stampSpawnPolicy(delta, config);
+                        notes = previewTrackerNotes(store, delta, config);
+                        trackerNotes.push(...notes);
+                    }
                     const entry = store.recordEntry(msgIndex, {
                         module: mid,
-                        delta: updates[mid],
+                        delta,
                         summary,
+                        notes,
                         raw,
                         swipe: targetSwipe,
                         source: 'clerk',
                     });
                     if (entry) recorded.push(entry);
                 }
+                if (trackerNotes.length) console.info('[GameFramework] Custom trackers:', trackerNotes.join('; '));
                 // Narrated Combat tracker (Combat module on, Narration style).
                 if (isNarratedCombatOn(config) && updates.narratedCombat && typeof updates.narratedCombat === 'object'
                     && (!allowedModules || allowedModules.includes('narratedCombat'))) {
@@ -256,7 +281,8 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                     uploadGzipArchive(chatId, compacted.archived).catch(() => {});
                 }
 
-                setStatus({ state: 'idle', message: summary, lastRunAt: Date.now(), lastError: null });
+                const statusMsg = trackerNotes.length ? `${summary} · Trackers: ${trackerNotes.join('; ')}` : summary;
+                setStatus({ state: 'idle', message: statusMsg, lastRunAt: Date.now(), lastError: null });
                 if (onStateChanged) onStateChanged({ reason, msgIndex, recorded });
                 return { ok: true, summary, recorded };
             } catch (err) {
