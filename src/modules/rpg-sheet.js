@@ -858,6 +858,7 @@ export const rpgSheetModule = {
 
         finishAdvancement();
         finishProgression();
+        if (progActive) finishAdvancement();
         return { state, applied, notes };
     },
 
