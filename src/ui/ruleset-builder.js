@@ -1,14 +1,13 @@
 /**
  * Visual Stat Sheet & Ruleset Customizer Modal (#gf-ruleset-builder).
  * Clone any of the 5 starter templates or Blank, edit arbitrary Attributes, Modifier Modes,
- * Role Bindings, Custom Saves, Derived Sheet Formulas, Leveling (advancement profile), and Toggleable Sheet Sections.
+ * Role Bindings, Custom Saves, Derived Sheet Formulas, Leveling (advancement profile), and the Character Card Profile.
  */
 
 import { deepClone } from '../core/store/json-patch.js';
 import {
     RULESET_PACKS,
     MODIFIER_MODES,
-    DEFAULT_SHEET_SECTIONS,
     createBlankCustomSchema,
     normalizeCustomRuleset,
 } from '../core/rulesets/rulesets.js';
@@ -16,6 +15,7 @@ import { normalizeProgression, normalizeProgressionPool, getProgressionPreset, P
 import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
 import { alertDialog } from './dialogs.js';
 import { levelingSectionHtml, bindLeveling, applyAdvancementPreset, advancementErrors } from './leveling-editor.js';
+import { cardProfileEditorHtml, bindCardProfileEditor, finalizeCardProfileDraft } from './card-profile-editor.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -188,24 +188,17 @@ export function openRulesetBuilder({ runtime, onApply }) {
 
                     ${progressionSectionHtml()}
 
-                    <div class="gf-section-label">Toggleable Sheet Sections</div>
-                    <div class="gf-mod-grid">
-                        ${Object.keys(DEFAULT_SHEET_SECTIONS).map(sec => `
-                            <label class="gf-toggle-row">
-                                <input type="checkbox" class="rb-sec" data-sec="${sec}" ${draft.sections?.[sec] !== false ? 'checked' : ''} />
-                                <span>${sec}</span>
-                            </label>
-                        `).join('')}
-                    </div>
+                    ${cardProfileEditorHtml(draft, { config: runtime.getConfig?.() })}
                 </div>
             </div>
         `;
 
         bindProgression();
         bindLeveling(backdrop, () => draft, render);
+        bindCardProfileEditor(backdrop, draft, render);
         backdrop.querySelector('.gf-rb-close').addEventListener('click', () => backdrop.remove());
         backdrop.querySelector('.gf-rb-export')?.addEventListener('click', () => {
-            const json = JSON.stringify(normalizeCustomRuleset(draft), null, 2);
+            const json = JSON.stringify(normalizeCustomRuleset(finalizeCardProfileDraft(draft)), null, 2);
             const blob = new Blob([json], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -239,7 +232,7 @@ export function openRulesetBuilder({ runtime, onApply }) {
                 alertDialog(Object.entries(advErrs).map(([k, v]) => `${k}: ${v}`).join('\n'), { title: 'Fix the Leveling settings first' });
                 return;
             }
-            const norm = normalizeCustomRuleset(draft);
+            const norm = normalizeCustomRuleset(finalizeCardProfileDraft(draft));
             const btn = e.currentTarget;
             btn.disabled = true;
             const ok = await confirmProgressionSystemSwitch(runtime, norm.id);
@@ -274,9 +267,6 @@ export function openRulesetBuilder({ runtime, onApply }) {
         }));
         backdrop.querySelectorAll('.rb-role').forEach(sel => sel.addEventListener('change', () => {
             draft.roles = { ...(draft.roles || {}), [sel.dataset.role]: sel.value };
-        }));
-        backdrop.querySelectorAll('.rb-sec').forEach(cb => cb.addEventListener('change', () => {
-            draft.sections = { ...(draft.sections || DEFAULT_SHEET_SECTIONS), [cb.dataset.sec]: cb.checked };
         }));
         backdrop.querySelector('#rb-ai-go').addEventListener('click', async () => {
             const desc = backdrop.querySelector('#rb-ai-prompt').value.trim();

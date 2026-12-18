@@ -10,6 +10,7 @@ import { deepClone } from '../store/json-patch.js';
 import { evaluateFormula } from '../scripting/declarative-engine.js';
 import { normalizeProgression } from './progression.js';
 import { serializeAdvancement, proficiencyBonus } from './advancement.js';
+import { normalizeCardProfile } from '../entities/card-profiles.js';
 
 export const DEFAULT_SHEET_SECTIONS = {
     combatLines: true,
@@ -300,5 +301,6 @@ export function normalizeCustomRuleset(raw = {}) {
         sections: { ...DEFAULT_SHEET_SECTIONS, ...(raw.sections || {}) },
         ...(raw.progression ? { progression: normalizeProgression(raw.progression) } : {}),
         ...(raw.advancement ? { advancement: serializeAdvancement(raw.advancement) } : {}),
+        ...(raw.cardProfile ? { cardProfile: normalizeCardProfile(raw.cardProfile) } : {}),
     };
 }

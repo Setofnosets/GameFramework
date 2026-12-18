@@ -15,6 +15,7 @@ import {
     invalidateChatCommitGuards,
 } from './pass-affinity.js';
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
+import { isAutoPlayerCardOn } from '../modules/player-card.js';
 import { npcAiSchema, npcCardLayout } from '../modules/npcs.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { uploadGzipArchive } from './storage.js';
@@ -215,6 +216,18 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                     const entry = store.recordEntry(msgIndex, {
                         module: mid,
                         delta: updates[mid],
+                        summary,
+                        raw,
+                        swipe: targetSwipe,
+                        source: 'clerk',
+                    });
+                    if (entry) recorded.push(entry);
+                }
+                // Automatic narrative player card (RPG Sheet off): stored on the rpgSheet slice.
+                if (!config.modules?.rpgSheet && isAutoPlayerCardOn(config) && updates.playerCard && typeof updates.playerCard === 'object') {
+                    const entry = store.recordEntry(msgIndex, {
+                        module: 'rpgSheet',
+                        delta: { playerCard: updates.playerCard },
                         summary,
                         raw,
                         swipe: targetSwipe,

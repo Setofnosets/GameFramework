@@ -7,6 +7,16 @@
 import { deepClone } from '../store/json-patch.js';
 import { getRuleset } from '../rulesets/rulesets.js';
 import { normalizeCardSectionsData } from './card-sections.js';
+import { normalizeCardOverrides } from './card-profiles.js';
+
+/** Card profile overrides + custom resource pools travel with a library character (only when set). */
+function cardProfileData(src = {}) {
+    const ov = normalizeCardOverrides(src?.cardOverrides);
+    const pools = src?.customPools && typeof src.customPools === 'object' && !Array.isArray(src.customPools) && Object.keys(src.customPools).length
+        ? deepClone(src.customPools)
+        : null;
+    return { ...(ov ? { cardOverrides: ov } : {}), ...(pools ? { customPools: pools } : {}) };
+}
 
 /** Copies a card's section values + one-off section definitions (deep, normalized). */
 function sectionData(src = {}) {
@@ -106,6 +116,7 @@ export function createLibraryCharacterRecord(input = {}) {
         sourceText: String(input.sourceText || ''),
         buildSnapshot: input.buildSnapshot ? normalizeBuildSnapshot(input.buildSnapshot) : null,
         ...sectionData(input),
+        ...cardProfileData(input),
         createdAt: Number(input.createdAt || now),
         updatedAt: now,
     };
@@ -191,6 +202,8 @@ export function extractCharacterFromSheetUnit(unit = {}, {
         portrait: unit.portrait || '',
         sections: unit.sections,
         customSections: unit.customSections,
+        cardOverrides: unit.cardOverrides,
+        customPools: unit.customPools,
         buildSnapshot,
     });
 }
@@ -281,6 +294,7 @@ export function libraryRecordToSheetUnit(libRec = {}, { schema = null, levelOver
         portrait: sanitizePortraitRef(libRec.portrait),
         libraryId: libRec.id || '',
         ...sectionData(libRec),
+        ...cardProfileData(libRec),
     };
 }
 

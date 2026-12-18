@@ -238,7 +238,7 @@ describe('skill-based mode', () => {
         expect(st.pc.xpEarned).toBe(5);
         expect(st.pc.pendingLevelUp).toBe(false);
         const proj = rpgSheetModule.projectForPrompt(st, { schema: sci });
-        expect(proj.fullText).toMatch(/Hero \((?!Lv)/);
+        expect(proj.fullText).not.toMatch(/Hero \(Lv/);
         expect(proj.fullText).toContain('IP 5');
         const res = apply(st, { levelUp: {} });
         expect(res.state.pc.level).toBe(1);

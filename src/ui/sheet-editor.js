@@ -7,6 +7,8 @@ import { deepClone } from '../core/store/json-patch.js';
 import { computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
 import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
+import { resolveCardProfile } from '../core/entities/card-profiles.js';
+import { cardOverrideEditorHtml, readCardOverrideInputs, bindCardOverrideEditor } from './card-profile-editor.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -59,6 +61,7 @@ export function openSheetEditor({ runtime }) {
                 max: Math.max(1, Number(backdrop.querySelector('#se-hd-max')?.value) || 1),
             };
         }
+        readCardOverrideInputs(backdrop, unit, schema);
         const cantripVal = backdrop.querySelector('#se-cantrips')?.value;
         if (cantripVal !== undefined) {
             const prevCantrips = new Map((unit.cantrips || []).map(c => [typeof c === 'string' ? c.toLowerCase() : String(c.name || '').toLowerCase(), c]));
@@ -76,6 +79,7 @@ export function openSheetEditor({ runtime }) {
             : Object.keys(pc.saves || { fort: 2, ref: 2, will: 2 }).map(id => ({ id, label: id.toUpperCase() }));
         const slotEntries = Object.entries(pc.spellSlots || {});
         const hd = pc.hitDice || { die: 'd8', cur: 1, max: 1 };
+        const vit = resolveCardProfile(schema, pc).vitals;
 
         backdrop.innerHTML = `
             <div class="gf-modal gf-combat-modal">
@@ -98,8 +102,8 @@ export function openSheetEditor({ runtime }) {
                         <div class="gf-form-row"><label>Species / Race</label><input id="se-species" class="gf-input" value="${esc(pc.species || '')}" placeholder="e.g. High Elf, Human..." /></div>
                         <div class="gf-form-row"><label>Gender</label><input id="se-gender" class="gf-input" value="${esc(pc.gender || '')}" placeholder="e.g. Woman, Man, Non-binary..." /></div>
                         <div class="gf-form-row"><label>Portrait URL</label><input id="se-portrait" class="gf-input" value="${esc(pc.portrait || '')}" placeholder="https:// or /characters/..." /></div>
-                        <div class="gf-form-row"><label>HP / Max HP</label><div class="gf-form-inline"><input id="se-hp" type="number" class="gf-input" value="${pc.hp ?? 25}" /><input id="se-maxhp" type="number" class="gf-input" value="${pc.maxHp ?? 25}" /></div></div>
-                        <div class="gf-form-row"><label>Willpower / Max</label><div class="gf-form-inline"><input id="se-wp" type="number" class="gf-input" value="${pc.willpower ?? 20}" /><input id="se-maxwp" type="number" class="gf-input" value="${pc.maxWillpower ?? 20}" /></div></div>
+                        <div class="gf-form-row"><label>${vit.hp.label === 'HP' ? 'HP / Max HP' : `${esc(vit.hp.label)} / Max`}</label><div class="gf-form-inline"><input id="se-hp" type="number" class="gf-input" value="${pc.hp ?? 25}" /><input id="se-maxhp" type="number" class="gf-input" value="${pc.maxHp ?? 25}" /></div></div>
+                        <div class="gf-form-row"><label>${esc(vit.willpower.label)} / Max</label><div class="gf-form-inline"><input id="se-wp" type="number" class="gf-input" value="${pc.willpower ?? 20}" /><input id="se-maxwp" type="number" class="gf-input" value="${pc.maxWillpower ?? 20}" /></div></div>
                     </div>
                     <div class="gf-form-grid" style="margin-top:6px;">
                         <div class="gf-form-row"><label>Appearance</label><input id="se-appearance" class="gf-input" value="${esc(pc.appearance || '')}" /></div>
@@ -113,6 +117,7 @@ export function openSheetEditor({ runtime }) {
                             ${addCardSectionFormHtml('se-cs')}
                         </div>
                     </details>
+                    ${cardOverrideEditorHtml(schema, pc)}
 
                     <div class="gf-section-label">Attributes (${esc(schema.name)} · ${esc(schema.modifierMode)})</div>
                     <div class="gf-stat-grid gf-stat-grid-edit">
@@ -199,6 +204,7 @@ export function openSheetEditor({ runtime }) {
         `;
 
         backdrop.querySelector('.gf-se-close').addEventListener('click', () => backdrop.remove());
+        bindCardOverrideEditor(backdrop, getActiveUnit, () => syncInputsToUnit(getActiveUnit()), render);
         backdrop.querySelectorAll('.se-tab').forEach(btn => btn.addEventListener('click', () => {
             syncInputsToUnit(getActiveUnit());
             activeKey = btn.dataset.key;

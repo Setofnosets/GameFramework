@@ -14,6 +14,7 @@ import { TIME_FORMATS } from '../core/time/clock.js';
 import { CYOA_SLOT_TYPES, STARTER_CYOA_CONTEXT_SLOTS } from '../core/prompt/cyoa.js';
 import { STORY_CONFIG_PRESETS, STORY_CONFIG_FIELDS, WRITING_STYLES, scanChatSlop, addCustomBannedPhrase, removeCustomBannedPhrase } from '../modules/writing-craft.js';
 import { RULESET_PACKS } from '../core/rulesets/rulesets.js';
+import { combatVitalsWarning } from '../core/entities/card-profiles.js';
 import { detectScriptCollisions, importScriptJson, exportScriptJson, setScriptEnabled } from '../core/scripting/script-schema.js';
 import { openScriptStudio } from './script-studio.js';
 import { openRulesetBuilder } from './ruleset-builder.js';
@@ -962,6 +963,14 @@ export function createSettingsModalController(runtime) {
                         <option value="always" ${cfg.combat?.lewdTriggerMode === 'always' ? 'selected' : ''}>Always</option>
                     </select>
                 </div>
+                ${(() => {
+                    const warn = combatVitalsWarning(cfg, runtime.getActiveSchema?.());
+                    return warn ? `<div class="gf-card" style="border-color:var(--gf-warn);"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ${esc(warn)}</div>` : '';
+                })()}
+                <label class="gf-toggle-row" title="While the RPG Sheet module is off, the player (and companions) still get a narrative card: identity, card sections, statuses and meters. It is sent to the narrator only once it has content.">
+                    <input id="gf-auto-pcard" type="checkbox" ${cfg.rpg?.autoPlayerCard !== false ? 'checked' : ''} />
+                    <span>Automatic narrative player card when the RPG Sheet is off</span>
+                </label>
                 <div class="gf-chips">
                     <button type="button" id="gf-open-rb" class="gf-btn gf-btn-primary"><i class="fa-solid fa-gear" aria-hidden="true"></i> Customize Stat Sheet & Ruleset</button>
                     <button type="button" id="gf-open-codex-s" class="gf-btn"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Open Class Codex</button>
@@ -1023,6 +1032,7 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-combat-style').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), style: e.target.value }; }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
+            body.querySelector('#gf-auto-pcard')?.addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), autoPlayerCard: e.target.checked }; }));
             body.querySelector('#gf-lore-max').addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxActivations: Number(e.target.value) || 12 }; }));
             body.querySelector('#gf-wp-hrs').addEventListener('change', e => mutate('rpgCombat', t => { t.worldProgression = { ...(t.worldProgression || {}), intervalHours: Number(e.target.value) || 24 }; }));
             body.querySelector('#gf-open-rb').addEventListener('click', () => {
