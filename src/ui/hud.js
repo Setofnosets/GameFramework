@@ -32,6 +32,8 @@ import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-
 import { extractIdentityFromNpc, extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
+import { renderNarratedCombatPanel } from './narrated-combat-panel.js';
+import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { normalizeRichEntry, resolveAdvancementRules } from '../modules/rpg-sheet.js';
 import { skillGrowthActive, hasCharacterLevels } from '../core/rulesets/advancement.js';
 import { levelBadgeText, xpLineHtml, levelUpButtonHtml, skillChipDecor, renderSkillsSubtab } from './skills-subtab.js';
@@ -954,6 +956,14 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     <div class="gf-dice-out gf-muted-sm"></div>
                 </div>
             `;
+            if (isNarratedCombatOn(cfg)) {
+                container.prepend(renderNarratedCombatPanel({
+                    state: runtime.store.getState('narratedCombat'),
+                    rpg: cfg.modules?.rpgSheet ? runtime.store.getState('rpgSheet') : null,
+                    config: cfg,
+                    recordEdit: (delta, summary) => runtime.store.recordUserEdit('narratedCombat', { delta, summary }),
+                }));
+            }
             container.querySelector('.gf-launch-tac')?.addEventListener('click', () => runtime.startCombat({ mode: 'tactical', enemyNames: ['Raider', 'Archer'] }));
             container.querySelector('.gf-launch-trad')?.addEventListener('click', () => runtime.startCombat({ mode: 'traditional', enemyNames: ['Shadow Wolf'] }));
             container.querySelector('.gf-launch-lewd')?.addEventListener('click', () => runtime.startLewdCombat({ partnerNames: ['Partner'] }));
@@ -1364,6 +1374,10 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             btn.type = 'button';
             btn.className = `gf-tab-btn ${id === activeTab ? 'active' : ''}`;
             btn.textContent = labels[id] || id;
+            if (id === 'combat' && isNarratedCombatOn(cfg) && runtime.store.getState('narratedCombat')?.active) {
+                btn.classList.add('gf-tab-live');
+                btn.title = 'A fight is in progress';
+            }
             btn.addEventListener('click', () => {
                 activeTab = id;
                 render();
