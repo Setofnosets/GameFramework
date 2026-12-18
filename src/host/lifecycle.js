@@ -42,6 +42,7 @@ import { bondsModule } from '../modules/bonds.js';
 import { npcsModule } from '../modules/npcs.js';
 import { customTrackersModule } from '../modules/custom-trackers.js';
 import { chatterModule } from '../modules/chatter.js';
+import { narratedCombatModule } from '../modules/narrated-combat.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
 import { rpgSheetModule, progressionSnapshotOutdated, hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { advancementSnapshotOutdated } from '../core/rulesets/advancement.js';
@@ -111,6 +112,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         npcs: npcsModule,
         customTrackers: customTrackersModule,
         chatter: chatterModule,
+        narratedCombat: narratedCombatModule,
         writingCraft: writingCraftModule,
         rpgSheet: rpgSheetModule,
         economy: economyModule,
@@ -169,6 +171,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             npcs: npcsModule,
             customTrackers: customTrackersModule,
             chatter: chatterModule,
+            narratedCombat: narratedCombatModule,
             rpgSheet: rpgSheetModule,
             economy: economyModule,
             factions: factionsModule,

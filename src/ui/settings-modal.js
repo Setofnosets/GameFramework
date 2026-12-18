@@ -952,6 +952,10 @@ export function createSettingsModalController(runtime) {
                         <option value="narration" ${cfg.combat?.style === 'narration' ? 'selected' : ''}>Narration Combat (RNG Queue)</option>
                     </select>
                 </div>
+                <label class="gf-toggle-row" title="Narration Combat only: the Clerk records each fight's enemies (HP, defense, key stats, skills, statuses) and the Combat tab shows them. The narrator also gets the current numbers so the fight stays consistent.">
+                    <input id="gf-nc-tracker" type="checkbox" ${cfg.combat?.narratedTracker !== false ? 'checked' : ''} />
+                    <span>Show narrated fights in the Combat tab (enemy HP, stats, skills)</span>
+                </label>
                 <label class="gf-toggle-row">
                     <input id="gf-lewd-enable" type="checkbox" ${cfg.combat?.lewdEnabled ? 'checked' : ''} />
                     <span>Enable Opt-In Secondary Lewd Combat Board</span>
@@ -1030,6 +1034,7 @@ export function createSettingsModalController(runtime) {
                 mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), rulesetId: e.target.value }; });
             });
             body.querySelector('#gf-combat-style').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), style: e.target.value }; }));
+            body.querySelector('#gf-nc-tracker')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), narratedTracker: e.target.checked }; }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
             body.querySelector('#gf-auto-pcard')?.addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), autoPlayerCard: e.target.checked }; }));

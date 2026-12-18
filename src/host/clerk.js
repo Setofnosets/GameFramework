@@ -16,6 +16,7 @@ import {
 } from './pass-affinity.js';
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
 import { isAutoPlayerCardOn } from '../modules/player-card.js';
+import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { npcAiSchema, npcCardLayout } from '../modules/npcs.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { uploadGzipArchive } from './storage.js';
@@ -216,6 +217,19 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                     const entry = store.recordEntry(msgIndex, {
                         module: mid,
                         delta: updates[mid],
+                        summary,
+                        raw,
+                        swipe: targetSwipe,
+                        source: 'clerk',
+                    });
+                    if (entry) recorded.push(entry);
+                }
+                // Narrated Combat tracker (Combat module on, Narration style).
+                if (isNarratedCombatOn(config) && updates.narratedCombat && typeof updates.narratedCombat === 'object'
+                    && (!allowedModules || allowedModules.includes('narratedCombat'))) {
+                    const entry = store.recordEntry(msgIndex, {
+                        module: 'narratedCombat',
+                        delta: updates.narratedCombat,
                         summary,
                         raw,
                         swipe: targetSwipe,

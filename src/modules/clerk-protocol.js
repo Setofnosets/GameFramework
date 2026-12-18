@@ -19,6 +19,7 @@ import { resolveCardProfile, isBlockOn, pruneRpgSheetClerkSchema, clerkUnitSnaps
 import { resolveSectionLayout, aiSectionSpec } from '../core/entities/card-sections.js';
 import { playerCardClerkPart } from './player-card.js';
 import { isPlaceholderClassName } from '../core/class-system/engine.js';
+import { isNarratedCombatOn, narratedCombatClerkPart, narratedCombatClerkSnapshot } from './narrated-combat.js';
 
 /** "none" for an empty or placeholder class ("N/A", "None", ...), else the class name. */
 function pcClassLabel(name) {
@@ -57,7 +58,9 @@ export function buildClerkMessages({
 }) {
     const enabled = config?.modules || {};
     const allowSet = Array.isArray(allowedModules) ? new Set(allowedModules) : null;
-    const isModOn = (mid) => Boolean(enabled[mid === 'maps' ? 'dungeonMaps' : mid]) && (!allowSet || allowSet.has(mid));
+    const isModOn = (mid) => (mid === 'narratedCombat'
+        ? isNarratedCombatOn(config)
+        : Boolean(enabled[mid === 'maps' ? 'dungeonMaps' : mid])) && (!allowSet || allowSet.has(mid));
     const schemaParts = [];
     const progRules = isModOn('rpgSheet') ? resolveProgressionRules(state.rpgSheet, { config }) : null;
     const aiPointAwards = Boolean(isProgressionActive(progRules) && progRules.aiBonusAwards);
@@ -195,6 +198,16 @@ export function buildClerkMessages({
 }`);
     }
 
+    let narratedCombatPart = null;
+    if (isModOn('narratedCombat')) {
+        const rs = getRuleset(config?.rpg?.rulesetId || state.rpgSheet?.rulesetId, config?.rpg?.customSchemas);
+        narratedCombatPart = narratedCombatClerkPart({
+            statIds: enabled.rpgSheet ? (rs?.attributes || []).map(a => a.id).filter(Boolean) : [],
+            defenseLabel: rs?.defenseLabel || 'AC',
+        });
+        schemaParts.push(narratedCombatPart.schemaText);
+    }
+
     if (isModOn('maps')) {
         schemaParts.push(`"maps": {
   "transactions": [{ "op": "create_node|move_pc|connect_nodes|discover_node|set_note", "id": "string", "label": "string", "from": "string", "to": "string", "note": "string" }]
@@ -242,6 +255,7 @@ export function buildClerkMessages({
         ...(isModOn('customTrackers') && config.customTrackers?.dynamicEnabled ? [
             '- Dynamic Trackers Rubric (Significant Arc/Mechanic Only): Spawn a temporary tracker ONLY for a distinct multi-turn arc/pressure (e.g. heist alarm, ritual clock, investigation) and retire it once resolved. Spawn a permanent tracker ONLY for a lasting campaign-wide system (e.g. curse, base/ship). NEVER duplicate World State, Bonds, Quests, Factions, or Class Mastery.',
         ] : []),
+        ...(narratedCombatPart ? narratedCombatPart.rules : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',
         '',
         'Expected JSON schema (all top-level keys optional):',
@@ -278,6 +292,10 @@ export function buildClerkMessages({
                     .map(c => ({ name: c.name, className: pcClassLabel(c.activeClassName) })),
             } : {}),
         };
+    }
+    if (narratedCombatPart) {
+        const nc = narratedCombatClerkSnapshot(state.narratedCombat);
+        snapshot.narratedCombat = nc || { active: false };
     }
     if (isModOn('factions') && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
     if (isModOn('customTrackers') && state.customTrackers) {
