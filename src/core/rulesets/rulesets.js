@@ -9,6 +9,7 @@
 import { deepClone } from '../store/json-patch.js';
 import { evaluateFormula } from '../scripting/declarative-engine.js';
 import { normalizeProgression } from './progression.js';
+import { serializeAdvancement, proficiencyBonus } from './advancement.js';
 
 export const DEFAULT_SHEET_SECTIONS = {
     combatLines: true,
@@ -200,6 +201,7 @@ export function computeDerivedSheetStats(character = {}, schema = RULESET_PACKS.
     }
 
     const formulaVars = { ...scores, mod: modifiers, level: Number(character.level) || 1 };
+    formulaVars.prof = proficiencyBonus(sc.advancement, formulaVars.level, formulaVars);
     const derived = {};
     for (const [k, expr] of Object.entries(sc.derivedFormulas || {})) {
         derived[k] = Math.round(evaluateFormula(expr, formulaVars));
@@ -236,7 +238,7 @@ export function computeDerivedSheetStats(character = {}, schema = RULESET_PACKS.
         };
     });
 
-    return { scores, modifiers, baseAc, totalAc, saves, skills, derived };
+    return { scores, modifiers, baseAc, totalAc, saves, skills, derived, prof: formulaVars.prof };
 }
 
 export function getRuleset(id = 'dnd_lite', customPacks = {}) {
@@ -297,5 +299,6 @@ export function normalizeCustomRuleset(raw = {}) {
         saves,
         sections: { ...DEFAULT_SHEET_SECTIONS, ...(raw.sections || {}) },
         ...(raw.progression ? { progression: normalizeProgression(raw.progression) } : {}),
+        ...(raw.advancement ? { advancement: serializeAdvancement(raw.advancement) } : {}),
     };
 }
