@@ -100,7 +100,15 @@ function scoreKit(kit, lower) {
  * @param {string} opts.seed        Stable value (usually the name) used to vary the pick when the text gives no hint.
  * @returns {{ className: string, archetype: string, traits: string[], abilities: string[], reason: string }}
  */
-export function inferClassFromContext({ text = '', genre = 'fantasy', knownClasses = [], seed = '' } = {}) {
+export function inferClassFromContext(opts = {}) {
+    const res = pickClass(opts);
+    if (res.traits.length || res.abilities.length) return res;
+    // A class picked by name with no matching kit: give it entries of its own, never the showcase kit's.
+    const kit = kitForGivenClass({ className: res.className, text: opts.text, genre: opts.genre });
+    return { ...res, archetype: res.archetype || kit.archetype, traits: kit.traits, abilities: kit.abilities };
+}
+
+function pickClass({ text = '', genre = 'fantasy', knownClasses = [], seed = '' } = {}) {
     const kits = CLASS_KITS[genre] || CLASS_KITS.fantasy;
     const raw = String(text || '');
     const lower = raw.toLowerCase();
@@ -138,4 +146,53 @@ export function inferClassFromContext({ text = '', genre = 'fantasy', knownClass
     // No hint at all: vary the pick by name instead of always handing out the showcase class.
     const pick = kits[hashString(seed || raw) % kits.length];
     return { className: pick.className, ...kitFields(pick), reason: 'genre' };
+}
+
+/** A kit matching a class name: the kit's own class, or one whose keywords name it ("Paladin" → Oathsworn). */
+function kitNamedBy(kits, className) {
+    const lower = String(className || '').toLowerCase().trim();
+    if (!lower) return null;
+    const exact = kits.find(k => k.className.toLowerCase() === lower);
+    if (exact) return exact;
+    let best = null;
+    let bestScore = 0;
+    for (const kit of kits) {
+        const s = scoreKit(kit, lower);
+        if (s > bestScore) { best = kit; bestScore = s; }
+    }
+    return best;
+}
+
+/**
+ * Starter traits and abilities for a character whose class was given by the user.
+ * Looks for a kit named by the class (this genre first, then any genre), then one that fits the
+ * character's text; a class no kit knows gets entries named after it instead of another class's kit.
+ * @returns {{ archetype: string, traits: string[], abilities: string[], reason: string }}
+ */
+export function kitForGivenClass({ className = '', text = '', genre = 'fantasy' } = {}) {
+    const name = titleCase(String(className || '').trim().replace(/\s+/g, ' '));
+    const kits = CLASS_KITS[genre] || CLASS_KITS.fantasy;
+    const fields = (kit, reason) => ({ archetype: kit.archetype, traits: [...kit.traits], abilities: [...kit.abilities], reason });
+    const own = kitNamedBy(kits, name);
+    if (own) return fields(own, 'class');
+    for (const [g, list] of Object.entries(CLASS_KITS)) {
+        if (g === genre) continue;
+        const hit = kitNamedBy(list, name);
+        if (hit) return fields(hit, 'class-other-genre');
+    }
+    const lower = String(text || '').toLowerCase();
+    let best = null;
+    let bestScore = 0;
+    for (const kit of kits) {
+        const s = scoreKit(kit, lower);
+        if (s > bestScore) { best = kit; bestScore = s; }
+    }
+    if (best) return { ...fields(best, 'keywords'), archetype: '' };
+    const base = name || 'Adventurer';
+    return {
+        archetype: '',
+        traits: [`${base} Training`, 'Keen Instincts', 'Steady Resolve'],
+        abilities: [`${base}'s Signature Technique`, 'Focused Strike', 'Second Wind'],
+        reason: 'generic',
+    };
 }

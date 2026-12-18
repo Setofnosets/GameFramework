@@ -10,8 +10,18 @@ function stripThink(text) {
     return String(text || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').replace(/<[^>]+>/g, '').trim();
 }
 
-/** Returns the formatted story context text. `exclude` = the name of the character being fitted. */
-export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000 } = {}) {
+function fillMacros(text, charName = '', userName = '') {
+    return String(text || '')
+        .replace(/\{\{char\}\}/gi, charName || '')
+        .replace(/\{\{user\}\}/gi, userName || 'the player');
+}
+
+/**
+ * Returns the formatted story context text. `exclude` = the name of the character being fitted.
+ * `detailed` adds the main card's personality and first message and reads more of the chat
+ * (for the Character Creator, where the card's greeting often says who the player is).
+ */
+export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000, detailed = false, recentCount = 6 } = {}) {
     let ctx = null;
     try { ctx = getContext(); } catch { ctx = null; }
     const char = ctx?.characters?.[ctx?.characterId] || null;
@@ -20,10 +30,14 @@ export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000 } = 
         name: char.name || data.name || '',
         description: String(char.description || data.description || '').replace(/\{\{char\}\}/gi, char.name || ''),
         scenario: String(char.scenario || data.scenario || '').replace(/\{\{char\}\}/gi, char.name || ''),
+        ...(detailed ? {
+            personality: fillMacros(char.personality || data.personality, char.name, ctx?.name1),
+            firstMessage: stripThink(fillMacros(char.first_mes || data.first_mes, char.name, ctx?.name1)),
+        } : {}),
     } : null;
     const recent = (Array.isArray(ctx?.chat) ? ctx.chat : [])
         .filter(m => m && !m.is_system)
-        .slice(-6)
+        .slice(-Math.max(1, recentCount))
         .map(m => ({ name: m.is_user ? (m.name || 'User') : (m.name || 'Narrator'), text: stripThink(m.mes) }));
     const cfg = runtime?.getConfig?.() || {};
     const store = runtime?.store;
@@ -38,5 +52,7 @@ export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000 } = 
             .map(r => ({ name: r.name, role: r.role, whereToFind: r.whereToFind })),
         exclude,
         maxChars,
+        recentCount,
+        recentClip: detailed ? 700 : 450,
     });
 }

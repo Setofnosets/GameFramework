@@ -96,6 +96,34 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         }
     }
 
+    // Scratch form values survive re-renders (status updates, tab switches).
+    let scratch = { genre: 'fantasy', name: '', species: '', archetype: '', level: 1, gearTier: 'starter', concept: '' };
+    const SCRATCH_FIELDS = { genre: '.gf-cc-genre', name: '.gf-cc-name', species: '.gf-cc-species', archetype: '.gf-cc-archetype', level: '.gf-cc-level', gearTier: '.gf-cc-gear', concept: '.gf-cc-concept' };
+    function saveScratchInputs() {
+        if (sourceTab !== 'scratch') return scratch;
+        const next = { ...scratch };
+        for (const [k, sel] of Object.entries(SCRATCH_FIELDS)) {
+            const el = body.querySelector(sel);
+            if (el) next[k] = k === 'level' ? el.value : String(el.value || '').trim();
+        }
+        scratch = next;
+        return scratch;
+    }
+    function restoreScratchInputs() {
+        if (sourceTab !== 'scratch') return;
+        for (const [k, sel] of Object.entries(SCRATCH_FIELDS)) {
+            const el = body.querySelector(sel);
+            if (el && scratch[k] !== undefined && scratch[k] !== '') el.value = scratch[k];
+        }
+    }
+
+    const entryNames = (list) => (list || []).map(x => (typeof x === 'string' ? x : x?.name)).filter(Boolean);
+    /** Keeps existing entry objects (descriptions, effects) for names the user left in place. */
+    function readEntryList(raw, prev = []) {
+        const byName = new Map((prev || []).map(x => [String(typeof x === 'string' ? x : x?.name || '').toLowerCase(), x]));
+        return raw.split(',').map(t => t.trim()).filter(Boolean).map(t => byName.get(t.toLowerCase()) ?? t);
+    }
+
     function readDraftFromPreviewInputs() {
         if (!draft) return null;
         const next = { ...draft };
@@ -108,6 +136,10 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         next.personality = body.querySelector('#gf-cc-prev-pers')?.value.trim() || '';
         const gearRaw = body.querySelector('#gf-cc-prev-gear')?.value;
         if (gearRaw !== undefined) next.gear = gearRaw.split(',').map(s => s.trim()).filter(Boolean);
+        const traitsRaw = body.querySelector('#gf-cc-prev-traits')?.value;
+        if (traitsRaw !== undefined) next.traits = readEntryList(traitsRaw, draft.traits);
+        const abilitiesRaw = body.querySelector('#gf-cc-prev-abilities')?.value;
+        if (abilitiesRaw !== undefined) next.abilities = readEntryList(abilitiesRaw, draft.abilities);
         const attrs = { ...(next.attributes || next.stats || {}) };
         body.querySelectorAll('.gf-cc-prev-attr').forEach(inp => {
             attrs[inp.dataset.id] = Number(inp.value) || 10;
@@ -144,6 +176,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                             <option value="veteran">Veteran</option>
                         </select>
                     </label>
+                    <label style="grid-column:span 2;">Concept / Notes<br/><textarea class="gf-input gf-cc-concept" rows="2" placeholder="Optional: who they are, background, skills, quirks... (AI also reads the chat and character card)" style="width:100%;"></textarea></label>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
                     <button type="button" class="gf-btn gf-cc-ai"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Generate with AI</button>
@@ -217,6 +250,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label style="grid-column:span 2;">Personality<input id="gf-cc-prev-pers" class="gf-input" value="${esc(draft.personality || '')}" /></label>
                     <label style="grid-column:span 2;">Bio / Background<textarea id="gf-cc-prev-bio" class="gf-input" rows="2">${esc(draft.bio || '')}</textarea></label>
                     <label style="grid-column:span 2;">Starting Gear (comma-separated)<input id="gf-cc-prev-gear" class="gf-input" value="${esc((draft.gear || []).map(g => typeof g === 'string' ? g : g.name).join(', '))}" /></label>
+                    <label style="grid-column:span 2;">Traits (comma-separated)<input id="gf-cc-prev-traits" class="gf-input" value="${esc(entryNames(draft.traits).join(', '))}" /></label>
+                    <label style="grid-column:span 2;">Abilities / Skills (comma-separated)<input id="gf-cc-prev-abilities" class="gf-input" value="${esc(entryNames(draft.abilities).join(', '))}" /></label>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
                     ${Object.entries(draft.attributes || draft.stats || {}).map(([k, v]) => `
@@ -247,7 +282,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             ${previewHtml}
         `;
 
-        body.querySelectorAll('.gf-cc-tab').forEach(b => b.addEventListener('click', () => { sourceTab = b.dataset.tab; render(); }));
+        restoreScratchInputs();
+        body.querySelectorAll('.gf-cc-tab').forEach(b => b.addEventListener('click', () => { saveScratchInputs(); sourceTab = b.dataset.tab; render(); }));
         body.querySelector('.gf-cc-search')?.addEventListener('input', e => { searchFilter = e.target.value; render(); });
         body.querySelector('.gf-cc-open-lib')?.addEventListener('click', () => {
             close();
@@ -264,17 +300,21 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         });
 
         body.querySelector('.gf-cc-ai')?.addEventListener('click', async () => {
+            const f = saveScratchInputs();
             statusMsg = 'Generating character with AI...';
             render();
             const pc = await generateCharacterWithAi({
-                genre: body.querySelector('.gf-cc-genre')?.value || 'fantasy',
-                name: body.querySelector('.gf-cc-name')?.value || '',
-                archetype: body.querySelector('.gf-cc-archetype')?.value || '',
-                level: Number(body.querySelector('.gf-cc-level')?.value || 1),
-                gearTier: body.querySelector('.gf-cc-gear')?.value || 'starter',
+                genre: f.genre || 'fantasy',
+                name: f.name,
+                species: f.species,
+                archetype: f.archetype,
+                concept: f.concept,
+                level: Number(f.level || 1),
+                gearTier: f.gearTier || 'starter',
                 ...getAiOpts(),
+                // The creator reads more of the chat and the card's first message than other adapters.
+                worldContext: gatherStoryContext(runtime, { detailed: true, recentCount: 12, maxChars: 9000 }),
             });
-            pc.species = body.querySelector('.gf-cc-species')?.value.trim() || pc.species || '';
             draft = pc;
             statusMsg = `Generated ${pc.name} (${pc.className}, Lv.${pc.level}) [${pc.source}]`;
             render();
@@ -287,17 +327,19 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             render();
         });
         body.querySelector('.gf-cc-det')?.addEventListener('click', async () => {
+            const f = saveScratchInputs();
             draft = await buildCharacterDraftFromSource({
                 sourceType: 'scratch',
                 sourceData: {
-                    name: body.querySelector('.gf-cc-name')?.value || '',
-                    species: body.querySelector('.gf-cc-species')?.value || '',
-                    archetype: body.querySelector('.gf-cc-archetype')?.value || '',
+                    name: f.name,
+                    species: f.species,
+                    archetype: f.archetype,
+                    bio: f.concept,
                 },
                 mode: 'as_is',
-                genre: body.querySelector('.gf-cc-genre')?.value || 'fantasy',
-                level: Number(body.querySelector('.gf-cc-level')?.value || 1),
-                gearTier: body.querySelector('.gf-cc-gear')?.value || 'starter',
+                genre: f.genre || 'fantasy',
+                level: Number(f.level || 1),
+                gearTier: f.gearTier || 'starter',
                 schema: runtime.getActiveSchema?.(),
                 knownClasses: collectKnownClassNames(runtime),
             });
