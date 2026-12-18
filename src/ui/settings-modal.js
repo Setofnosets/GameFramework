@@ -772,7 +772,11 @@ export function createSettingsModalController(runtime) {
         // ── 5. Writing & Rules ──────────────────────────────────────────────
         if (activeTab === 'writing') {
             const wc = cfg.writingCraft || {};
+            const wcInactive = !cfg.modules?.writingCraft
+                ? 'The Writing Craft module is off in Blueprints, so none of these settings (including POV) are sent to the narrator.'
+                : !wc.enabled ? 'Writing Craft is disabled below, so none of these settings (including POV) are sent to the narrator.' : '';
             body.innerHTML = `
+                ${wcInactive ? `<div class="gf-muted-sm" style="margin-bottom:6px;color:var(--SmartThemeQuoteColor, #e0a040);">⚠ ${esc(wcInactive)}</div>` : ''}
                 <label class="gf-toggle-row">
                     <input id="gf-wc-enable" type="checkbox" ${wc.enabled ? 'checked' : ''} />
                     <span>Enable Opt-In Writing Craft, Story Config & Anti-Slop Rules</span>

@@ -23,12 +23,15 @@ export const STORY_CONFIG_FIELDS = [
 
 export function buildThinkingCapNudge(cfg) {
     if (!cfg?.writingCraft?.enabled || !cfg?.writingCraft?.addons?.thinkingCap) return '';
+    const pov = normalizePov(cfg.writingCraft.storyConfig?.pov);
+    const povLine = pov.mode ? `4. Confirm every narration sentence keeps the configured POV (${povLabel(pov)}).` : '';
     return [
         '<Thinking_Cap>',
         'Before writing your response, briefly plan internally:',
         '1. Check physical continuity (location, time, outfits, who is present vs offscreen).',
         '2. Identify each present NPC\'s current mood, agenda, and distinct voice.',
         '3. Choose one concrete sensory beat and a natural stopping point that leaves {{user}} full agency.',
+        ...(povLine ? [povLine] : []),
         '</Thinking_Cap>',
     ].join('\n');
 }
@@ -48,6 +51,130 @@ export function removeCustomBannedPhrase(list, phrase) {
     const arr = Array.isArray(list) ? list : [];
     if (!target) return [...arr];
     return arr.filter(p => String(p).trim().toLowerCase() !== target);
+}
+
+// ── Narration POV Lock ──────────────────────────────────────────────────────
+// A bare "- pov: second person" line in <Story_Config> is weak: it sits at the top of a long
+// context and loses to the card's first message and prior replies. The helpers below turn the
+// POV setting into an explicit hard rule (static zone), a short per-turn reminder placed right
+// before the latest user message (dynamic zone), and a deterministic drift check on the last reply.
+
+/**
+ * Normalizes a free-form POV string into a canonical mode.
+ * @returns {{ mode: 'first'|'second'|'third'|'custom'|'', variant: string, raw: string }}
+ */
+export function normalizePov(raw) {
+    const text = String(raw || '').trim();
+    const s = text.toLowerCase();
+    if (!s) return { mode: '', variant: '', raw: '' };
+    const variant = /omniscient/.test(s) ? 'omniscient' : /limited|close|tight/.test(s) ? 'limited' : '';
+    if (/\b(2nd|second)\b|\byou\b/.test(s)) return { mode: 'second', variant, raw: text };
+    if (/\b(1st|first)\b|\bi\s*\/\s*me\b/.test(s)) return { mode: 'first', variant, raw: text };
+    if (/\b(3rd|third)\b|omniscient/.test(s)) return { mode: 'third', variant, raw: text };
+    return { mode: 'custom', variant: '', raw: text };
+}
+
+function povLabel(pov) {
+    if (pov.mode === 'second') return 'second person';
+    if (pov.mode === 'first') return 'first person';
+    if (pov.mode === 'third') return `third person${pov.variant ? ` ${pov.variant}` : ''}`;
+    return pov.raw;
+}
+
+/** Static-zone hard rule for the configured POV. Returns '' when no POV is set. */
+export function buildPovDirective(raw, { userName = '{{user}}' } = {}) {
+    const pov = normalizePov(raw);
+    if (!pov.mode) return '';
+    const u = userName || '{{user}}';
+    const lines = [`<Narration_POV mode="${povLabel(pov)}">`];
+    lines.push('HARD RULE: this point of view applies to every reply. It overrides the POV of the character card, its example dialogue, the first message, and any earlier replies in this chat.');
+    if (pov.mode === 'second') {
+        lines.push(`Narrate in second person: ${u}'s character is "you" ("you step inside", "your hands"). In narration, never refer to ${u} by name or as he/she/they.`);
+        lines.push('NPCs, places and everything else stay in third person. Quoted NPC dialogue may still use the name naturally.');
+    } else if (pov.mode === 'first') {
+        lines.push('Narrate in first person (I / me / my) from the viewpoint character\'s perspective. Do not switch to third-person narration of that character.');
+    } else if (pov.mode === 'third') {
+        lines.push(`Narrate in third person: refer to ${u}'s character by name or pronouns, never as "you" in narration.`);
+        if (pov.variant === 'limited') lines.push('Stay limited to one viewpoint character\'s perceptions and thoughts per scene.');
+        if (pov.variant === 'omniscient') lines.push('An omniscient narrator may move between characters\' perspectives.');
+    } else {
+        lines.push(`Follow this point of view exactly: ${pov.raw}`);
+    }
+    lines.push('If earlier messages used a different point of view, do not imitate them; write this reply in the configured POV.');
+    lines.push('</Narration_POV>');
+    return lines.join('\n');
+}
+
+function stripDialogue(text) {
+    return String(text || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/"[^"]*"/g, ' ')
+        .replace(/“[^”]*”/g, ' ')
+        .replace(/«[^»]*»/g, ' ')
+        .replace(/「[^」]*」/g, ' ');
+}
+
+function countMatches(text, re) {
+    return (String(text).match(re) || []).length;
+}
+
+/**
+ * Deterministic heuristic: did the narration (dialogue stripped) drift away from the configured POV?
+ * Only flags confident cases to avoid nagging the model needlessly.
+ * @returns {{ drifted: boolean, detected: string, reason: string }}
+ */
+export function detectPovDrift(text, raw, { userName = '' } = {}) {
+    const none = { drifted: false, detected: '', reason: '' };
+    const pov = normalizePov(raw);
+    if (!pov.mode || pov.mode === 'custom') return none;
+    const narration = stripDialogue(text);
+    if (narration.replace(/\s+/g, ' ').trim().length < 120) return none;
+
+    const second = countMatches(narration, /\b(you|your|yours|yourself)\b/gi);
+    const first = countMatches(narration, /\b(I|me|my|mine|myself)\b/g);
+    const name = String(userName || '').trim();
+    const nameHits = name && name !== '{{user}}'
+        ? countMatches(narration, new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'))
+        : 0;
+
+    if (pov.mode === 'second') {
+        if (nameHits >= 2 && nameHits > second) {
+            return { drifted: true, detected: 'third', reason: `narration named ${name} ${nameHits}x vs ${second} second-person pronouns` };
+        }
+        if (second === 0 && first >= 3) {
+            return { drifted: true, detected: 'first', reason: 'narration used first person with no "you"' };
+        }
+        if (second === 0) {
+            return { drifted: true, detected: 'third', reason: 'narration contained no second-person pronouns' };
+        }
+        return none;
+    }
+    if (pov.mode === 'third') {
+        if (second >= 3) return { drifted: true, detected: 'second', reason: `narration used "you" ${second}x` };
+        if (first >= 4) return { drifted: true, detected: 'first', reason: `narration used first person ${first}x` };
+        return none;
+    }
+    if (pov.mode === 'first') {
+        if (first === 0) return { drifted: true, detected: second >= 3 ? 'second' : 'third', reason: 'narration contained no first-person pronouns' };
+        return none;
+    }
+    return none;
+}
+
+/** Short dynamic-zone reminder placed right before the latest user message. */
+export function buildPovReminder(raw, { userName = '{{user}}', drift = null } = {}) {
+    const pov = normalizePov(raw);
+    if (!pov.mode) return '';
+    const u = userName || '{{user}}';
+    let core;
+    if (pov.mode === 'second') core = `Write this reply in second person: "you" is ${u}'s character. Do not narrate ${u} by name or as he/she/they.`;
+    else if (pov.mode === 'first') core = 'Write this reply in first person (I / me / my).';
+    else if (pov.mode === 'third') core = `Write this reply in third person${pov.variant ? ` ${pov.variant}` : ''}. Do not address ${u} as "you" in narration.`;
+    else core = `Write this reply in this point of view: ${pov.raw}.`;
+    const fix = drift?.drifted
+        ? ` Your previous reply slipped into ${drift.detected} person; return to ${povLabel(pov)} now.`
+        : '';
+    return `<POV_Lock>${core}${fix}</POV_Lock>`;
 }
 
 export const STORY_CONFIG_PRESETS = {
@@ -190,14 +317,18 @@ export const writingCraftModule = {
     id: 'writingCraft',
     label: 'Writing Craft & Rules',
 
-    projectStatic(wcConfig = {}) {
+    projectStatic(wcConfig = {}, { userName = '{{user}}' } = {}) {
         if (!wcConfig.enabled) return '';
         const sections = [];
 
-        // 1. Story Config
+        // 0. Narration POV as a dedicated hard rule (not a bare key/value line)
         const sc = wcConfig.storyConfig || {};
+        const povDirective = buildPovDirective(sc.pov, { userName });
+        if (povDirective) sections.push(povDirective);
+
+        // 1. Story Config
         const scLines = Object.entries(sc)
-            .filter(([, v]) => typeof v === 'string' && v.trim())
+            .filter(([k, v]) => k !== 'pov' && typeof v === 'string' && v.trim())
             .map(([k, v]) => `- ${k}: ${v.trim()}`);
         if (scLines.length) {
             sections.push(`<Story_Config>\n${scLines.join('\n')}\n</Story_Config>`);

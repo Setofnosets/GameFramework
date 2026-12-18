@@ -16,7 +16,7 @@ import { getRuleset } from '../rulesets/rulesets.js';
 import { projectLoreForPrompt } from '../../modules/lorebook-protocol.js';
 import { buildClassSystemContext } from '../class-system/prompts.js';
 import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
-import { buildThinkingCapNudge } from '../../modules/writing-craft.js';
+import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
 /**
@@ -43,6 +43,7 @@ export function composePromptZones({
     pendingScriptEvents = [],
     activeCyoaSlots = null,
     pendingDecisionDirectives = [],
+    lastNarratorText = '',
 }) {
     const enabled = config?.modules || {};
     const staticParts = [];
@@ -61,7 +62,7 @@ export function composePromptZones({
     }
 
     if (enabled.writingCraft && config.writingCraft?.enabled && modules.writingCraft?.projectStatic) {
-        const wcStatic = modules.writingCraft.projectStatic(config.writingCraft);
+        const wcStatic = modules.writingCraft.projectStatic(config.writingCraft, { userName });
         if (wcStatic) {
             staticParts.push({ id: 'writingCraft', label: 'Writing Craft & Rules', text: wcStatic });
         }
@@ -308,11 +309,29 @@ export function composePromptZones({
     if (thinkingCapNudge) {
         breakdown.push({
             id: 'thinking_cap',
-            label: 'Thinking Cap Nudge (Final User)',
+            label: 'Thinking Cap Nudge',
             zone: 'dynamic',
             tokens: estimateTokens(thinkingCapNudge, tokenizer),
             status: 'included',
-            reason: 'Appended as final user-role nudge',
+            reason: 'Appended to the end of the dynamic zone',
+        });
+    }
+
+    // POV Lock: a short per-turn reminder placed last, right before the latest user message,
+    // so the configured POV wins over the card's first message and earlier third-person replies.
+    let povLock = '';
+    let povDrift = null;
+    const povRaw = config?.writingCraft?.storyConfig?.pov;
+    if (enabled.writingCraft && config.writingCraft?.enabled && String(povRaw || '').trim()) {
+        povDrift = lastNarratorText ? detectPovDrift(lastNarratorText, povRaw, { userName }) : null;
+        povLock = buildPovReminder(povRaw, { userName, drift: povDrift });
+        breakdown.push({
+            id: 'pov_lock',
+            label: 'POV Lock',
+            zone: 'dynamic',
+            tokens: estimateTokens(povLock, tokenizer),
+            status: 'included',
+            reason: povDrift?.drifted ? `Drift correction: ${povDrift.reason}` : 'Per-turn POV reminder',
         });
     }
 
@@ -348,6 +367,8 @@ export function composePromptZones({
     if (otherDynamic.length) {
         dynamicSections.push(...otherDynamic);
     }
+    if (thinkingCapNudge) dynamicSections.push(thinkingCapNudge);
+    if (povLock) dynamicSections.push(povLock);
 
     const dynamicText = dynamicSections.join('\n\n');
     const dynamicTokens = estimateTokens(dynamicText, tokenizer);
@@ -356,6 +377,7 @@ export function composePromptZones({
         staticText,
         dynamicText,
         thinkingCapNudge,
+        povDrift,
         sentBondKeys,
         xray: {
             staticTokens,
