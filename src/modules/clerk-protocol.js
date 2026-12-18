@@ -11,7 +11,8 @@ import { clerkNpcStateView } from '../core/entities/npc-forms.js';
 import { npcAiSchema, npcCardLayout } from './npcs.js';
 import { isNpcPresent } from '../core/entities/npc-casting.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
-import { resolveProgressionRules } from './rpg-sheet.js';
+import { resolveProgressionRules, resolveAdvancementRules } from './rpg-sheet.js';
+import { advancementClerkFields, advancementClerkRules } from './advancement-clerk.js';
 import { isProgressionActive } from '../core/rulesets/progression.js';
 
 /** On-screen NPCs whose AI-updatable card sections are still empty (so the Clerk can fill them). */
@@ -49,6 +50,7 @@ export function buildClerkMessages({
     const schemaParts = [];
     const progRules = isModOn('rpgSheet') ? resolveProgressionRules(state.rpgSheet, { config }) : null;
     const aiPointAwards = Boolean(isProgressionActive(progRules) && progRules.aiBonusAwards);
+    const advRules = isModOn('rpgSheet') ? resolveAdvancementRules(state.rpgSheet, { config }) : null;
 
     if (isModOn('world')) {
         schemaParts.push(`"world": {
@@ -129,8 +131,7 @@ export function buildClerkMessages({
     "statuses": [{ "name": "string", "description": "short cause", "effect": "mechanical penalty/bonus", "duration": "2 rounds" }],
     "traits": [{ "name": "string", "description": "what it is", "effect": "mechanical bonus" }],
     "abilities": [{ "name": "string", "category": "Active|Passive|Utility", "description": "what it does", "effect": "concrete mechanical effect", "uses": 1, "maxUses": 1 }]
-  },
-  "awardXp": 0,${aiPointAwards ? `
+  },${advancementClerkFields(advRules)}${aiPointAwards ? `
   "awardPoints": [{ "unit": "pc", "pool": "${progRules.pools.map(p => p.id).join('|')}", "amount": 1, "reason": "short in-story reason" }],` : ''}
   "questsAdd": [{ "title": "string", "giver": "string", "deadline": "Day 2, 06:00 PM", "objectives": ["string"] }],
   "questsUpdate": [{ "title": "string", "status": "active|completed|failed" }]
@@ -192,6 +193,7 @@ export function buildClerkMessages({
             ...(isProgressionActive(progRules) ? [
                 '- Point allocation is on: the player spends their own points on attributes and skills. Never raise rpgSheet.pc.attributes or skill bonuses yourself for growth; level-ups grant points automatically.',
             ] : []),
+            ...advancementClerkRules(advRules),
             ...(aiPointAwards ? [
                 `- rpgSheet.awardPoints: rare bonus points (1-2) only for an exceptional story milestone (a mentor's training, a hard-won breakthrough). Pools: ${progRules.pools.map(p => `${p.id} = ${p.label}`).join(', ')}. Use "unit": "pc" or a party member key. Never award on routine scenes.`,
             ] : []),

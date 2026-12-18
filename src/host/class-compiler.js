@@ -458,11 +458,19 @@ export async function discoverRaceOptions({
     return { ...buildFallbackRaceDiscoveries({ raceName, lorebookEntries: entries, allowLewdClasses }), source: 'offline', reason };
 }
 
+/** Teaches the AI ruleset generator the optional `advancement` block (see core/rulesets/advancement.js). */
+const ADVANCEMENT_GENERATOR_HINT = [
+    'advancement is optional (how characters grow): include it when the description says how leveling works (XP table, milestones, skill-based/classless, cultivation realms, level cap). Shape:',
+    '"advancement": { "mode": "xp_levels|milestone|skill_based|none", "xpLabel": "XP", "levelLabel": "Level", "currencyLabel": "IP", "startLevel": 1, "levelCap": 20, "curve": { "type": "table|formula|geometric", "table": [300, 900, 2700], "formula": "round(100 * pow(level, 1.5))", "base": 100, "multiplier": 1.5 }, "counting": "cumulative|reset", "levelUp": "confirm|auto", "tiers": [{ "name": "Heroic", "from": 1, "to": 4 }], "grants": { "hpPerLevel": "hitDie + mod.CON", "willpowerPerLevel": "", "profBonus": "2 + floor((level - 1) / 4)" }, "xp": { "sizeUnit": "percent|absolute", "pacing": "slow|normal|fast", "sources": { "clerk": true, "combat": true, "quests": true, "bench": true } }, "partyXp": "shared|split|pc_only|off", "skillGrowth": { "currency": false, "byUse": false, "resolution": "auto|confirm|roll", "speed": 1, "maxRank": "" }, "effectiveLevel": "" }',
+    'table = cumulative XP to reach level 2, 3, ...; formula = XP needed to go from `level` to the next; geometric = base x multiplier per level. Formulas may use level, stat ids, mod.<STAT>, hitDie (class hit die average) and pow/min/max/floor/ceil/round/clamp. For skill_based systems set skillGrowth.currency (XP becomes a spendable currency; give progression pools "source": "currency") and/or skillGrowth.byUse (skills improve when used), and effectiveLevel (e.g. "1 + floor(totalRanks / 4)"). Omit fields you do not need.',
+].join('\n');
+
 export async function generateCustomRulesetWithAi({ description, profileId = '', maxTokens = 3000 }) {
     const sys = [
         'You are the GameFramework RPG System Builder. Generate ONLY a valid JSON RpgSystemSchema object:',
         '{ "name": "...", "description": "...", "modifierMode": "d20|direct|percentile|none|custom", "attributes": [{"id":"AGI","label":"Agility","default":6,"min":0,"max":99}], "saves": [{"id":"evade","label":"Evade","statId":"AGI"}], "roles": {"meleeStat":"...","rangedStat":"...","defenseStat":"...","casterStat":"...","hpStat":"...","willpowerStat":"..."}, "skills": ["..."], "derivedFormulas": {"baseAc": "10 + mod.AGI"}, "defenseLabel": "AC", "resources": ["HP","Willpower"], "currencyLabel": "Gold", "sections": {"combatLines":true,"gear":true,"proficiencies":true,"saves":true,"skills":true,"traits":true,"abilities":true,"spells":true,"hitDice":false,"statuses":true}, "progression": {"enabled": false, "respec": false, "aiBonusAwards": false, "pools": [{"id":"attr","label":"Attribute Points","target":"attributes","perLevel":"2","everyNLevels":1,"atCreation":0,"cost":"1","maxPerLevel":null},{"id":"skill","label":"Skill Ranks","target":"skills","perLevel":"2 + mod.INT","cost":"1","maxRank":"level + 3","trainCost":1}]} }',
         'progression is optional: include it only when the description mentions leveling, stat/skill points, point-buy or growth. Set "enabled": true in that case. perLevel, cost and maxRank are formulas using level, stat ids, mod.<STAT> and (cost only) val = current score or bought ranks.',
+        ADVANCEMENT_GENERATOR_HINT,
     ].join('\n');
 
     const raw = await sendLlmRequest({
