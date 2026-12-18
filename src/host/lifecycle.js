@@ -907,6 +907,15 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         const config = getConfig();
         if (!config.enabled) return;
 
+        let lastNarratorText = '';
+        for (let i = eventData.chat.length - 1; i >= 0; i--) {
+            const m = eventData.chat[i];
+            if (m?.role === 'assistant' && typeof m.content === 'string' && m.content.trim()) {
+                lastNarratorText = m.content;
+                break;
+            }
+        }
+
         const composed = composePromptZones({
             config,
             state: store.getAllState(),
@@ -920,6 +929,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             pendingScriptEvents,
             activeCyoaSlots,
             pendingDecisionDirectives,
+            lastNarratorText,
         });
 
         lastXray = composed.xray;
