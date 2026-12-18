@@ -22,6 +22,15 @@ import {
     FORCED_SUPPRESS_RE,
 } from './constants.js';
 import {
+    MASTERY_TICK_SIZES,
+    resolveTickAmount,
+    capNarrativeTick,
+    scaleTick,
+    encounterUseTicks,
+    pushRecentEvent,
+    tickToastText,
+} from '../rulesets/mastery-tick.js';
+import {
     createEmptyLineageFields,
     ensureLineageFields,
     normalizeAmbitionHook,
@@ -652,14 +661,7 @@ export function evaluateAmbitionStatus(state, { level = 1 } = {}) {
 }
 
 function resolveMasteryAmount(amount) {
-    if (typeof amount === 'string') {
-        const l = amount.trim().toLowerCase();
-        if (l === 'minor') return CLASS_MASTERY_TICK_AMOUNTS.minor;
-        if (l === 'moderate') return CLASS_MASTERY_TICK_AMOUNTS.moderate;
-        if (l === 'major') return CLASS_MASTERY_TICK_AMOUNTS.major;
-    }
-    const n = Number(amount);
-    return Number.isFinite(n) ? Math.round(n) : 0;
+    return resolveTickAmount(amount, MASTERY_TICK_SIZES);
 }
 
 export function applyMasteryTick(prevState, amount = 5, {
@@ -678,12 +680,8 @@ export function applyMasteryTick(prevState, amount = 5, {
     const oldTier = state.tier;
     const oldTierIdx = tierIndex(oldTier);
 
-    let rawDelta = resolveMasteryAmount(amount);
-    if (narrativeCap && rawDelta > CLASS_MASTERY_TICK_AMOUNTS.major) {
-        rawDelta = CLASS_MASTERY_TICK_AMOUNTS.major;
-    }
-    const speed = Math.max(0.25, Math.min(4, Number(masterySpeed) || 1));
-    const scaledDelta = rawDelta > 0 ? Math.max(1, Math.round(rawDelta * speed)) : rawDelta;
+    const rawDelta = capNarrativeTick(resolveMasteryAmount(amount), narrativeCap);
+    const scaledDelta = scaleTick(rawDelta, masterySpeed);
 
     const clamped = clampMastery((state.mastery || 0) + scaledDelta, {
         requireCapstone,
@@ -701,8 +699,7 @@ export function applyMasteryTick(prevState, amount = 5, {
     }
 
     if (actualDelta !== 0 || scaledDelta !== 0) {
-        state.recentEvents = Array.isArray(state.recentEvents) ? state.recentEvents : [];
-        state.recentEvents.push({
+        state.recentEvents = pushRecentEvent(state.recentEvents, {
             type: state.mastery >= 100 && !alreadyMastered ? 'mastery_achieved' : 'mastery_tick',
             classId: state.activeClassId,
             className: state.activeClassName,
@@ -711,14 +708,13 @@ export function applyMasteryTick(prevState, amount = 5, {
             tier: state.tier,
             reason: String(reason || '').slice(0, 200),
             at: Date.now(),
-        });
-        if (state.recentEvents.length > 20) state.recentEvents = state.recentEvents.slice(-20);
+        }, 20);
     }
 
     evaluateAmbitionStatus(state, { level });
 
     const toasts = [];
-    if (scaledDelta > 0) toasts.push({ level: 'info', text: `${state.activeClassName} Mastery +${scaledDelta} (${state.mastery}/100)${reason ? ` — ${reason}` : ''}` });
+    if (scaledDelta > 0) toasts.push({ level: 'info', text: tickToastText(`${state.activeClassName} Mastery`, scaledDelta, state.mastery, 100, reason) });
     const newTierIdx = tierIndex(state.tier);
     if (newTierIdx > oldTierIdx) {
         const card = codex?.[state.activeClassId];
@@ -776,10 +772,7 @@ export function applyCombatMasteryTick(prevState, {
     const isVictory = outcome === 'victory' || outcome === 'won' || outcome === 'win';
     if (!isVictory) base = Math.max(2, Math.floor(base * 0.5));
     const uses = Math.max(0, Number(classSkillUses ?? skillUses) || 0);
-    const skillBonus = Math.min(
-        CLASS_MASTERY_TICK_AMOUNTS.skillUseEncounterCap,
-        uses * CLASS_MASTERY_TICK_AMOUNTS.skillUse
-    );
+    const skillBonus = encounterUseTicks(uses, CLASS_MASTERY_TICK_AMOUNTS.skillUse, CLASS_MASTERY_TICK_AMOUNTS.skillUseEncounterCap);
     const total = base + skillBonus;
     const reason = `Combat ${outcome} (${resolvedTier}) +${base}${skillBonus > 0 ? `, class skills +${skillBonus}` : ''}`;
     const res = applyMasteryTick(prevState, total, { requireCapstone, reason, masterySpeed, level, codex });

@@ -11,8 +11,13 @@ import { clerkNpcStateView } from '../core/entities/npc-forms.js';
 import { npcAiSchema, npcCardLayout } from './npcs.js';
 import { isNpcPresent } from '../core/entities/npc-casting.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
-import { resolveProgressionRules } from './rpg-sheet.js';
+import { resolveProgressionRules, resolveAdvancementRules } from './rpg-sheet.js';
+import { advancementClerkFields, advancementClerkRules } from './advancement-clerk.js';
 import { isProgressionActive } from '../core/rulesets/progression.js';
+import { getRuleset } from '../core/rulesets/rulesets.js';
+import { resolveCardProfile, isBlockOn, pruneRpgSheetClerkSchema, clerkUnitSnapshot, clerkProfileRules, poolDeltasTemplate } from '../core/entities/card-profiles.js';
+import { resolveSectionLayout, aiSectionSpec } from '../core/entities/card-sections.js';
+import { playerCardClerkPart } from './player-card.js';
 
 /** On-screen NPCs whose AI-updatable card sections are still empty (so the Clerk can fill them). */
 export function npcCardGaps(config, npcState, worldState, limit = 6) {
@@ -49,6 +54,20 @@ export function buildClerkMessages({
     const schemaParts = [];
     const progRules = isModOn('rpgSheet') ? resolveProgressionRules(state.rpgSheet, { config }) : null;
     const aiPointAwards = Boolean(isProgressionActive(progRules) && progRules.aiBonusAwards);
+    const advRules = isModOn('rpgSheet') ? resolveAdvancementRules(state.rpgSheet, { config }) : null;
+    // Card profile of the PC: hidden / non-AI blocks leave the rpgSheet schema (legacy = unchanged).
+    const sheetPc = state.rpgSheet?.pc || null;
+    const cardProfile = isModOn('rpgSheet')
+        ? resolveCardProfile(getRuleset(config?.rpg?.rulesetId || state.rpgSheet?.rulesetId, config?.rpg?.customSchemas), sheetPc)
+        : null;
+    const cardAi = (id) => !cardProfile || cardProfile.legacy || isBlockOn(cardProfile, id, 'aiUpdate');
+    const cardSectionSpec = cardProfile && !cardProfile.legacy && isBlockOn(cardProfile, 'sections', 'aiUpdate')
+        ? aiSectionSpec(resolveSectionLayout(config, sheetPc), { mode: 'update' })
+        : null;
+    // Automatic narrative player card (RPG Sheet off).
+    const playerCard = !isModOn('rpgSheet') && (!allowSet || allowSet.has('rpgSheet') || allowSet.has('playerCard'))
+        ? playerCardClerkPart(config, state.rpgSheet)
+        : null;
 
     if (isModOn('world')) {
         schemaParts.push(`"world": {
@@ -122,19 +141,24 @@ export function buildClerkMessages({
     }
 
     if (isModOn('rpgSheet') && !config._combatBoardActive) {
-        schemaParts.push(`"rpgSheet": {
+        const cardExtras = [poolDeltasTemplate(sheetPc, cardProfile)].filter(Boolean);
+        const cardPcExtras = cardSectionSpec?.ids.length ? [`"sections": { ${cardSectionSpec.template} }`] : [];
+        schemaParts.push(pruneRpgSheetClerkSchema(`"rpgSheet": {
   "pc": {
     "hp": 25,
     "willpower": 20,
     "statuses": [{ "name": "string", "description": "short cause", "effect": "mechanical penalty/bonus", "duration": "2 rounds" }],
     "traits": [{ "name": "string", "description": "what it is", "effect": "mechanical bonus" }],
     "abilities": [{ "name": "string", "category": "Active|Passive|Utility", "description": "what it does", "effect": "concrete mechanical effect", "uses": 1, "maxUses": 1 }]
-  },
-  "awardXp": 0,${aiPointAwards ? `
+  },${advancementClerkFields(advRules)}${aiPointAwards ? `
   "awardPoints": [{ "unit": "pc", "pool": "${progRules.pools.map(p => p.id).join('|')}", "amount": 1, "reason": "short in-story reason" }],` : ''}
   "questsAdd": [{ "title": "string", "giver": "string", "deadline": "Day 2, 06:00 PM", "objectives": ["string"] }],
   "questsUpdate": [{ "title": "string", "status": "active|completed|failed" }]
-}`);
+}`, cardProfile, cardExtras, cardPcExtras));
+    }
+
+    if (playerCard && !config._combatBoardActive) {
+        schemaParts.push(playerCard.schemaText);
     }
 
     if (isModOn('economy') && !config._combatBoardActive) {
@@ -188,14 +212,18 @@ export function buildClerkMessages({
             '- NPC Form Swaps: emit npcs.swapForm ONLY when the latest reply clearly shows one of the listed npcState.possibleSwaps triggers actually happening. Never swap on hints, threats or foreshadowing.',
         ] : []),
         ...(isModOn('rpgSheet') && !config._combatBoardActive ? [
-            '- rpgSheet.pc.abilities replaces the whole list: only send it when the PC gains or loses a NAMED ability, and include every ability they keep. Each entry is a real ability with a short Title Case name, a description and mechanics where they matter. Never put descriptions, knowledge or personality notes in abilities.',
+            ...(cardAi('abilities') ? ['- rpgSheet.pc.abilities replaces the whole list: only send it when the PC gains or loses a NAMED ability, and include every ability they keep. Each entry is a real ability with a short Title Case name, a description and mechanics where they matter. Never put descriptions, knowledge or personality notes in abilities.'] : []),
+            ...clerkProfileRules(sheetPc, cardProfile),
+            ...(cardSectionSpec?.ids.length ? [`- rpgSheet.pc.sections: the player's card sections; send only keys the story newly reveals (lists replace the old list). Keys: ${cardSectionSpec.guide}.`] : []),
             ...(isProgressionActive(progRules) ? [
                 '- Point allocation is on: the player spends their own points on attributes and skills. Never raise rpgSheet.pc.attributes or skill bonuses yourself for growth; level-ups grant points automatically.',
             ] : []),
+            ...advancementClerkRules(advRules),
             ...(aiPointAwards ? [
                 `- rpgSheet.awardPoints: rare bonus points (1-2) only for an exceptional story milestone (a mentor's training, a hard-won breakthrough). Pools: ${progRules.pools.map(p => `${p.id} = ${p.label}`).join(', ')}. Use "unit": "pc" or a party member key. Never award on routine scenes.`,
             ] : []),
         ] : []),
+        ...(playerCard && !config._combatBoardActive ? playerCard.rules : []),
         ...(isModOn('classSystem') ? [
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
         ] : []),
@@ -226,8 +254,9 @@ export function buildClerkMessages({
         const pcSnap = state.rpgSheet.pc
             ? { ...state.rpgSheet.pc, name: (state.rpgSheet.pc.name === 'Hero' && userName && userName !== 'User') ? userName : state.rpgSheet.pc.name }
             : state.rpgSheet.pc;
-        snapshot.rpgSheet = { pc: pcSnap, quests: state.rpgSheet.quests };
+        snapshot.rpgSheet = { pc: clerkUnitSnapshot(pcSnap, cardProfile), quests: state.rpgSheet.quests };
     }
+    if (playerCard && !config._combatBoardActive) snapshot.playerCard = playerCard.snapshot;
     if (isModOn('factions') && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
     if (isModOn('customTrackers') && state.customTrackers) {
         const active = resolveAllTrackers(state.customTrackers, config).filter(t => t.status !== 'archived');

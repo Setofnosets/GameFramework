@@ -407,6 +407,15 @@ button[class*="gf-"] > i.fa-solid, .gf-launcher button > i.fa-solid { pointer-ev
 .gf-alloc-footer { position: sticky; bottom: 0; }
 #gf-point-alloc .gf-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .gf-alloc-badge { margin-left: 4px; }
+/* Advancement: XP bar, skill growth rows, skill chip progress underline */
+.gf-xp-track { height: 3px; margin: 2px 0 4px; }
+.gf-skill-row { padding: 5px 0; border-bottom: 1px solid var(--gf-border); }
+.gf-skill-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 3px; }
+.gf-skill-row-head .gf-btn-xs { margin-left: auto; }
+.gf-skill-row-ready .gf-meter-fill { background: var(--gf-good); }
+.gf-skill-chip { position: relative; overflow: hidden; }
+.gf-skill-chip::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--gf-skill-pct, 0%); background: var(--gf-accent); }
+.gf-skill-ready-dot { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--gf-good); vertical-align: middle; }
 .gf-stat-box { background: var(--gf-surface); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-md); padding: 6px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .gf-class-widget {
     position: fixed; z-index: 9450; width: 220px; background: var(--gf-bg); color: var(--gf-text);

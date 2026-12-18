@@ -16,7 +16,7 @@ import { resolveCommittedRoll } from '../core/dice/dice.js';
 import { renderCustomCardHud, renderMemoCards } from './custom-hud-renderer.js';
 import { renderSpatialMap } from './map-viewer.js';
 import { createSampleDungeonSite } from '../modules/maps-module.js';
-import { computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
+import { computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
 import { openRulesetBuilder } from './ruleset-builder.js';
 import { openSheetEditor } from './sheet-editor.js';
 import { openClassCodexModal } from './class-codex.js';
@@ -32,12 +32,19 @@ import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-
 import { extractIdentityFromNpc, extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
-import { normalizeRichEntry } from '../modules/rpg-sheet.js';
+import { normalizeRichEntry, resolveAdvancementRules } from '../modules/rpg-sheet.js';
+import { skillGrowthActive, hasCharacterLevels } from '../core/rulesets/advancement.js';
+import { levelBadgeText, xpLineHtml, levelUpButtonHtml, skillChipDecor, renderSkillsSubtab } from './skills-subtab.js';
 import { computeActiveClassLoadout } from '../core/class-system/engine.js';
 import { isMobileLayout, onMobileLayoutChange } from './mobile.js';
 import { attachScrollFade, revealInStrip } from './scroll-fade.js';
 import { openPointAllocationModal, getSheetProgressionRules, unitUnspentPoints } from './point-allocation-modal.js';
 import { isProgressionActive } from '../core/rulesets/progression.js';
+import { resolveCardProfile, blockFlags, unitPools } from '../core/entities/card-profiles.js';
+import { resolveSectionLayout } from '../core/entities/card-sections.js';
+import { sectionKvHtml } from './card-sections-ui.js';
+import { isAutoPlayerCardOn } from '../modules/player-card.js';
+import { renderPlayerCardTab } from './player-card.js';
 
 const SHEET_SNAPS = ['peek', 'half', 'full'];
 
@@ -225,6 +232,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
     let hudEl = null;
     let activeTab = 'world';
     let rpgSubTab = 'sheet';
+    let rpgSkillsUnit = 'pc';
     let hudVisible = true;
     // Mobile bottom-sheet height; defaults to "peek" (header + tabs) so chat stays readable on load.
     const savedSheet = loadUiGeometry('hud_sheet', {});
@@ -566,10 +574,26 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             return container;
         }
 
+        if (moduleId === 'playerCard') {
+            return renderPlayerCardTab(runtime, container);
+        }
+
         if (moduleId === 'rpgSheet') {
             const pc = state?.pc || {};
             const schema = runtime.getActiveSchema();
-            const sec = { ...DEFAULT_SHEET_SECTIONS, ...(schema?.sections || {}) };
+            // Card profile: which blocks the card shows (legacy schemas: from schema.sections).
+            const cardProfile = resolveCardProfile(schema, pc);
+            const sec = blockFlags(cardProfile, 'show');
+            const vitalsHtml = (u, p, f) => [
+                f.hp ? `${u.hp ?? 25}/${u.maxHp ?? 25}` : '',
+                f.willpower ? `${u.willpower ?? 20}/${u.maxWillpower ?? 20}` : '',
+            ].filter(Boolean).join(' · ');
+            const vitalsLabel = (p, f) => [f.hp ? p.vitals.hp.label : '', f.willpower ? p.vitals.willpower.label : ''].filter(Boolean).join(' · ');
+            const poolsHtml = (u, p) => unitPools(u, p).map(r => `
+                <div class="gf-meter-row">
+                    <div class="gf-meter-label"><span>${esc(r.label)}</span><span>${r.cur}/${r.max}</span></div>
+                    <div class="gf-meter-track"><div class="gf-meter-fill" style="width:${Math.round((r.cur / r.max) * 100)}%"></div></div>
+                </div>`).join('');
             const equipBonuses = computeEquipmentBonuses(runtime.store.getState('economy'));
             const derived = computeDerivedSheetStats(pc, schema, equipBonuses, pc.classBonuses || {});
             const party = Object.entries(state?.party || {});
@@ -577,10 +601,15 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const quests = state?.quests || [];
             const progOn = isProgressionActive(getSheetProgressionRules(runtime));
             const pcUnspent = progOn ? unitUnspentPoints(runtime, pc) : 0;
+            const adv = resolveAdvancementRules(state, { schema });
+            const showSkillsTab = skillGrowthActive(adv, progOn);
+            if (rpgSubTab === 'skills' && !showSkillsTab) rpgSubTab = 'sheet';
+            const pcLvlBadge = levelBadgeText(pc, adv);
 
             container.innerHTML = `
                 <div class="gf-subtabs gf-segmented" role="tablist">
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'sheet'}" class="gf-seg-btn ${rpgSubTab === 'sheet' ? 'active' : ''}" data-rst="sheet">Sheet</button>
+                    ${showSkillsTab ? `<button type="button" role="tab" aria-selected="${rpgSubTab === 'skills'}" class="gf-seg-btn ${rpgSubTab === 'skills' ? 'active' : ''}" data-rst="skills">Skills</button>` : ''}
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'abilities'}" class="gf-seg-btn ${rpgSubTab === 'abilities' ? 'active' : ''}" data-rst="abilities">Abilities</button>
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'party'}" class="gf-seg-btn ${rpgSubTab === 'party' ? 'active' : ''}" data-rst="party">Party (${party.length})</button>
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'quests'}" class="gf-seg-btn ${rpgSubTab === 'quests' ? 'active' : ''}" data-rst="quests">Quests (${quests.length})</button>
@@ -617,18 +646,20 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 sub.innerHTML = `
                     <div class="gf-card">
                         <div class="gf-card-title">
-                            <span>${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'No class')}</span></span>
+                            <span>${esc(pc.name || 'Hero')}${(sec.levelXp && pcLvlBadge) || sec.identity || sec.classInfo ? ` <span class="gf-badge">${sec.levelXp && pcLvlBadge ? `${esc(pcLvlBadge)} ` : ''}${sec.identity && pc.species ? `${esc(pc.species)} ` : ''}${sec.classInfo ? esc(pc.className || 'No class') : ''}</span>` : ''}</span>
                             <button type="button" class="gf-btn-xs gf-save-pc-lib" title="Save PC to Global Character Library"><i class="fa-solid fa-book" aria-hidden="true"></i> Save PC</button>
                         </div>
-                        ${pc.bio ? `<div class="gf-muted-sm" style="margin-bottom:4px;">${esc(String(pc.bio).slice(0, 140))}</div>` : ''}
-                        <div class="gf-kv"><span>HP · Willpower</span><strong>${pc.hp ?? 25}/${pc.maxHp ?? 25} · ${pc.willpower ?? 20}/${pc.maxWillpower ?? 20}</strong></div>
-                        <div class="gf-kv"><span>${esc(schema.defenseLabel || 'AC')} (Base/Total)</span><strong>${derived.baseAc} / ${derived.totalAc}</strong></div>
+                        ${sec.identity && pc.bio ? `<div class="gf-muted-sm" style="margin-bottom:4px;">${esc(String(pc.bio).slice(0, 140))}</div>` : ''}
+                        ${sec.hp || sec.willpower ? `<div class="gf-kv"><span>${esc(vitalsLabel(cardProfile, sec))}</span><strong>${vitalsHtml(pc, cardProfile, sec)}</strong></div>` : ''}
+                        ${sec.combatLines ? `<div class="gf-kv"><span>${esc(schema.defenseLabel || 'AC')} (Base/Total)</span><strong>${derived.baseAc} / ${derived.totalAc}</strong></div>` : ''}
+                        ${sec.resources ? poolsHtml(pc, cardProfile) : ''}
                         ${sec.hitDice && pc.hitDice ? `<div class="gf-kv"><span>Hit Dice</span><span>${esc(pc.hitDice.die)} (${pc.hitDice.cur}/${pc.hitDice.max})</span></div>` : ''}
-                        <div class="gf-kv"><span>XP</span><span>${pc.xp ?? 0}/${pc.xpToNext ?? 100}</span></div>
-                        ${pc.pendingLevelUp ? '<button type="button" class="gf-btn-xs gf-btn-primary gf-levelup-btn"><i class="fa-solid fa-star" aria-hidden="true"></i> Apply Level-Up</button>' : ''}
+                        ${sec.levelXp ? xpLineHtml(pc, adv) : ''}
+                        ${sec.levelXp ? levelUpButtonHtml(pc, adv, 'pc') : ''}
                         ${progOn ? `<button type="button" class="gf-btn-xs ${pcUnspent ? 'gf-btn-primary' : ''} gf-alloc-open" data-k="pc"><i class="fa-solid fa-star" aria-hidden="true"></i> Allocate Points${pcUnspent ? ` <span class="gf-badge gf-alloc-badge">${pcUnspent} unspent</span>` : ''}</button>` : ''}
                     </div>
-                    <div class="gf-stat-grid">
+                    ${!cardProfile.legacy && sec.sections ? `<div class="gf-card">${sectionKvHtml(resolveSectionLayout(cfg, pc), pc.sections) || '<div class="gf-muted-sm">No card sections filled yet.</div>'}</div>` : ''}
+                    <div class="gf-stat-grid" ${sec.attributes ? '' : 'style="display:none;"'}>
                         ${(schema.attributes || []).map(a => {
                             const mod = derived.modifiers[a.id] ?? 0;
                             return `<div class="gf-stat-box"><div class="gf-muted-sm">${esc(a.id)}</div><strong>${derived.scores[a.id]}</strong>${schema.modifierMode !== 'none' ? `<span class="gf-badge">${mod >= 0 ? '+' : ''}${mod}</span>` : ''}</div>`;
@@ -638,8 +669,9 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     ${sec.skills && derived.skills.length ? `<div class="gf-section-label">Skills</div><div class="gf-chips">${derived.skills.map(s => {
                         const raw = (pc.skills || []).find(x => (typeof x === 'string' ? x : x.name) === s.name);
                         const r = normalizeRichEntry(raw || s, 'Skill');
-                        const tip = tipAttr({ title: `${r.name || s.name} (${s.total >= 0 ? '+' : ''}${s.total})`, badge: 'Skill', description: r.description || `Proficiency in ${s.name}.`, effect: r.effect || `Total modifier ${s.total >= 0 ? '+' : ''}${s.total} on ${s.name} checks.`, meta: r.meta });
-                        return `<span class="gf-chip gf-has-tip" ${tip}>${esc(s.name)} ${s.total >= 0 ? '+' : ''}${s.total}</span>`;
+                        const g = skillChipDecor(pc, adv, s.name);
+                        const tip = tipAttr({ title: `${r.name || s.name} (${s.total >= 0 ? '+' : ''}${s.total})`, badge: 'Skill', description: r.description || `Proficiency in ${s.name}.`, effect: r.effect || `Total modifier ${s.total >= 0 ? '+' : ''}${s.total} on ${s.name} checks.`, meta: [r.meta, g.meta].filter(Boolean).join(' • ') });
+                        return `<span class="gf-chip gf-has-tip${g.cls}"${g.style} ${tip}>${esc(s.name)} ${s.total >= 0 ? '+' : ''}${s.total}${g.dot}</span>`;
                     }).join('')}</div>` : ''}
                     ${sec.traits && pc.traits?.length ? `<div class="gf-section-label">Traits</div><div class="gf-chips">${pc.traits.map(t => {
                         const r = normalizeRichEntry(t, 'Trait');
@@ -659,17 +691,28 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 sub.querySelector('.gf-alloc-open')?.addEventListener('click', () => openPointAllocationModal(runtime, { unitKey: 'pc' }));
                 sub.querySelector('.gf-levelup-btn')?.addEventListener('click', () => {
                     runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: {} }, summary: 'Applied Class Level-Up' });
-                    if (cfg.modules?.classSystem) {
+                    // Class mastery's level-up tick only exists in systems with character levels.
+                    if (cfg.modules?.classSystem && hasCharacterLevels(adv)) {
                         runtime.store.recordUserEdit('classSystem', { delta: { levelUpTick: true }, summary: 'Level-up class mastery' });
                         runtime.syncClassToRpgSheet();
                     }
+                });
+            } else if (rpgSubTab === 'skills') {
+                renderSkillsSubtab(sub, {
+                    runtime,
+                    state,
+                    adv,
+                    progRules: getSheetProgressionRules(runtime),
+                    unitKey: rpgSkillsUnit,
+                    setUnitKey: (k) => { rpgSkillsUnit = k; render(); },
+                    openAllocation: (k) => openPointAllocationModal(runtime, { unitKey: k }),
                 });
             } else if (rpgSubTab === 'abilities') {
                 const abs = pc.abilities || [];
                 const slots = Object.entries(pc.spellSlots || {});
                 sub.innerHTML = `
                     <div class="gf-section-label">Abilities (${abs.length})</div>
-                    ${abs.length ? abs.map(a => {
+                    ${!sec.abilities && !cardProfile.legacy ? '<div class="gf-empty">Abilities are hidden by this card profile.</div>' : abs.length ? abs.map(a => {
                         const r = normalizeRichEntry(a, 'Active');
                         const tip = tipAttr({ title: r.name, badge: r.category, description: r.description, effect: r.effect, meta: r.meta });
                         return `<div class="gf-card gf-has-tip" ${tip}><div class="gf-card-title">${esc(r.name)} <span class="gf-badge">${esc(r.category)}</span></div>${r.description ? `<div class="gf-muted-sm">${esc(r.description)}</div>` : ''}${r.effect ? `<div class="gf-muted-sm" style="color:var(--gf-good);">${esc(r.effect)}</div>` : ''}</div>`;
@@ -702,7 +745,13 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                                     <button type="button" class="gf-btn-xs gf-bench-btn" data-k="${k}">Bench</button>
                                 </div>
                             </div>
-                            <div class="gf-kv"><span>HP / WP</span><span>${m.hp}/${m.maxHp} · ${m.willpower}/${m.maxWillpower}</span></div>
+                            ${(() => {
+                                const mp = resolveCardProfile(schema, m);
+                                const mf = blockFlags(mp, 'show');
+                                if (mp.legacy) return `<div class="gf-kv"><span>HP / WP</span><span>${m.hp}/${m.maxHp} · ${m.willpower}/${m.maxWillpower}</span></div>`;
+                                return `${mf.hp || mf.willpower ? `<div class="gf-kv"><span>${esc(vitalsLabel(mp, mf).replace(' · ', ' / '))}</span><span>${vitalsHtml(m, mp, mf)}</span></div>` : ''}${mf.resources ? poolsHtml(m, mp) : ''}`;
+                            })()}
+                            ${adv.classic ? '' : `${levelBadgeText(m, adv) ? `<div class="gf-kv"><span>Level</span><span>${esc(levelBadgeText(m, adv))}</span></div>` : ''}${m.xp !== undefined ? xpLineHtml(m, adv) : ''}${levelUpButtonHtml(m, adv, k)}`}
                         </div>
                     `).join('') : '<div class="gf-empty">Solo adventuring.</div>'}
                     ${benched.length ? `<div class="gf-section-label">Benched (${benched.length})</div>` + benched.map(([k, m]) => `
@@ -715,8 +764,13 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     if (m) openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(m, { includeBuildSnapshot: true, rulesetId: schema.id }), { hasBuildSnapshot: true });
                 }));
                 sub.querySelectorAll('.gf-alloc-open').forEach(b => b.addEventListener('click', () => openPointAllocationModal(runtime, { unitKey: b.dataset.k })));
+                sub.querySelectorAll('.gf-party-levelup-btn').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: { unit: b.dataset.k } }, summary: `Applied level-up for ${state?.party?.[b.dataset.k]?.name || b.dataset.k}` });
+                }));
                 sub.querySelectorAll('.gf-bench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { benchKey: b.dataset.k }, summary: 'Benched party member' })));
                 sub.querySelectorAll('.gf-unbench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { unbenchKey: b.dataset.k }, summary: 'Unbenched party member' })));
+            } else if (!sec.quests) {
+                sub.innerHTML = '<div class="gf-empty">Quests are hidden by this card profile (still tracked).</div>';
             } else {
                 sub.innerHTML = quests.length ? quests.map(q => `
                     <div class="gf-card">
@@ -1294,12 +1348,14 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 .filter(id => cfg.modules?.[id]),
             'sceneView',
         ];
+        // Narrative player card while the RPG Sheet is off (right after World).
+        if (isAutoPlayerCardOn(cfg)) tabOrder.splice(tabOrder[0] === 'world' ? 1 : 0, 0, 'playerCard');
         if (!tabOrder.includes(activeTab)) activeTab = tabOrder[0] || 'world';
 
         const tabsEl = hudEl.querySelector('.gf-hud-tabs');
         tabsEl.innerHTML = '';
         const labels = {
-            world: 'World', scripting: 'Scripts', rpgSheet: 'RPG', classSystem: 'Class', economy: 'Inv', combat: 'Combat',
+            world: 'World', playerCard: 'Card', scripting: 'Scripts', rpgSheet: 'RPG', classSystem: 'Class', economy: 'Inv', combat: 'Combat',
             dungeonMaps: 'Maps', bonds: 'Bonds', factions: 'Factions', lorebookAgent: 'Lore',
             notebook: 'Notebook', npcs: 'NPCs', customTrackers: 'Custom', chatter: 'Chatter', sceneView: 'Scene',
         };

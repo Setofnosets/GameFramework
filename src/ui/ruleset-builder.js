@@ -1,20 +1,21 @@
 /**
  * Visual Stat Sheet & Ruleset Customizer Modal (#gf-ruleset-builder).
  * Clone any of the 5 starter templates or Blank, edit arbitrary Attributes, Modifier Modes,
- * Role Bindings, Custom Saves, Derived Sheet Formulas, and Toggleable Sheet Sections.
+ * Role Bindings, Custom Saves, Derived Sheet Formulas, Leveling (advancement profile), and the Character Card Profile.
  */
 
 import { deepClone } from '../core/store/json-patch.js';
 import {
     RULESET_PACKS,
     MODIFIER_MODES,
-    DEFAULT_SHEET_SECTIONS,
     createBlankCustomSchema,
     normalizeCustomRuleset,
 } from '../core/rulesets/rulesets.js';
 import { normalizeProgression, normalizeProgressionPool, getProgressionPreset, PROGRESSION_PRESETS, validateProgressionConfig } from '../core/rulesets/progression.js';
 import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
 import { alertDialog } from './dialogs.js';
+import { levelingSectionHtml, bindLeveling, applyAdvancementPreset, advancementErrors } from './leveling-editor.js';
+import { cardProfileEditorHtml, bindCardProfileEditor, finalizeCardProfileDraft } from './card-profile-editor.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -54,7 +55,7 @@ export function openRulesetBuilder({ runtime, onApply }) {
                 <button type="button" class="gf-btn-xs gf-btn-primary rb-pool-add" data-target="attributes">+ Attribute Pool</button>
                 <button type="button" class="gf-btn-xs gf-btn-primary rb-pool-add" data-target="skills">+ Skill Rank Pool</button>
             </div>
-            <div class="gf-muted-sm">Formulas can use <code>level</code>, stat scores (e.g. <code>INT</code>), modifiers (<code>mod.INT</code>) and, in cost, <code>val</code> (current score or bought ranks). Functions: min, max, floor, ceil, round, clamp. Caps use each stat's max.</div>
+            <div class="gf-muted-sm">Formulas can use <code>level</code>, stat scores (e.g. <code>INT</code>), modifiers (<code>mod.INT</code>) and, in cost, <code>val</code> (current score or bought ranks). Functions: min, max, floor, ceil, round, clamp, pow. Caps use each stat's max.</div>
             ${p.pools.map((pool, idx) => `
                 <div class="gf-card">
                     <div class="gf-card-title">
@@ -77,6 +78,12 @@ export function openRulesetBuilder({ runtime, onApply }) {
                         ${field(idx, 'allowedTargets', `Only these ${pool.target === 'skills' ? 'skills' : 'stats'} (comma list, blank = all)`, (pool.allowedTargets || []).join(', '))}
                         ${pool.target === 'skills' ? field(idx, 'maxRank', 'Max bought ranks (formula, blank = none)', pool.maxRank, { code: true, ph: 'level + 3' }) : ''}
                         ${pool.target === 'skills' ? field(idx, 'trainCost', 'Cost to train a new skill (blank = not allowed)', pool.trainCost, { type: 'number' }) : ''}
+                        <div class="gf-form-row"><label>Spends</label>
+                            <select class="gf-input rb-pool-f" data-idx="${idx}" data-f="source">
+                                <option value="level" ${pool.source !== 'currency' ? 'selected' : ''}>Points granted per level</option>
+                                <option value="currency" ${pool.source === 'currency' ? 'selected' : ''}>Earned currency (skill-based systems)</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
             `).join('') || '<div class="gf-empty">No point pools yet. Add one or load a preset.</div>'}
@@ -115,7 +122,8 @@ export function openRulesetBuilder({ runtime, onApply }) {
             if (f === 'allowedTargets') pool[f] = v.split(',').map(x => x.trim()).filter(Boolean);
             else if (['maxPerLevel', 'trainCost', 'maxRank'].includes(f)) pool[f] = v.trim() === '' ? null : v.trim();
             else pool[f] = v;
-            if (f === 'target' || ['perLevel', 'cost', 'maxRank'].includes(f)) render();
+            if (f === 'source') { if (v === 'currency') pool.source = 'currency'; else delete pool.source; }
+            if (f === 'target' || f === 'source' || ['perLevel', 'cost', 'maxRank'].includes(f)) render();
         }));
     }
 
@@ -176,25 +184,21 @@ export function openRulesetBuilder({ runtime, onApply }) {
                         <div class="gf-form-row"><label>Caster Stat</label><select class="gf-input rb-role" data-role="casterStat">${attrOpts(draft.roles?.casterStat)}</select></div>
                     </div>
 
+                    ${levelingSectionHtml(draft, { unit: runtime.store?.getState?.('rpgSheet')?.pc || null })}
+
                     ${progressionSectionHtml()}
 
-                    <div class="gf-section-label">Toggleable Sheet Sections</div>
-                    <div class="gf-mod-grid">
-                        ${Object.keys(DEFAULT_SHEET_SECTIONS).map(sec => `
-                            <label class="gf-toggle-row">
-                                <input type="checkbox" class="rb-sec" data-sec="${sec}" ${draft.sections?.[sec] !== false ? 'checked' : ''} />
-                                <span>${sec}</span>
-                            </label>
-                        `).join('')}
-                    </div>
+                    ${cardProfileEditorHtml(draft, { config: runtime.getConfig?.() })}
                 </div>
             </div>
         `;
 
         bindProgression();
+        bindLeveling(backdrop, () => draft, render);
+        bindCardProfileEditor(backdrop, draft, render);
         backdrop.querySelector('.gf-rb-close').addEventListener('click', () => backdrop.remove());
         backdrop.querySelector('.gf-rb-export')?.addEventListener('click', () => {
-            const json = JSON.stringify(normalizeCustomRuleset(draft), null, 2);
+            const json = JSON.stringify(normalizeCustomRuleset(finalizeCardProfileDraft(draft)), null, 2);
             const blob = new Blob([json], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -223,7 +227,12 @@ export function openRulesetBuilder({ runtime, onApply }) {
                 alertDialog(Object.values(errs).join('\n'), { title: 'Fix the Point Allocation formulas first' });
                 return;
             }
-            const norm = normalizeCustomRuleset(draft);
+            const advErrs = advancementErrors(draft);
+            if (Object.keys(advErrs).length) {
+                alertDialog(Object.entries(advErrs).map(([k, v]) => `${k}: ${v}`).join('\n'), { title: 'Fix the Leveling settings first' });
+                return;
+            }
+            const norm = normalizeCustomRuleset(finalizeCardProfileDraft(draft));
             const btn = e.currentTarget;
             btn.disabled = true;
             const ok = await confirmProgressionSystemSwitch(runtime, norm.id);
@@ -234,6 +243,7 @@ export function openRulesetBuilder({ runtime, onApply }) {
         });
         backdrop.querySelectorAll('.gf-rb-tpl').forEach(b => b.addEventListener('click', () => {
             draft = deepClone(RULESET_PACKS[b.dataset.tpl]);
+            applyAdvancementPreset(draft, b.dataset.tpl);
             render();
         }));
         backdrop.querySelector('.gf-rb-blank').addEventListener('click', () => {
@@ -257,9 +267,6 @@ export function openRulesetBuilder({ runtime, onApply }) {
         }));
         backdrop.querySelectorAll('.rb-role').forEach(sel => sel.addEventListener('change', () => {
             draft.roles = { ...(draft.roles || {}), [sel.dataset.role]: sel.value };
-        }));
-        backdrop.querySelectorAll('.rb-sec').forEach(cb => cb.addEventListener('change', () => {
-            draft.sections = { ...(draft.sections || DEFAULT_SHEET_SECTIONS), [cb.dataset.sec]: cb.checked };
         }));
         backdrop.querySelector('#rb-ai-go').addEventListener('click', async () => {
             const desc = backdrop.querySelector('#rb-ai-prompt').value.trim();

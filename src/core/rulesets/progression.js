@@ -45,7 +45,13 @@ export function normalizeProgressionPool(raw = {}, idx = 0) {
         allowedTargets: Array.isArray(raw.allowedTargets) ? raw.allowedTargets.map(String).filter(Boolean) : [],
         maxRank: target === 'skills' ? (raw.maxRank == null || String(raw.maxRank).trim() === '' ? null : exprOr(raw.maxRank, null)) : null,
         trainCost: target === 'skills' ? numOrNull(raw.trainCost) : null,
+        // Currency pools spend the earned balance of a skill-based system (unit.xp) instead of level grants.
+        ...(raw.source === 'currency' ? { source: 'currency' } : {}),
     };
+}
+
+export function isCurrencyPool(pool) {
+    return pool?.source === 'currency';
 }
 
 export function normalizeProgression(raw) {
@@ -123,7 +129,14 @@ export function buildProgressionRules(schema) {
             ? { id: a, label: a, default: 10, min: 0, max: 100 }
             : { id: String(a.id), label: String(a.label || a.id), default: Number(a.default ?? 10), min: numOrNull(a.min), max: numOrNull(a.max) })),
         skills: (schema.skills || []).map(s => (typeof s === 'string' ? s : String(s?.name || ''))).filter(Boolean),
+        ...(currencyActiveFor(schema) ? { currencyActive: true, currencyLabel: String(schema.advancement.currencyLabel || 'IP') } : {}),
     };
+}
+
+/** Skill-based systems with point spending turn XP into a spendable currency (see advancement.js). */
+function currencyActiveFor(schema) {
+    const adv = schema?.advancement;
+    return Boolean(adv && adv.mode === 'skill_based' && (adv.skillGrowth?.currency ?? true));
 }
 
 export function isProgressionActive(rules) {
@@ -208,7 +221,7 @@ function evalNum(expr, vars, fallback = 0) {
 /** Points a pool grants when a unit reaches `level` (0 when the level is not a grant step). */
 export function computePoolGrantForLevel(pool, unit, rules, level) {
     const lvl = Math.max(1, Number(level) || 1);
-    if (lvl <= 1) return 0;
+    if (lvl <= 1 || isCurrencyPool(pool)) return 0;
     if (lvl % (pool.everyNLevels || 1) !== 0) return 0;
     return Math.max(0, Math.floor(evalNum(pool.perLevel, progressionVars(unit, rules, { level: lvl }), 0)));
 }
@@ -263,7 +276,7 @@ export function grantRetroactivePoints(unit, rules) {
     if (!p.creationGranted) {
         p.creationGranted = true;
         for (const pool of rules.pools) {
-            if (pool.atCreation > 0) {
+            if (pool.atCreation > 0 && !isCurrencyPool(pool)) {
                 addPoints(p, pool.id, pool.atCreation);
                 notes.push(`+${pool.atCreation} ${pool.label} (creation)`);
             }
@@ -280,7 +293,13 @@ export function hasRetroactiveGrantAvailable(unit, rules) {
     if (!p || p.systemId !== rules.systemId) {
         return (Number(unit.level) || 1) > 1 || rules.pools.some(pl => pl.atCreation > 0);
     }
-    return p.baseLevel > 1 || (!p.creationGranted && rules.pools.some(pl => pl.atCreation > 0));
+    return p.baseLevel > 1 || (!p.creationGranted && rules.pools.some(pl => pl.atCreation > 0 && !isCurrencyPool(pl)));
+}
+
+/** Points a pool can spend right now: its unspent points, or the currency balance for currency pools. */
+export function poolBalance(unit, pool) {
+    if (isCurrencyPool(pool)) return Math.max(0, Number(unit?.xp) || 0);
+    return Number(unit?.progression?.pools?.[pool?.id]?.unspent) || 0;
 }
 
 /** Manual GM / AI award (negative amounts remove unspent points). */
@@ -337,6 +356,7 @@ export function spendPoints(unit, rules, poolId, changes = {}) {
     if (!isProgressionActive(rules) || !unit) return { ok: false, errors: ['Progression is not enabled.'] };
     const pool = getPool(rules, poolId);
     if (!pool) return { ok: false, errors: [`Unknown pool "${poolId}".`] };
+    if (isCurrencyPool(pool) && !rules.currencyActive) return { ok: false, errors: [`${pool.label} spends earned points, which this system does not use.`] };
 
     const work = deepClone(unit);
     const p = ensureUnitProgression(work, rules);
@@ -408,10 +428,13 @@ export function spendPoints(unit, rules, poolId, changes = {}) {
     }
 
     if (!errors.length && !Object.keys(ledgerChanges).length) errors.push('Nothing to spend.');
-    if (!errors.length && cost > slot.unspent) errors.push(`Not enough ${pool.label}: need ${cost}, have ${slot.unspent}.`);
+    const balance = poolBalance(work, pool);
+    const balanceLabel = isCurrencyPool(pool) ? (rules.currencyLabel || 'IP') : pool.label;
+    if (!errors.length && cost > balance) errors.push(`Not enough ${balanceLabel}: need ${cost}, have ${balance}.`);
     if (errors.length) return { ok: false, errors, cost };
 
-    slot.unspent -= cost;
+    if (isCurrencyPool(pool)) work.xp = balance - cost;
+    else slot.unspent -= cost;
     const entry = { level, pool: pool.id, changes: ledgerChanges, cost };
     if (trained.length) entry.trained = trained;
     p.ledger.push(entry);
@@ -453,7 +476,8 @@ export function respecUnit(unit, rules) {
             unit.skills = (unit.skills || []).filter(s => !(typeof s === 'object' && String(s.name).toLowerCase() === t.toLowerCase() && (Number(s.bonus) || 0) <= 0));
         }
         const slot = p.pools[e.pool];
-        if (slot) slot.unspent += e.cost;
+        if (isCurrencyPool(pool)) unit.xp = (Number(unit.xp) || 0) + e.cost;
+        else if (slot) slot.unspent += e.cost;
         refunded += e.cost;
     }
     p.ledger = [];
@@ -463,13 +487,14 @@ export function respecUnit(unit, rules) {
 
 export function totalUnspent(unit, rules) {
     if (!isProgressionActive(rules) || unit?.progression?.systemId !== rules.systemId) return 0;
-    return rules.pools.reduce((n, pl) => n + (Number(unit.progression.pools?.[pl.id]?.unspent) || 0), 0);
+    return rules.pools.filter(pl => !isCurrencyPool(pl)).reduce((n, pl) => n + (Number(unit.progression.pools?.[pl.id]?.unspent) || 0), 0);
 }
 
 /** "2 Attribute Points, 3 Skill Ranks" or '' */
 export function unspentSummary(unit, rules) {
     if (!isProgressionActive(rules) || unit?.progression?.systemId !== rules.systemId) return '';
     return rules.pools
+        .filter(pl => !isCurrencyPool(pl))
         .map(pl => ({ pl, n: Number(unit.progression.pools?.[pl.id]?.unspent) || 0 }))
         .filter(x => x.n > 0)
         .map(x => `${x.n} ${x.pl.label}`)
@@ -478,7 +503,7 @@ export function unspentSummary(unit, rules) {
 
 // ── Formula Validation ──────────────────────────────────────────────────────
 
-const FORMULA_FNS = new Set(['min', 'max', 'floor', 'ceil', 'round', 'abs', 'clamp']);
+const FORMULA_FNS = new Set(['min', 'max', 'floor', 'ceil', 'round', 'abs', 'clamp', 'pow']);
 
 /**
  * Checks a progression formula against the system's stats. Returns '' when valid, otherwise a short

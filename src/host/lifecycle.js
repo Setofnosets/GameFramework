@@ -44,6 +44,7 @@ import { customTrackersModule } from '../modules/custom-trackers.js';
 import { chatterModule } from '../modules/chatter.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
 import { rpgSheetModule, progressionSnapshotOutdated, hasFightingPlayer } from '../modules/rpg-sheet.js';
+import { advancementSnapshotOutdated } from '../core/rulesets/advancement.js';
 import { economyModule } from '../modules/economy-module.js';
 import { factionsModule } from '../modules/factions.js';
 import { skillsModule } from '../modules/skills-module.js';
@@ -199,10 +200,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (!cfg.modules?.rpgSheet) return;
         const schema = getRuleset(cfg.rpg?.rulesetId, cfg.rpg?.customSchemas);
         const rpg = store.getState('rpgSheet');
-        if (!progressionSnapshotOutdated(rpg, schema)) return;
+        if (!progressionSnapshotOutdated(rpg, schema) && !advancementSnapshotOutdated(rpg, schema)) return;
         syncingProgression = true;
         try {
-            store.recordUserEdit('rpgSheet', { delta: { applySchema: schema }, summary: `Synced point allocation rules (${schema.name})` });
+            store.recordUserEdit('rpgSheet', { delta: { applySchema: schema }, summary: `Synced point allocation / leveling rules (${schema.name})` });
         } finally {
             syncingProgression = false;
         }

@@ -414,6 +414,15 @@ function checkDefeatAndWillpower(board, unit, wpOutcome = 'flee', attacker = nul
     }
 }
 
+/** Per-unit skill use counts for improve-by-use skill growth (sheet skill named by `growthSkill` or the skill name). */
+function recordSkillUse(board, actor, skill, skillId) {
+    if (!skill || actor?.side !== 'ally') return;
+    board.skillUses = board.skillUses || {};
+    const per = board.skillUses[actor.id] || (board.skillUses[actor.id] = {});
+    const name = String(skill.growthSkill || skill.name || skillId || '').trim();
+    if (name) per[name] = (per[name] || 0) + 1;
+}
+
 function checkEncounterEnd(board) {
     const alliesAlive = board.units.some(u => u.side === 'ally' && !u.defeated && !u.observing);
     const soloObserver = board.units.some(u => u.side === 'ally' && !u.defeated && u.observing);
@@ -671,6 +680,7 @@ export function executeAction(prevBoard, action = {}) {
         const prev = previewAction(board, actor.id, action);
         if (!prev.legal) return { board, ok: false, reason: prev.reason };
         const skill = board.skills[action.skillId];
+        recordSkillUse(board, actor, skill, action.skillId);
 
         // Spend slot / record in Resource Ledger
         if (skill.cost?.slotLevel) {
@@ -940,6 +950,7 @@ export function finalizeEncounter(board, outcomeOverride = null) {
         rounds: board.round,
         pcObserving: Boolean(pcUnit?.observing),
         classSkillUses: board.classSkillUses || 0,
+        skillUses: deepClone(board.skillUses || {}),
         enemies: board.units.filter(u => u.side === 'enemy').map(u => ({
             id: u.id,
             name: u.name,

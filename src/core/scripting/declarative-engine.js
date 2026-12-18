@@ -81,6 +81,10 @@ const SAFE_FNS = {
     round: (x) => Math.round(x),
     abs: (x) => Math.abs(x),
     clamp: (x, lo, hi) => Math.min(hi, Math.max(lo, x)),
+    pow: (x, y) => {
+        const v = Math.pow(x, y);
+        return Number.isFinite(v) ? v : 0;
+    },
 };
 
 function tokenizeFormula(expr) {

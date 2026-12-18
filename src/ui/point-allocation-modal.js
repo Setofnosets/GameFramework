@@ -17,6 +17,8 @@ import {
     describeLedgerEntry,
     getPool,
     totalUnspent,
+    isCurrencyPool,
+    poolBalance,
 } from '../core/rulesets/progression.js';
 import { resolveProgressionRules, unitsWithProgress } from '../modules/rpg-sheet.js';
 import { confirmDialog } from './dialogs.js';
@@ -64,6 +66,7 @@ function canStepUp(unit, rules, draft, poolId, target) {
     const sim = deepClone(unit);
     ensureUnitProgression(sim, rules);
     sim.progression.pools[poolId] = { earned: 0, unspent: Number.MAX_SAFE_INTEGER };
+    if (isCurrencyPool(getPool(rules, poolId))) sim.xp = Number.MAX_SAFE_INTEGER;
     const changes = { ...(draft[poolId] || {}) };
     changes[target] = (changes[target] || 0) + 1;
     return spendPoints(sim, rules, poolId, changes).ok;
@@ -81,9 +84,11 @@ function simulate(unit, rules, draft) {
             // Still preview the draft (as if the budget were unlimited) so the player sees what it would do.
             const unlimited = deepClone(sim);
             unlimited.progression.pools[pool.id].unspent = Number.MAX_SAFE_INTEGER;
+            if (isCurrencyPool(pool)) unlimited.xp = Number.MAX_SAFE_INTEGER;
             const preview = spendPoints(unlimited, rules, pool.id, changes);
             if (preview.ok) {
                 unlimited.progression.pools[pool.id].unspent = sim.progression.pools[pool.id].unspent;
+                if (isCurrencyPool(pool)) unlimited.xp = sim.xp;
                 Object.assign(sim, unlimited);
                 res.cost = preview.cost;
             }
@@ -184,10 +189,11 @@ export function openPointAllocationModal(runtime, { unitKey = 'pc' } = {}) {
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-alloc-retro" style="margin-top:6px;">Grant points for levels already gained</button>
                     </div>` : ''}
                 ${rules.pools.map(pool => {
-                    const slot = p.pools[pool.id] || { unspent: 0, earned: 0 };
+                    const have = poolBalance(unit, pool);
                     const cost = results[pool.id]?.cost || 0;
-                    const left = slot.unspent - (results[pool.id] ? cost : 0);
-                    const badge = left < 0 ? `need ${cost}, have ${slot.unspent}` : `${left} / ${slot.unspent} left`;
+                    const left = have - (results[pool.id] ? cost : 0);
+                    const unitLabel = isCurrencyPool(pool) ? ` ${rules.currencyLabel || 'IP'}` : '';
+                    const badge = left < 0 ? `need ${cost}, have ${have}${unitLabel}` : `${left} / ${have}${unitLabel} left`;
                     return `
                         <div class="gf-section-label">${esc(pool.label)} <span class="gf-badge" ${left < 0 ? 'style="color:var(--gf-danger);"' : ''}>${badge}</span>${pool.maxPerLevel !== null ? ` <span class="gf-muted-sm">max +${pool.maxPerLevel} per ${pool.target === 'skills' ? 'skill' : 'stat'} per level</span>` : ''}</div>
                         ${poolRows(pool, unit, rules, sim, results[pool.id])}
@@ -275,6 +281,13 @@ export function openPointAllocationModal(runtime, { unitKey = 'pc' } = {}) {
             const pool = backdrop.querySelector('.gf-alloc-gm-pool')?.value;
             const amount = Math.trunc(Number(backdrop.querySelector('.gf-alloc-gm-amt')?.value) || 0);
             if (!pool || !amount) return;
+            if (isCurrencyPool(getPool(current().rules, pool))) {
+                if (amount <= 0) return;
+                record({ awardXp: { amount, unit: activeKey } }, `GM granted ${amount} ${current().rules.currencyLabel || 'IP'}`);
+                flash = `Granted ${amount} ${current().rules.currencyLabel || 'IP'}.`;
+                render();
+                return;
+            }
             record({ grantPoints: { unit: activeKey, pool, amount, reason: 'GM adjustment' } }, `GM ${amount > 0 ? 'granted' : 'removed'} ${Math.abs(amount)} point(s)`);
             flash = `${amount > 0 ? 'Granted' : 'Removed'} ${Math.abs(amount)} point(s).`;
             render();

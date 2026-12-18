@@ -9,8 +9,19 @@ import { deepClone } from '../core/store/json-patch.js';
 import { diffTimeHours } from '../core/time/clock.js';
 import { createSeededRng } from '../core/dice/dice.js';
 import { STARTER_CLASSES, applyClassProgression } from '../core/rulesets/classes.js';
-import { getRuleset, computeDerivedSheetStats, DEFAULT_SHEET_SECTIONS } from '../core/rulesets/rulesets.js';
+import { getRuleset, computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
 import { normalizeCardSectionsData, resolveSectionLayout, sectionPromptLines } from '../core/entities/card-sections.js';
+import {
+    resolveCardProfile,
+    blockFlags,
+    isBlockOn,
+    aiBlockedFields,
+    normalizeCardOverrides,
+    applyPoolChange,
+    formatPoolsLine,
+    sheetHeaderParts,
+} from '../core/entities/card-profiles.js';
+import { applyPlayerCardDelta } from './player-card.js';
 import {
     buildProgressionRules,
     isProgressionActive,
@@ -24,6 +35,27 @@ import {
     describeLedgerEntry,
     getPool,
 } from '../core/rulesets/progression.js';
+import { skillGrowthByUse } from '../core/rulesets/advancement.js';
+import { totalSkillRanks } from '../core/rulesets/skill-growth.js';
+import {
+    resolveAdvancementRules,
+    applyAdvancementSchema,
+    applyXpAwards,
+    applyLevelUpDelta,
+    applyProposedLevelUps,
+    applyCombatXp,
+    applyQuestXp,
+    benchXpAward,
+    applySkillProgress,
+    applyCombatSkillGrowth,
+    applyImproveSkill,
+    syncEffectiveLevels,
+    initPartyMemberXp,
+    levelTag,
+    promptAdvancementExtra,
+} from './rpg-sheet-advancement.js';
+
+export { resolveAdvancementRules } from './rpg-sheet-advancement.js';
 
 function slug(s) {
     return String(s || 'entry').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'entry';
@@ -279,6 +311,7 @@ export function applySchemaToSheet(prevState, schema) {
         ensureUnitProgression(state.pc, state.progressionRules);
         for (const m of Object.values(state.party || {})) ensureUnitProgression(m, state.progressionRules);
     }
+    applyAdvancementSchema(state, schema);
     return state;
 }
 
@@ -311,11 +344,11 @@ export function progressionSnapshotOutdated(state, schema) {
  */
 export function protectBoughtSkillRanks(unit, incoming) {
     const next = Array.isArray(incoming) ? deepClone(incoming) : [];
-    const ranks = unit?.progression?.ranks || {};
     const nameOf = (s) => String(typeof s === 'string' ? s : s?.name || '');
     for (const old of unit?.skills || []) {
         const key = nameOf(old).toLowerCase();
-        if (!key || !(Number(ranks[key]) > 0)) continue;
+        // Ranks bought with points or grown by use both belong to the player.
+        if (!key || !(totalSkillRanks(unit, key) > 0)) continue;
         const idx = next.findIndex(s => nameOf(s).toLowerCase() === key);
         if (idx < 0) {
             next.push(deepClone(old));
@@ -505,7 +538,7 @@ export function dispatchBenchMission(prevState, benchKey, {
 /**
  * Resolves completed bench missions at `currentWorldTime` (clock string or elapsed hours number).
  */
-export function resolveBenchMissions(prevState, currentWorldTime = null, rng = null) {
+export function resolveBenchMissions(prevState, currentWorldTime = null, rng = null, { award = null } = {}) {
     const state = deepClone(prevState || rpgSheetModule.empty());
     const completed = [];
     const prng = rng || createSeededRng(`bench_${String(currentWorldTime || 'now')}`);
@@ -536,7 +569,8 @@ export function resolveBenchMissions(prevState, currentWorldTime = null, rng = n
         m.status = success ? 'completed' : 'failed';
         m.remainingHours = 0;
         m.result = { success, roll, difficulty: m.difficulty, rewardXp };
-        state.pc.xp = (state.pc.xp || 0) + rewardXp;
+        if (typeof award === 'function') award(rewardXp, state);
+        else state.pc.xp = (state.pc.xp || 0) + rewardXp;
         completed.push({
             benchKey,
             memberName: member.name,
@@ -597,6 +631,8 @@ export const rpgSheetModule = {
         // in this delta, so the levels crossed below are granted exactly once.
         const progRules = resolveProgressionRules(state, ctx);
         const progActive = isProgressionActive(progRules);
+        const adv = resolveAdvancementRules(state, ctx);
+        const advOpts = { ctx, statRules: progRules, progRules, applied, notes };
         if (progActive) {
             for (const [, u] of sheetUnits(state)) ensureUnitProgression(u, progRules);
         }
@@ -611,6 +647,9 @@ export const rpgSheetModule = {
                 }
             }
             applyProgressionDeltas(state, delta, progRules, ctx, applied, notes);
+        };
+        const finishAdvancement = () => {
+            syncEffectiveLevels(state, adv, progRules);
         };
 
         if (delta.syncClassLoadout) {
@@ -631,6 +670,14 @@ export const rpgSheetModule = {
         // and an AI-sent skill list can't wipe ranks the player bought. (A story modifier layer for
         // curses/transformations can be added on top later without touching base stats.)
         const guardBaseStats = progActive && Boolean(ctx?.source) && ctx.source !== 'user';
+        const guardSkills = guardBaseStats || (skillGrowthByUse(adv) && Boolean(ctx?.source) && ctx.source !== 'user');
+        // Card profile: blocks switched to "AI can't update" are ignored on Clerk / AI turns.
+        const fromAi = Boolean(ctx?.source) && ctx.source !== 'user';
+        const cardSchema = ctx.schema || (ctx.config ? getRuleset(ctx.config?.rpg?.rulesetId || state.rulesetId, ctx.config?.rpg?.customSchemas) : null);
+        const cardProfileOf = (u) => (cardSchema ? resolveCardProfile(cardSchema, u) : null);
+        const aiBlocked = (u) => (fromAi ? aiBlockedFields(cardProfileOf(u)) : new Set());
+        const pcCardProfile = fromAi ? cardProfileOf(state.pc) : null;
+        const pcAiBlocked = fromAi ? aiBlockedFields(pcCardProfile) : new Set();
         if (delta.pc && typeof delta.pc === 'object') {
             if (guardBaseStats && delta.pc.attributes !== undefined) {
                 notes.push('Ignored AI change to base attributes (point allocation is on).');
@@ -645,9 +692,16 @@ export const rpgSheetModule = {
             ]) {
                 if (delta.pc[f] !== undefined) {
                     if (guardBaseStats && f === 'attributes') continue;
-                    if (guardBaseStats && f === 'skills') {
+                    if (pcAiBlocked.has(f)) continue;
+                    if (guardSkills && f === 'skills') {
                         state.pc.skills = protectBoughtSkillRanks(state.pc, delta.pc.skills);
                         applied.push('PC.skills');
+                        continue;
+                    }
+                    if (f === 'sections' && fromAi && pcCardProfile && !pcCardProfile.legacy) {
+                        // Profile-driven Clerk updates send only the changed section keys.
+                        state.pc.sections = normalizeCardSectionsData({ sections: { ...(state.pc.sections || {}), ...normalizeCardSectionsData({ sections: delta.pc.sections }).sections } }).sections;
+                        applied.push('PC.sections');
                         continue;
                     }
                     state.pc[f] = f === 'sections' || f === 'customSections'
@@ -656,33 +710,44 @@ export const rpgSheetModule = {
                     applied.push(`PC.${f}`);
                 }
             }
-        }
-
-        if (typeof delta.awardXp === 'number' && delta.awardXp > 0) {
-            state.pc.xp = (state.pc.xp || 0) + delta.awardXp;
-            applied.push(`+${delta.awardXp} XP`);
-            if (state.pc.xp >= (state.pc.xpToNext || 100)) {
-                state.pc.pendingLevelUp = true;
-                notes.push('Level-up threshold reached!');
+            if (delta.pc.cardOverrides !== undefined && !fromAi) {
+                const ov = normalizeCardOverrides(delta.pc.cardOverrides);
+                if (ov) state.pc.cardOverrides = ov;
+                else delete state.pc.cardOverrides;
+                applied.push('PC.cardOverrides');
             }
         }
 
-        if (delta.levelUp) {
-            const targetLevel = Number(delta.levelUp.level) || (state.pc.level + 1);
-            const clsId = delta.levelUp.classId || state.pc.classId || 'warrior';
-            const clsDef = delta.levelUp.classDef || STARTER_CLASSES[clsId];
-            const res = applyClassProgression(state.pc, clsDef, targetLevel);
-            state.pc = res.character;
-            // Dynamic / custom classes have no starter milestone table: still advance the level.
-            if (!clsDef) {
-                state.pc.level = Math.max(1, targetLevel);
-                state.pc.pendingLevelUp = false;
+        // Custom resource pools (cur/max), e.g. { unit: 'pc', pool: 'stress', delta: 1 }.
+        for (const pd of Array.isArray(delta.poolDeltas) ? delta.poolDeltas : []) {
+            const key = pd?.unit || 'pc';
+            const u = sheetUnit(state, key);
+            if (!u) continue;
+            const prof = cardProfileOf(u);
+            if (fromAi && prof && !prof.legacy && !isBlockOn(prof, 'resources', 'aiUpdate')) {
+                notes.push('Ignored AI resource change (resources are not AI-updatable).');
+                continue;
             }
-            state.pc.xp = Math.max(0, (state.pc.xp || 0) - (state.pc.xpToNext || 100));
-            state.pc.xpToNext = Math.round((state.pc.xpToNext || 100) * 1.5);
-            if (state.pc.xp >= state.pc.xpToNext) state.pc.pendingLevelUp = true;
-            applied.push(`Leveled up to Lv.${state.pc.level} ${state.pc.className}`);
+            const res = applyPoolChange(u, prof || resolveCardProfile(null, u), pd);
+            if (res.ok) applied.push(`${key === 'pc' ? (u.name || 'PC') : (u.name || key)}: ${res.pool} ${res.from}→${res.to}/${res.max}`);
+            else notes.push(res.error);
         }
+
+        // Automatic narrative card (RPG Sheet module off) updates.
+        if (delta.playerCard && typeof delta.playerCard === 'object') {
+            applyPlayerCardDelta(state, delta.playerCard, ctx, applied, notes);
+        }
+
+        // XP / levels / skill growth follow the system's advancement profile (advancement.js).
+        // Card profile: blocks switched to "AI can't update" are skipped on Clerk / AI turns.
+        const aiSkips = (blockId) => Boolean(pcCardProfile && !pcCardProfile.legacy && !isBlockOn(pcCardProfile, blockId, 'aiUpdate'));
+        if (aiSkips('levelXp') && (delta.awardXp !== undefined || delta.proposeLevelUp)) notes.push('Ignored AI XP award (Level & XP is not AI-updatable).');
+        if (aiSkips('skills') && delta.skillProgress) notes.push('Ignored AI skill progress (Skills are not AI-updatable).');
+        if (delta.awardXp !== undefined && delta.awardXp !== null && !aiSkips('levelXp')) applyXpAwards(state, adv, delta.awardXp, advOpts);
+        if (delta.proposeLevelUp && !aiSkips('levelXp')) applyProposedLevelUps(state, adv, delta.proposeLevelUp, advOpts);
+        if (delta.levelUp) applyLevelUpDelta(state, adv, delta.levelUp, advOpts);
+        if (delta.skillProgress && !aiSkips('skills')) applySkillProgress(state, adv, delta.skillProgress, advOpts);
+        if (delta.improveSkill) applyImproveSkill(state, adv, delta.improveSkill, advOpts);
 
         if (Array.isArray(delta.partyAdd)) {
             for (const m of delta.partyAdd) {
@@ -720,21 +785,26 @@ export const rpgSheetModule = {
                     cantrips: deepClone(m.cantrips || []),
                     spellSlots: deepClone(m.spellSlots || {}),
                     statuses: Array.isArray(m.statuses) ? deepClone(m.statuses) : [],
+                    ...(m.customPools && typeof m.customPools === 'object' ? { customPools: deepClone(m.customPools) } : {}),
+                    ...(normalizeCardOverrides(m.cardOverrides) && !fromAi ? { cardOverrides: normalizeCardOverrides(m.cardOverrides) } : {}),
                 };
+                initPartyMemberXp(state.party[key], adv);
                 applied.push(`+Party ${m.name}`);
             }
         }
 
         if (delta.partyUpdate && delta.partyUpdate.key && state.party[delta.partyUpdate.key]) {
             const target = state.party[delta.partyUpdate.key];
+            const memberAiBlocked = aiBlocked(target);
             for (const [k, v] of Object.entries(delta.partyUpdate.patch || {})) {
                 if (v === undefined) continue;
+                if (memberAiBlocked.has(k) || (fromAi && k === 'cardOverrides')) continue;
                 if (guardBaseStats && k === 'progression') continue;
                 if (guardBaseStats && k === 'attributes') {
                     notes.push(`Ignored AI change to ${target.name}'s base attributes (point allocation is on).`);
                     continue;
                 }
-                if (guardBaseStats && k === 'skills') {
+                if (guardSkills && k === 'skills') {
                     target.skills = protectBoughtSkillRanks(target, v);
                     continue;
                 }
@@ -773,9 +843,12 @@ export const rpgSheetModule = {
                     applied.push(`Combat sync ${u.name}`);
                 }
             }
+            applyCombatXp(state, adv, delta.combatWriteback, advOpts);
+            applyCombatSkillGrowth(state, adv, delta.combatWriteback, advOpts);
         }
 
-        if (Array.isArray(delta.questsAdd)) {
+        if (aiSkips('quests') && (delta.questsAdd || delta.questsUpdate)) notes.push('Ignored AI quest changes (Quests are not AI-updatable).');
+        if (Array.isArray(delta.questsAdd) && !aiSkips('quests')) {
             for (const q of delta.questsAdd) {
                 if (!q?.title) continue;
                 const id = q.id || `q_${Date.now()}_${state.quests.length}`;
@@ -790,16 +863,19 @@ export const rpgSheetModule = {
                     objectives: Array.isArray(q.objectives) ? q.objectives.map(String) : [],
                     frustration: 0,
                     giverMood: 'Neutral',
+                    ...(q.xpReward !== undefined && q.xpReward !== null && q.xpReward !== '' ? { xpReward: deepClone(q.xpReward) } : {}),
                 });
                 applied.push(`+Quest ${q.title}`);
             }
         }
-        if (Array.isArray(delta.questsUpdate)) {
+        if (Array.isArray(delta.questsUpdate) && !aiSkips('quests')) {
             for (const u of delta.questsUpdate) {
                 const q = state.quests.find(x => x.id === u.id || x.title.toLowerCase() === String(u.title || '').toLowerCase());
                 if (!q) continue;
+                const wasCompleted = q.status === 'completed';
                 if (u.status) q.status = u.status;
                 if (Array.isArray(u.objectives)) q.objectives = u.objectives.map(String);
+                if (q.status === 'completed' && !wasCompleted) applyQuestXp(state, adv, q, advOpts);
                 applied.push(`Quest ${q.title}: ${q.status}`);
             }
         }
@@ -825,7 +901,7 @@ export const rpgSheetModule = {
             const arg = delta.resolveBenchMissions;
             const timeVal = typeof arg === 'object' && arg !== null ? arg.currentWorldTime : arg;
             const rngVal = typeof arg === 'object' && arg !== null ? arg.rng : null;
-            const res = resolveBenchMissions(state, timeVal, rngVal);
+            const res = resolveBenchMissions(state, timeVal, rngVal, { award: benchXpAward(adv, advOpts) });
             state = res.state;
             if (res.completed.length) {
                 applied.push(`Resolved bench missions: ${res.completed.map(c => `${c.memberName} (${c.success ? 'Success' : 'Fail'})`).join(', ')}`);
@@ -840,7 +916,9 @@ export const rpgSheetModule = {
             }
         }
 
+        finishAdvancement();
         finishProgression();
+        if (progActive) finishAdvancement();
         return { state, applied, notes };
     },
 
@@ -848,25 +926,31 @@ export const rpgSheetModule = {
         if (!state?.pc) return null;
         const pc = state.pc;
         const schema = ctx.schema || getRuleset(ctx.config?.rpg?.rulesetId || state.rulesetId, ctx.config?.rpg?.customSchemas);
-        const sec = { ...DEFAULT_SHEET_SECTIONS, ...(schema?.sections || {}) };
+        // Card profile (legacy schemas: the full profile derived from schema.sections).
+        const profile = resolveCardProfile(schema, pc);
+        const sec = blockFlags(profile, 'inject');
         const derived = computeDerivedSheetStats(pc, schema, ctx.equipBonuses || {}, pc.classBonuses || {});
 
         const lines = [];
         const speciesTag = pc.species ? `${pc.species} ` : '';
         const progRules = resolveProgressionRules(state, { ...ctx, schema: state.progressionRules ? null : schema });
         const pcUnspent = unspentSummary(pc, progRules);
-        lines.push(`${pc.name} (Lv.${pc.level} ${speciesTag}${pc.className}): HP ${pc.hp}/${pc.maxHp} | WP ${pc.willpower}/${pc.maxWillpower} | ${schema.defenseLabel || 'AC'} ${derived.totalAc}${pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}${pcUnspent ? ` | Unspent: ${pcUnspent}` : ''}`);
-        const idParts = [
+        const adv = resolveAdvancementRules(state, { ...ctx, schema });
+        const head = sheetHeaderParts(pc, profile, sec, { defense: `${schema.defenseLabel || 'AC'} ${derived.totalAc}`, levelText: levelTag(pc, adv) });
+        lines.push(`${pc.name}${head.paren ? ` (${head.paren})` : ''}${head.stats ? `: ${head.stats}` : ''}${sec.levelXp && pc.pendingLevelUp ? ' [LEVEL UP READY]' : ''}${sec.levelXp ? promptAdvancementExtra(pc, adv, progRules) : ''}${pcUnspent ? ` | Unspent: ${pcUnspent}` : ''}`);
+        const pcPools = sec.resources ? formatPoolsLine(pc, profile) : '';
+        if (pcPools) lines.push(`Resources: ${pcPools}`);
+        const idParts = sec.identity ? [
             pc.gender ? `Gender: ${String(pc.gender).slice(0, 40)}` : '',
             pc.appearance ? `Appearance: ${String(pc.appearance).slice(0, 180)}` : '',
             pc.personality ? `Personality: ${String(pc.personality).slice(0, 140)}` : '',
             pc.bio ? `Bio: ${String(pc.bio).slice(0, 220)}` : '',
-        ].filter(Boolean);
+        ].filter(Boolean) : [];
         if (idParts.length) lines.push(`Identity: ${idParts.join(' | ')}`);
         // Card sections (Goals, Likes, Flaws, custom ...) — the player is always in the scene.
-        lines.push(...sectionPromptLines(pc, resolveSectionLayout(ctx.config, pc), { present: true, maxChars: 240 }));
+        if (sec.sections) lines.push(...sectionPromptLines(pc, resolveSectionLayout(ctx.config, pc), { present: true, maxChars: 240 }));
 
-        const attrStr = (schema.attributes || []).map(a => {
+        const attrStr = !sec.attributes ? '' : (schema.attributes || []).map(a => {
             const id = typeof a === 'string' ? a : a.id;
             const mod = derived.modifiers[id] ?? 0;
             return `${id} ${derived.scores[id]}${schema.modifierMode !== 'none' ? ` (${mod >= 0 ? '+' : ''}${mod})` : ''}`;
@@ -909,11 +993,19 @@ export const rpgSheetModule = {
 
         const partyLines = Object.values(state.party || {}).map(m => {
             const un = unspentSummary(m, progRules);
-            return `- Ally ${m.name} (${m.species ? `${m.species} ` : ''}${m.className}): HP ${m.hp}/${m.maxHp} | WP ${m.willpower}/${m.maxWillpower} | AC ${m.ac}${un ? ` | Unspent: ${un}` : ''}`;
+            const mLvl = adv.classic ? '' : levelTag(m, adv);
+            const mAdv = adv.classic ? '' : `${m.pendingLevelUp ? ' [LEVEL UP READY]' : ''}${promptAdvancementExtra(m, adv, progRules)}`;
+            const mp = resolveCardProfile(schema, m);
+            const mf = blockFlags(mp, 'inject');
+            const mh = sheetHeaderParts(m, mp, { ...mf, levelXp: false }, { defense: `AC ${m.ac}` });
+            const showLvl = Boolean(mf.levelXp && mLvl);
+            const mParen = mf.identity || mf.classInfo || showLvl ? ` (${showLvl ? `${mLvl} ` : ''}${mf.identity && m.species ? `${m.species} ` : ''}${mf.classInfo ? m.className : ''})` : '';
+            const mPools = mf.resources ? formatPoolsLine(m, mp) : '';
+            return `- Ally ${m.name}${mParen}${mh.stats ? `: ${mh.stats}` : ''}${mf.levelXp ? mAdv : ''}${mPools ? ` | ${mPools}` : ''}${un ? ` | Unspent: ${un}` : ''}`;
         });
         if (partyLines.length) lines.push('Party:', ...partyLines);
 
-        const activeQuests = (state.quests || []).filter(q => q.status === 'active');
+        const activeQuests = sec.quests ? (state.quests || []).filter(q => q.status === 'active') : [];
         if (activeQuests.length) {
             lines.push('Active Quests:', ...activeQuests.map(q => `- [${q.title}]${q.deadline ? ` (Due: ${q.deadline})` : ''}`));
         }
