@@ -32,7 +32,9 @@ import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-
 import { extractIdentityFromNpc, extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
-import { normalizeRichEntry } from '../modules/rpg-sheet.js';
+import { normalizeRichEntry, resolveAdvancementRules } from '../modules/rpg-sheet.js';
+import { skillGrowthActive, hasCharacterLevels } from '../core/rulesets/advancement.js';
+import { levelBadgeText, xpLineHtml, levelUpButtonHtml, skillChipDecor, renderSkillsSubtab } from './skills-subtab.js';
 import { computeActiveClassLoadout } from '../core/class-system/engine.js';
 import { isMobileLayout, onMobileLayoutChange } from './mobile.js';
 import { attachScrollFade, revealInStrip } from './scroll-fade.js';
@@ -225,6 +227,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
     let hudEl = null;
     let activeTab = 'world';
     let rpgSubTab = 'sheet';
+    let rpgSkillsUnit = 'pc';
     let hudVisible = true;
     // Mobile bottom-sheet height; defaults to "peek" (header + tabs) so chat stays readable on load.
     const savedSheet = loadUiGeometry('hud_sheet', {});
@@ -577,10 +580,15 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const quests = state?.quests || [];
             const progOn = isProgressionActive(getSheetProgressionRules(runtime));
             const pcUnspent = progOn ? unitUnspentPoints(runtime, pc) : 0;
+            const adv = resolveAdvancementRules(state, { schema });
+            const showSkillsTab = skillGrowthActive(adv, progOn);
+            if (rpgSubTab === 'skills' && !showSkillsTab) rpgSubTab = 'sheet';
+            const pcLvlBadge = levelBadgeText(pc, adv);
 
             container.innerHTML = `
                 <div class="gf-subtabs gf-segmented" role="tablist">
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'sheet'}" class="gf-seg-btn ${rpgSubTab === 'sheet' ? 'active' : ''}" data-rst="sheet">Sheet</button>
+                    ${showSkillsTab ? `<button type="button" role="tab" aria-selected="${rpgSubTab === 'skills'}" class="gf-seg-btn ${rpgSubTab === 'skills' ? 'active' : ''}" data-rst="skills">Skills</button>` : ''}
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'abilities'}" class="gf-seg-btn ${rpgSubTab === 'abilities' ? 'active' : ''}" data-rst="abilities">Abilities</button>
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'party'}" class="gf-seg-btn ${rpgSubTab === 'party' ? 'active' : ''}" data-rst="party">Party (${party.length})</button>
                     <button type="button" role="tab" aria-selected="${rpgSubTab === 'quests'}" class="gf-seg-btn ${rpgSubTab === 'quests' ? 'active' : ''}" data-rst="quests">Quests (${quests.length})</button>
@@ -617,15 +625,15 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 sub.innerHTML = `
                     <div class="gf-card">
                         <div class="gf-card-title">
-                            <span>${esc(pc.name || 'Hero')} <span class="gf-badge">Lv.${pc.level || 1} ${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'No class')}</span></span>
+                            <span>${esc(pc.name || 'Hero')} <span class="gf-badge">${pcLvlBadge ? `${esc(pcLvlBadge)} ` : ''}${pc.species ? `${esc(pc.species)} ` : ''}${esc(pc.className || 'No class')}</span></span>
                             <button type="button" class="gf-btn-xs gf-save-pc-lib" title="Save PC to Global Character Library"><i class="fa-solid fa-book" aria-hidden="true"></i> Save PC</button>
                         </div>
                         ${pc.bio ? `<div class="gf-muted-sm" style="margin-bottom:4px;">${esc(String(pc.bio).slice(0, 140))}</div>` : ''}
                         <div class="gf-kv"><span>HP · Willpower</span><strong>${pc.hp ?? 25}/${pc.maxHp ?? 25} · ${pc.willpower ?? 20}/${pc.maxWillpower ?? 20}</strong></div>
                         <div class="gf-kv"><span>${esc(schema.defenseLabel || 'AC')} (Base/Total)</span><strong>${derived.baseAc} / ${derived.totalAc}</strong></div>
                         ${sec.hitDice && pc.hitDice ? `<div class="gf-kv"><span>Hit Dice</span><span>${esc(pc.hitDice.die)} (${pc.hitDice.cur}/${pc.hitDice.max})</span></div>` : ''}
-                        <div class="gf-kv"><span>XP</span><span>${pc.xp ?? 0}/${pc.xpToNext ?? 100}</span></div>
-                        ${pc.pendingLevelUp ? '<button type="button" class="gf-btn-xs gf-btn-primary gf-levelup-btn"><i class="fa-solid fa-star" aria-hidden="true"></i> Apply Level-Up</button>' : ''}
+                        ${xpLineHtml(pc, adv)}
+                        ${levelUpButtonHtml(pc, adv, 'pc')}
                         ${progOn ? `<button type="button" class="gf-btn-xs ${pcUnspent ? 'gf-btn-primary' : ''} gf-alloc-open" data-k="pc"><i class="fa-solid fa-star" aria-hidden="true"></i> Allocate Points${pcUnspent ? ` <span class="gf-badge gf-alloc-badge">${pcUnspent} unspent</span>` : ''}</button>` : ''}
                     </div>
                     <div class="gf-stat-grid">
@@ -638,8 +646,9 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     ${sec.skills && derived.skills.length ? `<div class="gf-section-label">Skills</div><div class="gf-chips">${derived.skills.map(s => {
                         const raw = (pc.skills || []).find(x => (typeof x === 'string' ? x : x.name) === s.name);
                         const r = normalizeRichEntry(raw || s, 'Skill');
-                        const tip = tipAttr({ title: `${r.name || s.name} (${s.total >= 0 ? '+' : ''}${s.total})`, badge: 'Skill', description: r.description || `Proficiency in ${s.name}.`, effect: r.effect || `Total modifier ${s.total >= 0 ? '+' : ''}${s.total} on ${s.name} checks.`, meta: r.meta });
-                        return `<span class="gf-chip gf-has-tip" ${tip}>${esc(s.name)} ${s.total >= 0 ? '+' : ''}${s.total}</span>`;
+                        const g = skillChipDecor(pc, adv, s.name);
+                        const tip = tipAttr({ title: `${r.name || s.name} (${s.total >= 0 ? '+' : ''}${s.total})`, badge: 'Skill', description: r.description || `Proficiency in ${s.name}.`, effect: r.effect || `Total modifier ${s.total >= 0 ? '+' : ''}${s.total} on ${s.name} checks.`, meta: [r.meta, g.meta].filter(Boolean).join(' • ') });
+                        return `<span class="gf-chip gf-has-tip${g.cls}"${g.style} ${tip}>${esc(s.name)} ${s.total >= 0 ? '+' : ''}${s.total}${g.dot}</span>`;
                     }).join('')}</div>` : ''}
                     ${sec.traits && pc.traits?.length ? `<div class="gf-section-label">Traits</div><div class="gf-chips">${pc.traits.map(t => {
                         const r = normalizeRichEntry(t, 'Trait');
@@ -659,10 +668,21 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 sub.querySelector('.gf-alloc-open')?.addEventListener('click', () => openPointAllocationModal(runtime, { unitKey: 'pc' }));
                 sub.querySelector('.gf-levelup-btn')?.addEventListener('click', () => {
                     runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: {} }, summary: 'Applied Class Level-Up' });
-                    if (cfg.modules?.classSystem) {
+                    // Class mastery's level-up tick only exists in systems with character levels.
+                    if (cfg.modules?.classSystem && hasCharacterLevels(adv)) {
                         runtime.store.recordUserEdit('classSystem', { delta: { levelUpTick: true }, summary: 'Level-up class mastery' });
                         runtime.syncClassToRpgSheet();
                     }
+                });
+            } else if (rpgSubTab === 'skills') {
+                renderSkillsSubtab(sub, {
+                    runtime,
+                    state,
+                    adv,
+                    progRules: getSheetProgressionRules(runtime),
+                    unitKey: rpgSkillsUnit,
+                    setUnitKey: (k) => { rpgSkillsUnit = k; render(); },
+                    openAllocation: (k) => openPointAllocationModal(runtime, { unitKey: k }),
                 });
             } else if (rpgSubTab === 'abilities') {
                 const abs = pc.abilities || [];
@@ -703,6 +723,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                                 </div>
                             </div>
                             <div class="gf-kv"><span>HP / WP</span><span>${m.hp}/${m.maxHp} · ${m.willpower}/${m.maxWillpower}</span></div>
+                            ${adv.classic ? '' : `${levelBadgeText(m, adv) ? `<div class="gf-kv"><span>Level</span><span>${esc(levelBadgeText(m, adv))}</span></div>` : ''}${m.xp !== undefined ? xpLineHtml(m, adv) : ''}${levelUpButtonHtml(m, adv, k)}`}
                         </div>
                     `).join('') : '<div class="gf-empty">Solo adventuring.</div>'}
                     ${benched.length ? `<div class="gf-section-label">Benched (${benched.length})</div>` + benched.map(([k, m]) => `
@@ -715,6 +736,9 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     if (m) openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(m, { includeBuildSnapshot: true, rulesetId: schema.id }), { hasBuildSnapshot: true });
                 }));
                 sub.querySelectorAll('.gf-alloc-open').forEach(b => b.addEventListener('click', () => openPointAllocationModal(runtime, { unitKey: b.dataset.k })));
+                sub.querySelectorAll('.gf-party-levelup-btn').forEach(b => b.addEventListener('click', () => {
+                    runtime.store.recordUserEdit('rpgSheet', { delta: { levelUp: { unit: b.dataset.k } }, summary: `Applied level-up for ${state?.party?.[b.dataset.k]?.name || b.dataset.k}` });
+                }));
                 sub.querySelectorAll('.gf-bench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { benchKey: b.dataset.k }, summary: 'Benched party member' })));
                 sub.querySelectorAll('.gf-unbench-btn').forEach(b => b.addEventListener('click', () => runtime.store.recordUserEdit('rpgSheet', { delta: { unbenchKey: b.dataset.k }, summary: 'Unbenched party member' })));
             } else {
