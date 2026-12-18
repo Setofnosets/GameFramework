@@ -16,6 +16,7 @@ import { getRuleset } from '../rulesets/rulesets.js';
 import { projectLoreForPrompt } from '../../modules/lorebook-protocol.js';
 import { buildClassSystemContext } from '../class-system/prompts.js';
 import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
+import { projectPlayerCard } from '../../modules/player-card.js';
 import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
@@ -218,6 +219,11 @@ export function composePromptZones({
         const activeSchema = getRuleset(config?.rpg?.rulesetId, config?.rpg?.customSchemas);
         const p = modules.rpgSheet.projectForPrompt(state.rpgSheet, { ...projCtx, schema: activeSchema });
         if (p?.fullText) dynamicCandidates.push({ id: 'rpgSheet', label: 'RPG Sheet & Quests', priority: 9, ...p });
+    }
+    // Automatic narrative player card while the RPG Sheet is off (sent only once it has content).
+    if (!enabled.rpgSheet && state.rpgSheet) {
+        const p = projectPlayerCard(state.rpgSheet, projCtx);
+        if (p?.fullText) dynamicCandidates.push({ id: 'playerCard', label: 'Player Card', priority: 8, ...p });
     }
     if (enabled.classSystem && state.classSystem?.state) {
         const csCtx = buildClassSystemContext({
