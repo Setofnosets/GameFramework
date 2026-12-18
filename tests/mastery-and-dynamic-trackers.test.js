@@ -127,7 +127,7 @@ describe('Custom & Dynamic Plot-Spawned Trackers (Temporary & Permanent)', () =>
         });
         expect(msgs[0].content).toContain('"spawnTrackers"');
         expect(msgs[0].content).toContain('Temporary 0/3, Permanent 0/2');
-        expect(msgs[0].content).toContain('NEVER duplicate World State, Bonds, Quests, Factions, or Class Mastery');
+        expect(msgs[0].content).toContain('do not re-track what World State, Bonds, Quests, Factions or Class Mastery already hold');
         expect(msgs[0].content).toContain('Class Mastery Rubric (Earned-Only)');
     });
 });

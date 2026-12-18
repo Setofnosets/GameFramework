@@ -654,6 +654,7 @@ export function createSettingsModalController(runtime) {
                     <input id="gf-ct-dyn" type="checkbox" ${cfg.customTrackers?.dynamicEnabled ? 'checked' : ''} />
                     <span>Enable Dynamic Plot-Spawned Trackers (Clerk auto-spawns & retires Temporary/Permanent trackers)</span>
                 </label>
+                ${cfg.customTrackers?.dynamicEnabled && !cfg.modules?.customTrackers ? '<div class="gf-muted-sm" style="color:var(--gf-warn);">The Custom Schema Trackers module is off in Blueprints, so no trackers will spawn. Toggle this off and on again, or turn the module on in Blueprints.</div>' : ''}
                 <div class="gf-form-grid">
                     <div class="gf-form-row"><label>Max Dynamic Temporary Trackers (N)</label><input id="gf-ct-maxtemp" type="number" class="gf-input" min="1" max="12" value="${cfg.customTrackers?.maxTemporary ?? 4}" /></div>
                     <div class="gf-form-row"><label>Max Dynamic Permanent Trackers (N)</label><input id="gf-ct-maxperm" type="number" class="gf-input" min="1" max="12" value="${cfg.customTrackers?.maxPermanent ?? 4}" /></div>
@@ -680,7 +681,14 @@ export function createSettingsModalController(runtime) {
                     t.bonds.packs = [...set];
                 }));
             });
-            body.querySelector('#gf-ct-dyn')?.addEventListener('change', e => mutate('trackers', t => { t.customTrackers.dynamicEnabled = e.target.checked; }));
+            body.querySelector('#gf-ct-dyn')?.addEventListener('change', e => {
+                const on = e.target.checked;
+                // Dynamic spawning needs the Custom Schema Trackers module, so turning it on enables the module too.
+                if (on && !runtime.getConfig().modules?.customTrackers) {
+                    updateScopedConfig('blueprints', runtime.getCharKey(), t => { t.modules = { ...(t.modules || {}), customTrackers: true }; });
+                }
+                mutate('trackers', t => { t.customTrackers = { ...(t.customTrackers || {}), dynamicEnabled: on }; });
+            });
             body.querySelector('#gf-ct-maxtemp')?.addEventListener('change', e => mutate('trackers', t => { t.customTrackers.maxTemporary = Math.max(1, Number(e.target.value) || 4); }));
             body.querySelector('#gf-ct-maxperm')?.addEventListener('change', e => mutate('trackers', t => { t.customTrackers.maxPermanent = Math.max(1, Number(e.target.value) || 4); }));
             body.querySelector('#gf-open-ct-builder')?.addEventListener('click', () => openCustomTrackerEditor(runtime));

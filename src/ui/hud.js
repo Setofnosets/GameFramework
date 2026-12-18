@@ -7,6 +7,7 @@ import { getContext } from '../host/st.js';
 import { BLUEPRINTS } from '../core/config/blueprints.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
+import { renderTrackerBody } from './tracker-render.js';
 import { npcCardLayout } from '../modules/npcs.js';
 import { isEmptySectionValue, formatSectionValue } from '../core/entities/card-sections.js';
 import { whoIs } from '../core/entities/names.js';
@@ -507,27 +508,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const archived = all.filter(t => t.status === 'archived');
 
             const renderTrackerCard = (s, isArch = false) => {
-                const val = state?.values?.[s.id];
-                let body = '';
-                if (s.kind === 'text') {
-                    body = `<div class="gf-muted-sm">${esc(val || '—')}</div>`;
-                } else {
-                    const obj = (val && typeof val === 'object') ? val : {};
-                    body = (s.fields || []).map(f => {
-                        const fv = obj[f.id];
-                        if (f.type === 'meter') {
-                            const num = Number(fv ?? f.defaultValue ?? 0);
-                            const max = f.max ?? 100;
-                            const pct = Math.min(100, Math.max(0, (num / max) * 100));
-                            return `<div class="gf-meter"><div class="gf-meter-label"><span>${esc(f.label)}</span><span>${num}/${max}</span></div><div class="gf-meter-track"><div class="gf-meter-fill" style="width:${pct}%"></div></div></div>`;
-                        }
-                        if (f.type === 'checklist' && Array.isArray(fv)) {
-                            return `<div class="gf-muted-sm"><strong>${esc(f.label)}:</strong> ${fv.map(i => `${i.done ? '☑' : '☐'} ${esc(i.label)}`).join(' · ') || '—'}</div>`;
-                        }
-                        const disp = Array.isArray(fv) ? fv.join(', ') : (fv ?? '—');
-                        return `<div class="gf-kv"><span>${esc(f.label)}</span><span>${esc(disp)}</span></div>`;
-                    }).join('');
-                }
+                const body = renderTrackerBody(s, state?.values?.[s.id]);
                 return `
                     <div class="gf-card">
                         <div class="gf-card-title">
