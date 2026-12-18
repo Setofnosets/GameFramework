@@ -10,6 +10,7 @@ import {
     buildCharacterDraftFromSource,
     collectKnownClassNames,
     commitCharacterDraftToRuntime,
+    rulesetHasSpells,
 } from '../host/character-creator.js';
 import {
     listCharacterCards,
@@ -124,6 +125,24 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         return raw.split(',').map(t => t.trim()).filter(Boolean).map(t => byName.get(t.toLowerCase()) ?? t);
     }
 
+    /** Cantrips plus one row per slot level, and an empty row to start the next level. */
+    function spellsHtml(d) {
+        if (!rulesetHasSpells(runtime.getActiveSchema?.())) return '';
+        const levels = Object.keys(d.spellSlots || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+        const nextLvl = (levels[levels.length - 1] || 0) + 1;
+        const rows = [...levels, nextLvl].map(lvl => {
+            const pool = d.spellSlots?.[lvl] || { max: 0, spells: [] };
+            return `
+                <div class="gf-cc-prev-slot" data-lvl="${lvl}" style="grid-column:span 2;display:flex;gap:6px;align-items:flex-end;">
+                    <label style="flex:1;">Level ${lvl} spells${lvl === nextLvl ? ' (optional)' : ''}<input class="gf-input gf-cc-slot-spells" value="${esc(entryNames(pool.spells).join(', '))}" placeholder="${lvl === nextLvl ? 'Add spells to give this slot level' : ''}" /></label>
+                    <label style="width:70px;">Slots<input type="number" min="0" max="9" class="gf-input gf-cc-slot-max" value="${Number(pool.max) || 0}" /></label>
+                </div>`;
+        }).join('');
+        return `
+            <label style="grid-column:span 2;">Cantrips (comma-separated)<input id="gf-cc-prev-cantrips" class="gf-input" value="${esc(entryNames(d.cantrips).join(', '))}" placeholder="None" /></label>
+            ${rows}`;
+    }
+
     function readDraftFromPreviewInputs() {
         if (!draft) return null;
         const next = { ...draft };
@@ -140,6 +159,26 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         if (traitsRaw !== undefined) next.traits = readEntryList(traitsRaw, draft.traits);
         const abilitiesRaw = body.querySelector('#gf-cc-prev-abilities')?.value;
         if (abilitiesRaw !== undefined) next.abilities = readEntryList(abilitiesRaw, draft.abilities);
+        const cantripsRaw = body.querySelector('#gf-cc-prev-cantrips')?.value;
+        if (cantripsRaw !== undefined) {
+            next.cantrips = readEntryList(cantripsRaw, draft.cantrips)
+                .map(c => (typeof c === 'string' ? { name: c, category: 'Cantrip', description: '', effect: '' } : c));
+        }
+        const slotRows = body.querySelectorAll('.gf-cc-prev-slot');
+        if (slotRows.length) {
+            const slots = {};
+            slotRows.forEach(row => {
+                const lvl = row.dataset.lvl;
+                const prev = draft.spellSlots?.[lvl] || {};
+                const spells = readEntryList(row.querySelector('.gf-cc-slot-spells')?.value || '', prev.spells)
+                    .map(sp => (typeof sp === 'string' ? { name: sp, category: `L${lvl} Spell`, description: '', effect: '' } : sp));
+                let max = Math.max(0, Math.min(9, Number(row.querySelector('.gf-cc-slot-max')?.value) || 0));
+                if (!spells.length && !max) return;
+                if (spells.length && !max) max = 2; // spells typed into a level with no slots yet
+                slots[lvl] = { cur: Math.min(prev.cur ?? max, max), max, spells };
+            });
+            next.spellSlots = slots;
+        }
         const attrs = { ...(next.attributes || next.stats || {}) };
         body.querySelectorAll('.gf-cc-prev-attr').forEach(inp => {
             attrs[inp.dataset.id] = Number(inp.value) || 10;
@@ -252,6 +291,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label style="grid-column:span 2;">Starting Gear (comma-separated)<input id="gf-cc-prev-gear" class="gf-input" value="${esc((draft.gear || []).map(g => typeof g === 'string' ? g : g.name).join(', '))}" /></label>
                     <label style="grid-column:span 2;">Traits (comma-separated)<input id="gf-cc-prev-traits" class="gf-input" value="${esc(entryNames(draft.traits).join(', '))}" /></label>
                     <label style="grid-column:span 2;">Abilities / Skills (comma-separated)<input id="gf-cc-prev-abilities" class="gf-input" value="${esc(entryNames(draft.abilities).join(', '))}" /></label>
+                    ${spellsHtml(draft)}
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
                     ${Object.entries(draft.attributes || draft.stats || {}).map(([k, v]) => `

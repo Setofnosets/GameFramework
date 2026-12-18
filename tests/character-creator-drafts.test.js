@@ -114,3 +114,56 @@ describe('story context for the creator', () => {
         expect(gatherStoryContext(rt, { detailed: true })).toMatch(/First message/);
     });
 });
+
+import { buildSpellSlots, readSpellsFromReply, commitCharacterDraftToRuntime } from '../src/host/character-creator.js';
+
+describe('spells in the character creator', () => {
+    const names = (l) => (l || []).map(x => (typeof x === 'string' ? x : x.name));
+
+    it('casters get their kit spells, scaled to level; non-casters get none', () => {
+        const mage = buildDeterministicCharacter({ archetype: 'Arcanist', level: 1 });
+        expect(names(mage.cantrips)).toEqual(['Spark', 'Mage Hand']);
+        expect(Object.keys(mage.spellSlots)).toEqual(['1']);
+        expect(names(mage.spellSlots[1].spells)).toContain('Magic Missile');
+        const mage3 = buildDeterministicCharacter({ archetype: 'Arcanist', level: 3 });
+        expect(Object.keys(mage3.spellSlots)).toEqual(['1', '2']);
+        const merc = buildDeterministicCharacter({ archetype: 'Sellsword', level: 5 });
+        expect(merc.cantrips).toEqual([]);
+        expect(merc.spellSlots).toEqual({});
+        expect(names(buildDeterministicCharacter({ archetype: 'Necromancer' }).cantrips).length).toBeGreaterThan(0);
+    });
+
+    it('rulesets without the spells section get no spells', () => {
+        const c = buildDeterministicCharacter({ archetype: 'Arcanist', schema: { sections: { spells: false } } });
+        expect(c.cantrips).toEqual([]);
+        expect(c.spellSlots).toEqual({});
+    });
+
+    it('reads cantrips and per-level spells from an AI reply', () => {
+        const r = readSpellsFromReply({ cantrips: ['Chill Touch'], spells: { 1: ['Raise Bones'], level_2: ['Wither'] } }, 1);
+        expect(names(r.cantrips)).toEqual(['Chill Touch']);
+        expect(names(r.spellSlots[1].spells)).toEqual(['Raise Bones']);
+        expect(names(r.spellSlots[2].spells)).toEqual(['Wither']);
+        expect(readSpellsFromReply({}, 1)).toEqual({ cantrips: null, spellSlots: null });
+        expect(buildSpellSlots({ 1: ['A'] }, 1)[1]).toMatchObject({ cur: 2, max: 2 });
+    });
+
+    it('AI generation keeps the spells the model returns', async () => {
+        llmReply = JSON.stringify({ className: 'Necromancer', cantrips: ['Chill Touch'], spells: { 1: ['Raise Bones'] } });
+        const pc = await generateCharacterWithAi({ name: 'Vex', genre: 'fantasy' });
+        expect(names(pc.cantrips)).toEqual(['Chill Touch']);
+        expect(names(pc.spellSlots[1].spells)).toEqual(['Raise Bones']);
+    });
+
+    it('applying a draft replaces the PC spells, even with none', async () => {
+        const edits = [];
+        const runtime = {
+            getConfig: () => ({ modules: {} }),
+            store: { recordUserEdit: (mod, e) => edits.push([mod, e]), getState: () => ({}) },
+        };
+        await commitCharacterDraftToRuntime(runtime, { name: 'Merc', cantrips: [], spellSlots: {} });
+        const pc = edits.find(([m, e]) => m === 'rpgSheet' && e.delta.pc)[1].delta.pc;
+        expect(pc.cantrips).toEqual([]);
+        expect(pc.spellSlots).toEqual({});
+    });
+});
