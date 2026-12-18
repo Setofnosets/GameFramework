@@ -5,7 +5,7 @@
 import { getContext, sendLlmRequest } from './st.js';
 import { buildCompanionMessages, parseCompanionResponse } from '../modules/companion-protocol.js';
 
-export function createCompanionController({ store, getConfig, onUpdated }) {
+export function createCompanionController({ store, getConfig, onUpdated, syncClass }) {
     const historyByChat = new Map();
 
     function getHistory() {
@@ -21,10 +21,14 @@ export function createCompanionController({ store, getConfig, onUpdated }) {
         hist.push({ role: 'user', text: q, actions: [] });
 
         const cfg = getConfig();
+        let ctx = null;
+        try { ctx = getContext(); } catch { ctx = null; }
         const messages = buildCompanionMessages({
             question: q,
             state: store.getAllState(),
             history: hist.slice(0, -1),
+            recentMessages: Array.isArray(ctx?.chat) ? ctx.chat.slice(-12) : [],
+            userName: ctx?.name1 || '',
         });
 
         const raw = await sendLlmRequest({
@@ -61,6 +65,21 @@ export function createCompanionController({ store, getConfig, onUpdated }) {
         }
         if (action.type === 'createNpc') {
             store.recordUserEdit('npcs', { delta: { create: [p] }, summary: action.label || 'Companion NPC' });
+            return true;
+        }
+        if (action.type === 'setClass') {
+            const name = String(p.className || p.newClass || p.name || '').trim();
+            if (!name) return false;
+            const cfg = getConfig() || {};
+            if (cfg.modules?.classSystem && store.getState('classSystem')?.state) {
+                store.recordUserEdit('classSystem', {
+                    delta: { events: [{ type: 'class_change', newClass: name, reason: action.label || 'Companion' }] },
+                    summary: action.label || `Class: ${name}`,
+                });
+                syncClass?.();
+            } else {
+                store.recordUserEdit('rpgSheet', { delta: { pc: { className: name } }, summary: action.label || `Class: ${name}` });
+            }
             return true;
         }
         return false;

@@ -98,7 +98,7 @@ export function buildClassSystemContext({
         'Organic Discovery Triggers: Surface new promotions, hybrids, or discoverables when encountering mentors, guilds/orders, companion fighting styles, grimoires/relics, rituals, or curses.',
         'Ambition Hook Continuity & No Repeat Milestones: When planting a subtle lead/breadcrumb for an unmet narrative ambition step, emit an invisible HTML comment <!-- Ambition hook: <ClassName> [<step-id>] — <concise lead> --> (and <!-- Ambition hook closed: ... --> to retire stale leads). When completing a milestone, cite its exact [step-id]: *(Ambition progress: <ClassName> [<step-id>]. Milestone: <summary>)*. Never re-emit already-completed (✓) or auto-tracked mechanical (○) steps.',
         csCfg.parseInlineAnnotations
-            ? 'You may emit inline *(Class mastery progress: Class +minor|moderate|major — reason)*, *(Class mastery: Class. Mastery achieved)*, *(Class reclaimed: Class. Reason: ...)*, or *(Class option revealed: Name — Discoverable. Condition: ...)*.'
+            ? 'You may emit inline *(Class change: Old → New. Reason: ...)* (Old = None for a first class), *(Class mastery progress: Class +minor|moderate|major — reason)*, *(Class mastery: Class. Mastery achieved)*, *(Class reclaimed: Class. Reason: ...)*, or *(Class option revealed: Name — Discoverable. Condition: ...)*.'
             : 'Do NOT emit OOC class tags in prose (except invisible <!-- Ambition hook: ... --> comments if planting leads); the external Clerk tracks mastery and discoveries automatically.',
     ];
     if (trackCompanions) staticLines.push(DEFAULT_CLASS_SYSTEM_COMPANIONS_ADDENDUM);
@@ -112,6 +112,11 @@ export function buildClassSystemContext({
             ? `<Class_System_Context active="${classState.activeClassName}" mastery="${classState.mastery}/100" tier="${classState.tier}">`
             : '<Class_System_Context active="none">',
     ];
+    if (!classState.activeClassName) {
+        dynLines.push(csCfg.parseInlineAnnotations
+            ? 'The player has NO class yet. When they choose or are granted one in the story, mark it with *(Class change: None → <Class>. Reason: ...)*.'
+            : 'The player has NO class yet. When they choose or are granted one in the story, narrate it clearly; the Clerk records it.');
+    }
     if (classState.capstonePending) {
         dynLines.push(`CAPSTONE PENDING (99/100): ${card?.unlocks?.mastered?.capstoneTrial || 'Present a defining trial to complete mastery.'}`);
     }

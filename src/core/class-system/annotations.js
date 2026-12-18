@@ -111,6 +111,10 @@ function parseSingleAnnotation(rawBody) {
     if ((hit = body.match(/^Class\s+change(?:\s*\[([^\]]+)\])?\s*:\s*(.+?)\s*(?:→|->|=>)\s*([^.]+?)(?:\.\s*Reason\s*:\s*(.+))?$/i))) {
         return { type: 'class_change', targetCharacter: clean(hit[1]), oldClass: clean(hit[2]), newClass: clean(hit[3]), reason: clean(hit[4]) };
     }
+    // 4a. first class picked: *(Class chosen: Apprentice)*
+    if ((hit = body.match(/^Class\s+(?:chosen|gained|granted|assigned|acquired|selected|set)(?:\s*\[([^\]]+)\])?\s*:\s*([^.]+?)(?:\.\s*Reason\s*:\s*(.+))?$/i))) {
+        return { type: 'class_change', targetCharacter: clean(hit[1]), oldClass: '', newClass: clean(hit[2]), reason: clean(hit[3]) };
+    }
     // 4b. class_reclaimed
     if ((hit = body.match(/^Class\s+reclaimed(?:\s*\[([^\]]+)\])?\s*:\s*([^.]+?)(?:\.\s*Reason\s*:\s*(.+))?$/i))) {
         return { type: 'class_reclaimed', targetCharacter: clean(hit[1]), className: clean(hit[2]), reason: clean(hit[3]) };

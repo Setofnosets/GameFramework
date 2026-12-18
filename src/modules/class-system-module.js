@@ -22,6 +22,7 @@ import {
     removeAmbitionHook,
     unlockReclaimClass,
     pruneUnusedPastStarterClasses,
+    clearPlaceholderClass,
 } from '../core/class-system/engine.js';
 import {
     setCharacterRace,
@@ -98,6 +99,9 @@ export const classSystemModule = {
         // Old chats: drop the unused placeholder Warrior left behind as an unlocked past class.
         pruneUnusedPastStarterClasses(root.state);
         for (const comp of Object.values(root.state.companions)) if (comp) pruneUnusedPastStarterClasses(comp);
+        // A sheet "N/A" / "None" seeded as a class means classless: clear it so the story can set the real one.
+        clearPlaceholderClass(root.state);
+        for (const comp of Object.values(root.state.companions)) if (comp) clearPlaceholderClass(comp);
 
         const getTarget = () => (delta.targetCompanionId && root.state.companions[delta.targetCompanionId])
             ? root.state.companions[delta.targetCompanionId]
