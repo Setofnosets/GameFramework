@@ -478,7 +478,7 @@ export function unspentSummary(unit, rules) {
 
 // ── Formula Validation ──────────────────────────────────────────────────────
 
-const FORMULA_FNS = new Set(['min', 'max', 'floor', 'ceil', 'round', 'abs', 'clamp']);
+const FORMULA_FNS = new Set(['min', 'max', 'floor', 'ceil', 'round', 'abs', 'clamp', 'pow']);
 
 /**
  * Checks a progression formula against the system's stats. Returns '' when valid, otherwise a short
