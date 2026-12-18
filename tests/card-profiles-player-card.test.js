@@ -152,3 +152,20 @@ describe('automatic narrative player card (RPG Sheet off)', () => {
         expect(user.state.pc.statuses).toEqual(['Cursed']);
     });
 });
+
+describe('narrative card vitals opt-in', () => {
+    it('lets the Clerk move a renamed vital that the player opted into', () => {
+        const cfg = liteConfig();
+        const st = rpgState({
+            willpower: 8, maxWillpower: 10,
+            cardOverrides: { blocks: { vitals: { show: true, inject: true, aiUpdate: true } }, vitals: { hp: { on: false }, willpower: { label: 'Sanity' } } },
+        });
+        const part = playerCardClerkPart(cfg, st);
+        expect(part.schemaText).toContain('"willpower": 8');
+        expect(part.schemaText).not.toContain('"hp"');
+        expect(part.rules.join(' ')).toContain('"Sanity"');
+        const res = rpgSheetModule.apply(st, { playerCard: { willpower: 3, hp: 1 } }, { config: cfg, source: 'clerk' });
+        expect(res.state.pc.willpower).toBe(3);
+        expect(res.state.pc.hp).toBe(25);
+    });
+});

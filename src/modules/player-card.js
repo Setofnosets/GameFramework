@@ -57,6 +57,7 @@ export function playerCardHasContent(unit, profile) {
     if (isBlockOn(profile, 'sections', 'inject') && Object.values(unit.sections || {}).some(v => !isEmptySectionValue(v))) return true;
     if (isBlockOn(profile, 'statuses', 'inject') && (unit.statuses || []).length) return true;
     if (isBlockOn(profile, 'resources', 'inject') && unitPools(unit, profile).length) return true;
+    if (isBlockOn(profile, 'hp', 'inject') || isBlockOn(profile, 'willpower', 'inject')) return true; // opted in per character
     return false;
 }
 
@@ -132,6 +133,11 @@ export function playerCardClerkPart(config, rpgState) {
         fields.push(`"sections": { ${spec.template} }`);
         rules.push(`- playerCard.sections: add to the player's card only what the story newly reveals about them (send only changed keys; lists replace the old list). Keys: ${spec.guide}.`);
     }
+    for (const [k, max] of [['hp', 'maxHp'], ['willpower', 'maxWillpower']]) {
+        if (!isBlockOn(profile, k, 'aiUpdate')) continue;
+        fields.push(`"${k}": ${Number(pc[k]) || 0}`);
+        rules.push(`- playerCard.${k} is the player's "${profile.vitals[k].label}" (0-${Number(pc[max]) || 0}); send the new value only when the story changes it.`);
+    }
     const pools = unitPools(pc, profile);
     if (isBlockOn(profile, 'resources', 'aiUpdate') && pools.length) {
         fields.push(`"poolDeltas": [{ "pool": "${pools.map(p => p.id).join('|')}", "delta": 1, "reason": "short cause" }]`);
@@ -143,6 +149,7 @@ export function playerCardClerkPart(config, rpgState) {
     }
     const snapshot = {
         name: pc.name,
+        ...Object.fromEntries(['hp', 'willpower'].filter(k => isBlockOn(profile, k, 'aiUpdate')).map(k => [profile.vitals[k].label, `${pc[k]}/${pc[k === 'hp' ? 'maxHp' : 'maxWillpower']}`])),
         sections: pc.sections || {},
         statuses: pc.statuses || [],
         ...(pools.length ? { meters: Object.fromEntries(pools.map(p => [p.id, `${p.cur}/${p.max}`])) } : {}),
@@ -194,6 +201,13 @@ export function applyPlayerCardDelta(state, change, ctx = {}, applied = [], note
                 applied.push(`${label}: ${changed.join(', ')}`);
             }
         } else notes.push('Ignored card section update (sections are not AI-updatable).');
+    }
+    for (const [k, max] of [['hp', 'maxHp'], ['willpower', 'maxWillpower']]) {
+        if (change[k] === undefined || !Number.isFinite(Number(change[k]))) continue;
+        if (!can(k) || (!fromPlayer && !isBlockOn(profile, k, 'aiUpdate'))) { notes.push(`Ignored card ${profile.vitals[k].label} change.`); continue; }
+        const cap = Math.max(1, Number(unit[max]) || 1);
+        unit[k] = Math.max(0, Math.min(cap, Math.round(Number(change[k]))));
+        applied.push(`${label}: ${profile.vitals[k].label} ${unit[k]}/${cap}`);
     }
     for (const pd of Array.isArray(change.poolDeltas) ? change.poolDeltas : []) {
         if (!can('resources')) { notes.push('Ignored meter change (meters are not AI-updatable).'); break; }
