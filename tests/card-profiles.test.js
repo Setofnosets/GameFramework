@@ -377,3 +377,30 @@ describe('combat safety', () => {
         expect(res.state.pc.willpower).toBe(4);
     });
 });
+
+describe('profiles travel with library characters and cartridges', () => {
+    it('saves cardOverrides and custom pools with library characters and restores them', async () => {
+        const { extractCharacterFromSheetUnit, libraryRecordToSheetUnit, createLibraryCharacterRecord } = await import('../src/core/entities/character-library.js');
+        const unit = { ...createDefaultPc('Mira'), cardOverrides: { preset: 'narrative' }, customPools: { stress: { label: 'Stress', cur: 2, max: 6 } } };
+        const rec = extractCharacterFromSheetUnit(unit, { includeBuildSnapshot: true });
+        expect(rec.cardOverrides).toEqual({ preset: 'narrative' });
+        expect(rec.customPools.stress.max).toBe(6);
+        const back = libraryRecordToSheetUnit(rec, { schema: RULESET_PACKS.dnd_lite });
+        expect(back.cardOverrides).toEqual({ preset: 'narrative' });
+        expect(back.customPools.stress.cur).toBe(2);
+        // Records without them keep their old shape.
+        const plain = createLibraryCharacterRecord({ name: 'Plain' });
+        expect('cardOverrides' in plain).toBe(false);
+        expect('customPools' in plain).toBe(false);
+    });
+
+    it('cartridge export carries the system card profile inside rpg.customSchemas', async () => {
+        const { exportCartridge } = await import('../src/core/config/cartridges.js');
+        const schema = normalizeCustomRuleset({ name: 'Noir', cardProfile: { preset: 'narrative', vitals: { willpower: { label: 'Nerve' } } } });
+        const cfg = rpgConfig(schema);
+        const cart = exportCartridge({ config: cfg, groups: ['rpgCombat'] });
+        const json = JSON.stringify(cart);
+        expect(json).toContain('"cardProfile"');
+        expect(json).toContain('Nerve');
+    });
+});
