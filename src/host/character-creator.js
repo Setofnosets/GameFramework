@@ -14,7 +14,7 @@ import {
 } from '../core/entities/character-library.js';
 import { saveCharacterToLibrary } from './character-library.js';
 import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
-import { inferClassFromContext } from '../core/entities/class-inference.js';
+import { inferClassFromContext, kitForGivenClass } from '../core/entities/class-inference.js';
 import { STORY_FIT_RULES } from '../core/prompt/story-context.js';
 import { coerceSectionValue, isEmptySectionValue } from '../core/entities/card-sections.js';
 import { ABILITY_JSON_SHAPE, TRAIT_JSON_SHAPE, ABILITY_RULES, readAbilitiesFromReply } from '../core/entities/ability-entries.js';
@@ -231,6 +231,14 @@ function buildStatsForLevel(level = 1, schema = null) {
     return base;
 }
 
+/** The genre template's bio belongs to its showcase class; any other class gets a short bio of its own. */
+function defaultBio(tpl, { className = '', archetype = '', species = '' } = {}) {
+    if (!className || className === tpl.className) return tpl.bio;
+    const who = [species, className].filter(Boolean).join(' ');
+    const role = archetype && archetype.toLowerCase() !== className.toLowerCase() ? `, ${archetype.toLowerCase()},` : '';
+    return `A ${who}${role} setting out to make a name in a world that has not yet heard of them.`;
+}
+
 export function buildDeterministicCharacter({
     name = '',
     species = '',
@@ -255,12 +263,11 @@ export function buildDeterministicCharacter({
     const tpl = GENRE_TEMPLATES[safeGenre];
     // Without an explicit class or archetype, pick one that fits the character instead of the genre showcase class.
     const explicitClass = String(className || archetype || '').trim();
-    const inferred = explicitClass ? null : inferClassFromContext({
-        text: [bio, personality, appearance, species].filter(Boolean).join('\n'),
-        genre: safeGenre,
-        knownClasses,
-        seed: name,
-    });
+    const charText = [bio, personality, appearance, species].filter(Boolean).join('\n');
+    // A given class still needs its own traits and abilities, not the genre showcase kit's.
+    const inferred = explicitClass
+        ? kitForGivenClass({ className: explicitClass, text: charText, genre: safeGenre })
+        : inferClassFromContext({ text: charText, genre: safeGenre, knownClasses, seed: name });
     const lvl = Math.max(1, Math.min(20, Number(level) || 1));
     const tier = ['starter', 'standard', 'veteran'].includes(gearTier) ? gearTier : 'starter';
     const hpMax = 20 + lvl * 8;
@@ -271,7 +278,7 @@ export function buildDeterministicCharacter({
         name: String(name || tpl.defaultName).trim(),
         species: String(species || '').trim(),
         genre: safeGenre,
-        archetype: String(archetype || inferred?.archetype || tpl.archetype).trim(),
+        archetype: String(archetype || inferred?.archetype || explicitClass || tpl.archetype).trim(),
         className: String(explicitClass || inferred?.className || tpl.className).trim(),
         classSource: explicitClass ? 'given' : 'inferred',
         level: lvl,
@@ -289,12 +296,12 @@ export function buildDeterministicCharacter({
         orientation: String(orientation || '').trim(),
         appearance: String(appearance || '').trim(),
         personality: String(personality || '').trim(),
-        bio: String(bio || tpl.bio).trim(),
+        bio: String(bio || defaultBio(tpl, { className: explicitClass || inferred?.className || tpl.className, archetype: archetype || inferred?.archetype || explicitClass, species })).trim(),
         portrait: String(portrait || '').trim(),
         libraryId: String(libraryId || '').trim(),
         gear: [...(tpl.gearByTier[tier] || tpl.gearByTier.starter)],
-        traits: [...(inferred ? inferred.traits : tpl.traits)],
-        abilities: [...(inferred ? inferred.abilities : tpl.abilities)],
+        traits: [...(inferred?.traits?.length ? inferred.traits : tpl.traits)],
+        abilities: [...(inferred?.abilities?.length ? inferred.abilities : tpl.abilities)],
         source: 'deterministic',
     };
 }
@@ -304,10 +311,14 @@ export function buildDeterministicCharacter({
  */
 export async function generateCharacterWithAi({
     name = '',
+    species = '',
     genre = 'fantasy',
     archetype = '',
     level = 1,
     gearTier = 'starter',
+    concept = '',
+    appearance = '',
+    personality = '',
     schema = null,
     profileId = '',
     maxTokens = 1600,
@@ -316,11 +327,42 @@ export async function generateCharacterWithAi({
     sectionSpec = null,
 } = {}) {
     const sec = sectionPromptBits(sectionSpec);
-    const fallback = buildDeterministicCharacter({ name, genre, archetype, level, gearTier, schema, knownClasses });
+    const given = {
+        name: String(name || '').trim(),
+        species: String(species || '').trim(),
+        archetype: String(archetype || '').trim(),
+        concept: String(concept || '').trim(),
+        appearance: String(appearance || '').trim(),
+        personality: String(personality || '').trim(),
+    };
+    const fallback = buildDeterministicCharacter({
+        name: given.name,
+        species: given.species,
+        archetype: given.archetype,
+        bio: given.concept,
+        appearance: given.appearance,
+        personality: given.personality,
+        genre,
+        level,
+        gearTier,
+        schema,
+        knownClasses,
+    });
 
     if (typeof sendLlmRequest !== 'function') {
         return fallback;
     }
+
+    const attrKeys = Object.keys(fallback.stats || {});
+    const statShape = attrKeys.length ? attrKeys.map(k => `"${k}": 10`).join(', ') : '"STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11';
+    const givenLines = [
+        given.name ? `Name: ${given.name}` : 'Name: (invent a fitting name)',
+        given.species ? `Species / Race: ${given.species}` : '',
+        given.archetype ? `Class / Archetype: ${given.archetype}` : 'Class / Archetype: (invent one that fits the character and the story)',
+        given.concept ? `Concept / Background notes:\n${given.concept.slice(0, 1500)}` : '',
+        given.appearance ? `Appearance: ${given.appearance.slice(0, 600)}` : '',
+        given.personality ? `Personality: ${given.personality.slice(0, 600)}` : '',
+    ].filter(Boolean);
 
     try {
         const raw = await sendLlmRequest({
@@ -329,18 +371,23 @@ export async function generateCharacterWithAi({
             messages: [
                 {
                     role: 'system',
-                    content: `You are an RPG Character Creator. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE} Return ONLY valid JSON: { "name": "...", "gender": "gender identity", "className": "...", "bio": "...", "stats": { "STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11 }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${sec.tail} } ${ABILITY_RULES}${sec.line ? ` ${sec.line}` : ''}`,
+                    content: [
+                        `You are an RPG Character Creator making the player's character for an ongoing roleplay. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE}`,
+                        'The user filled in some fields. Treat every given field as fixed: keep the given name, species and class exactly, and build the bio, traits, abilities, gear and stats around them and the concept notes.',
+                        'Read the CURRENT STORY first: the main card, its first message and the recent chat often say who the player is, where they are and what they do. Make the character fit that setting, era and tone, and match any role the story already gives the player.',
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "stats": { ${statShape} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${sec.tail} }`,
+                        ABILITY_RULES,
+                        sec.line,
+                    ].filter(Boolean).join('\n'),
                 },
                 {
                     role: 'user',
                     content: [
-                        `Create a Level ${fallback.level} ${fallback.genre} character.`,
-                        `Name: ${name || '(invent fitting name)'}`,
-                        archetype ? `Class / Archetype: ${archetype}` : 'Class / Archetype: (invent one that fits the genre and setting)',
-                        `Gear Tier: ${fallback.gearTier}`,
+                        `Create a Level ${fallback.level} ${fallback.genre} character. Gear Tier: ${fallback.gearTier}`,
+                        `GIVEN FIELDS:\n${givenLines.join('\n')}`,
                         knownClassesLine(knownClasses),
-                        worldContext ? `Current Story:\n${String(worldContext).slice(0, 4000)}` : '',
-                    ].filter(Boolean).join('\n'),
+                        `CURRENT STORY:\n${worldContext ? String(worldContext).slice(0, 9000) : '(no details yet)'}`,
+                    ].filter(Boolean).join('\n\n'),
                 },
             ],
         });
@@ -350,14 +397,22 @@ export async function generateCharacterWithAi({
             return fallback;
         }
         const u = parsed.updates;
+        const str = (v) => (typeof v === 'string' ? v.trim() : '');
+        const stats = (u.stats && typeof u.stats === 'object') ? u.stats : (u.attributes && typeof u.attributes === 'object' ? u.attributes : null);
+        const mergedStats = stats ? { ...fallback.stats, ...stats } : fallback.stats;
         return {
             ...fallback,
-            name: String(u.name || fallback.name),
-            gender: String(u.gender || fallback.gender || '').trim(),
-            className: String(u.className || fallback.className),
-            classSource: u.className ? 'ai' : fallback.classSource,
-            bio: String(u.bio || fallback.bio),
-            stats: (u.stats && typeof u.stats === 'object') ? { ...fallback.stats, ...u.stats } : fallback.stats,
+            name: given.name || str(u.name) || fallback.name,
+            species: given.species || str(u.species) || fallback.species,
+            gender: str(u.gender) || fallback.gender || '',
+            className: given.archetype || str(u.className) || fallback.className,
+            classSource: given.archetype ? 'given' : (u.className ? 'ai' : fallback.classSource),
+            archetype: given.archetype || fallback.archetype,
+            bio: str(u.bio) || fallback.bio,
+            appearance: given.appearance || str(u.appearance) || fallback.appearance,
+            personality: given.personality || str(u.personality) || fallback.personality,
+            stats: mergedStats,
+            attributes: { ...mergedStats },
             gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : fallback.gear,
             ...readSheetEntries(u, sectionSpec, fallback),
             source: 'ai',
