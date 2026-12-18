@@ -25,7 +25,7 @@ const LEGACY_SET = new Set(LEGACY_SECTION_KEYS);
  */
 export const CARD_BLOCKS = [
     { id: 'identity', label: 'Identity', hint: 'Species, gender, appearance, personality, bio (the name is always shown)', fields: ['species', 'age', 'sex', 'gender', 'orientation', 'appearance', 'personality', 'bio', 'voice', 'imageTags', 'portrait'] },
-    { id: 'classInfo', label: 'Class', fields: ['classId', 'className'] },
+    { id: 'classInfo', label: 'Class', fields: ['classId', 'className'], clerkKeys: ['className'] },
     { id: 'levelXp', label: 'Level & XP', hint: 'Hidden automatically when the system has no advancement', fields: ['level', 'xp', 'xpToNext', 'pendingLevelUp'], clerkKeys: ['awardXp', 'proposeLevelUp', 'levelUp'] },
     { id: 'vitals', label: 'Vitals (HP / Willpower)', fields: ['hp', 'maxHp', 'willpower', 'maxWillpower'], clerkKeys: ['hp', 'willpower'] },
     { id: 'resources', label: 'Resources (custom pools)', hint: 'Tracked meters with current / max, e.g. Stress, Mana, Ammo', fields: ['customPools'], clerkKeys: ['poolDeltas'] },

@@ -172,10 +172,42 @@ export function pruneUnusedPastStarterClasses(state) {
 }
 
 /** Placeholder class labels that mean "no class yet" rather than a real class. */
-const PLACEHOLDER_CLASS_NAMES = new Set(['', 'companion', 'adventurer', 'ally', 'npc']);
+const PLACEHOLDER_CLASS_NAMES = new Set([
+    '', 'companion', 'adventurer', 'ally', 'npc',
+    // "No class yet" markers people write on a sheet (e.g. an isekai PC who picks a class in-story).
+    'n/a', 'na', 'n.a.', 'none', 'no class', 'classless', 'unclassed', 'unassigned', 'not chosen', 'not yet chosen',
+    'undecided', 'tbd', 'tba', 'pending', 'unknown', '?', '-', '--', '—', '–',
+]);
 
 export function isPlaceholderClassName(name) {
     return PLACEHOLDER_CLASS_NAMES.has(String(name || '').trim().toLowerCase());
+}
+
+/** The class a class_change / forced_class_change event moves to (Clerks often say className). */
+export function classChangeTarget(ev) {
+    for (const v of [ev?.newClass, ev?.className, ev?.name, ev?.targetName, ev?.toClass, ev?.to]) {
+        const s = String(v ?? '').trim();
+        if (s && !isPlaceholderClassName(s)) return s;
+    }
+    return '';
+}
+
+/** True when the character holds no real class: none, or an unused placeholder such as "N/A". */
+export function isClasslessState(state) {
+    if (!state?.activeClassId) return true;
+    return isPlaceholderClassName(state.activeClassName) && isUnusedStarterClass(state);
+}
+
+/** Clears an unused placeholder class ("N/A", "None", ...) so the character reads as classless. */
+export function clearPlaceholderClass(state) {
+    if (!state?.activeClassId || !isPlaceholderClassName(state.activeClassName) || !isUnusedStarterClass(state)) return false;
+    delete state.history?.[state.activeClassId];
+    state.activeClassId = '';
+    state.activeClassName = '';
+    state.mastery = 0;
+    state.tier = 'novice';
+    state.capstonePending = false;
+    return true;
 }
 
 export function createEmptyCompanionClassState(name = 'Companion', { className = '', raceName = '', role = 'npc', now = Date.now() } = {}) {
@@ -1323,7 +1355,7 @@ function applySingleCharacterClassEvent(prevState, ev, {
     const toasts = [];
 
     // A classless character whose event names its class gets that class first.
-    if ((ev.type === 'mastery_progress' || ev.type === 'mastery_achieved') && !state.activeClassId
+    if ((ev.type === 'mastery_progress' || ev.type === 'mastery_achieved') && isClasslessState(state)
         && ev.className && !isPlaceholderClassName(ev.className)) {
         state = transitionClass(state, { targetName: ev.className, kind: 'base', codex }).state;
     }
@@ -1341,11 +1373,21 @@ function applySingleCharacterClassEvent(prevState, ev, {
     if (ev.type === 'mastery_achieved') {
         return completeCapstoneTrial(state);
     }
-    if (ev.type === 'forced_class_change') {
-        return transitionClass(state, { targetName: ev.newClass, kind: 'forced', forced: true, cause: ev.cause, codex });
-    }
-    if (ev.type === 'class_change') {
-        return transitionClass(state, { targetName: ev.newClass, kind: 'discoverable', forced: false, codex });
+    if (ev.type === 'forced_class_change' || ev.type === 'class_change') {
+        const target = classChangeTarget(ev);
+        if (!target) return { state, toasts };
+        if (slugifyClass(target) === state.activeClassId) return { state, toasts };
+        // A classless character (or one holding an unused "N/A") taking a class gets it as their base class.
+        const first = isClasslessState(state);
+        if (first) clearPlaceholderClass(state);
+        const forced = ev.type === 'forced_class_change' && !first;
+        return transitionClass(state, {
+            targetName: target,
+            kind: first ? 'base' : (forced ? 'forced' : 'discoverable'),
+            forced,
+            cause: ev.cause,
+            codex,
+        });
     }
     if (ev.type === 'class_reclaimed') {
         const unlocked = unlockReclaimClass(state, ev.className || ev.name);

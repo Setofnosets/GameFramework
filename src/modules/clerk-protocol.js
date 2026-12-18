@@ -18,6 +18,13 @@ import { getRuleset } from '../core/rulesets/rulesets.js';
 import { resolveCardProfile, isBlockOn, pruneRpgSheetClerkSchema, clerkUnitSnapshot, clerkProfileRules, poolDeltasTemplate } from '../core/entities/card-profiles.js';
 import { resolveSectionLayout, aiSectionSpec } from '../core/entities/card-sections.js';
 import { playerCardClerkPart } from './player-card.js';
+import { isPlaceholderClassName } from '../core/class-system/engine.js';
+
+/** "none" for an empty or placeholder class ("N/A", "None", ...), else the class name. */
+function pcClassLabel(name) {
+    const n = String(name || '').trim();
+    return isPlaceholderClassName(n) ? 'none (classless)' : n;
+}
 
 /** On-screen NPCs whose AI-updatable card sections are still empty (so the Clerk can fill them). */
 export function npcCardGaps(config, npcState, worldState, limit = 6) {
@@ -146,7 +153,8 @@ export function buildClerkMessages({
         schemaParts.push(pruneRpgSheetClerkSchema(`"rpgSheet": {
   "pc": {
     "hp": 25,
-    "willpower": 20,
+    "willpower": 20,${isModOn('classSystem') ? '' : `
+    "className": "string",`}
     "statuses": [{ "name": "string", "description": "short cause", "effect": "mechanical penalty/bonus", "duration": "2 rounds" }],
     "traits": [{ "name": "string", "description": "what it is", "effect": "mechanical bonus" }],
     "abilities": [{ "name": "string", "category": "Active|Passive|Utility", "description": "what it does", "effect": "concrete mechanical effect", "uses": 1, "maxUses": 1 }]
@@ -183,7 +191,7 @@ export function buildClerkMessages({
             ...(cs.racesEnabled && cs.transformationsEnabled ? ['forced_race_change', 'race_reclaimed', 'transformation_discovered', 'transformation_unlocked', 'transformation_active', 'transformation_ended'] : []),
         ].join('|');
         schemaParts.push(`"classSystem": {
-  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress|${extraTypes}", ${cs.trackCompanions ? '"targetCharacter": "optional companion/NPC name", ' : ''}"className": "string", "name": "string", "stepId": "optional step-id", "summary": "optional hook summary", "amount": "minor|moderate|major|number", "reason": "string", "condition": "string" }]
+  "events": [{ "type": "mastery_progress|mastery_achieved|class_change|forced_class_change|option_revealed|option_ready|ambition_progress|${extraTypes}", ${cs.trackCompanions ? '"targetCharacter": "optional companion/NPC name", ' : ''}"className": "string", "newClass": "class taken (class_change / forced_class_change)", "name": "string", "stepId": "optional step-id", "summary": "optional hook summary", "amount": "minor|moderate|major|number", "reason": "string", "condition": "string" }]
 }`);
     }
 
@@ -224,7 +232,11 @@ export function buildClerkMessages({
             ] : []),
         ] : []),
         ...(playerCard && !config._combatBoardActive ? playerCard.rules : []),
+        ...(isModOn('rpgSheet') && !isModOn('classSystem') && !config._combatBoardActive && cardAi('classInfo') ? [
+            `- rpgSheet.pc.className: set it only when the PC chooses, is granted or changes a class in the story (including their first class when the sheet says none / N/A). Current: ${pcClassLabel(sheetPc?.className)}.`,
+        ] : []),
         ...(isModOn('classSystem') ? [
+            `- Class changes: when the PC (or a tracked companion) chooses, is granted, is assigned or changes a class in the story, including their FIRST class when they have none, emit classSystem.events { "type": "class_change", "newClass": "<Class Name>", "reason": "..." }. Use forced_class_change only for curses / transformations. Current PC class: ${pcClassLabel(state.classSystem?.state?.activeClassName)}.`,
             '- Class Mastery Rubric (Earned-Only): Award 0 mastery on idle chatter. Emit mastery_progress ONLY for meaningful class deeds, Narrated Combat, or training time-skips: "minor" (+5) brief feat/practice, "moderate" (+12) decisive scene or dedicated training, "major" (+25) breakthrough or multi-day apprenticeship. Surface promotions/hybrids/discoverables on mentors, guilds, grimoires, rituals, or companion styles.',
         ] : []),
         ...(isModOn('customTrackers') && config.customTrackers?.dynamicEnabled ? [
@@ -257,6 +269,16 @@ export function buildClerkMessages({
         snapshot.rpgSheet = { pc: clerkUnitSnapshot(pcSnap, cardProfile), quests: state.rpgSheet.quests };
     }
     if (playerCard && !config._combatBoardActive) snapshot.playerCard = playerCard.snapshot;
+    if (isModOn('classSystem') && state.classSystem?.state) {
+        const cs = state.classSystem.state;
+        snapshot.classSystem = {
+            pc: { className: pcClassLabel(cs.activeClassName), mastery: cs.mastery || 0, tier: cs.tier || 'novice' },
+            ...(Object.keys(cs.companions || {}).length ? {
+                companions: Object.values(cs.companions).filter(Boolean).slice(0, 8)
+                    .map(c => ({ name: c.name, className: pcClassLabel(c.activeClassName) })),
+            } : {}),
+        };
+    }
     if (isModOn('factions') && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
     if (isModOn('customTrackers') && state.customTrackers) {
         const active = resolveAllTrackers(state.customTrackers, config).filter(t => t.status !== 'archived');

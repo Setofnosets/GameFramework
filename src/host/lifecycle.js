@@ -298,7 +298,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             // Off-screen NPC life: mark revealed events, then tick every N turns / X in-world hours.
             try { offscreenLife.markMet(); } catch (err) { console.warn('[GameFramework] Off-screen life:', err); }
             offscreenLife.maybeRun().catch(err => console.warn('[GameFramework] Off-screen life failed:', err));
-            // A class the Clerk wrote on a classless PC's sheet becomes their class.
+            // A class the Clerk wrote on a classless PC's sheet becomes their class, and a class the
+            // Clerk gave in the class system is written on the sheet.
             try { reconcileClassWithSheet(); } catch (err) { console.warn('[GameFramework] Class seeding failed:', err); }
             // Races: species the Clerk recorded become races; Draft races compile in the background.
             raceDrafts.run();
@@ -329,7 +330,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     const worldProg = createWorldProgressionRunner({ store, getConfig, onUpdated: () => refreshAllUi() });
     const mapArchitect = createMapArchitectController({ store, getConfig, onUpdated: () => refreshAllUi() });
     const visuals = createVisualsController({ store, getConfig, onUpdated: () => refreshAllUi() });
-    const companion = createCompanionController({ store, getConfig, onUpdated: () => refreshAllUi() });
+    const companion = createCompanionController({ store, getConfig, onUpdated: () => refreshAllUi(), syncClass: () => syncClassToRpgSheet() });
 
     store.subscribe(() => refreshAllUi());
 
@@ -646,7 +647,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     function reconcileClassWithSheet() {
         const cfg = getConfig();
         if (!cfg.modules?.classSystem || !cfg.modules?.rpgSheet) return;
-        if (sheetClassToSeed()) syncClassToRpgSheet();
+        if (sheetClassToSeed()) { syncClassToRpgSheet(); return; }
+        // A class the story gave the PC (Clerk class_change) goes onto the sheet too.
+        const active = String(store.getState('classSystem')?.state?.activeClassName || '').trim();
+        const sheetClass = String(store.getState('rpgSheet')?.pc?.className || '').trim();
+        if (active && active !== sheetClass) syncClassToRpgSheet();
     }
 
     function syncClassToRpgSheet() {
