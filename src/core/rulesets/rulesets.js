@@ -9,6 +9,7 @@
 import { deepClone } from '../store/json-patch.js';
 import { evaluateFormula } from '../scripting/declarative-engine.js';
 import { normalizeProgression } from './progression.js';
+import { normalizeCardProfile } from '../entities/card-profiles.js';
 
 export const DEFAULT_SHEET_SECTIONS = {
     combatLines: true,
@@ -297,5 +298,6 @@ export function normalizeCustomRuleset(raw = {}) {
         saves,
         sections: { ...DEFAULT_SHEET_SECTIONS, ...(raw.sections || {}) },
         ...(raw.progression ? { progression: normalizeProgression(raw.progression) } : {}),
+        ...(raw.cardProfile ? { cardProfile: normalizeCardProfile(raw.cardProfile) } : {}),
     };
 }
