@@ -242,6 +242,13 @@ describe('skill-based mode', () => {
         expect(proj.fullText).toContain('IP 5');
         const res = apply(st, { levelUp: {} });
         expect(res.state.pc.level).toBe(1);
+        // Switching back to a level system restores the level and its XP.
+        const back = apply(st, { applySchema: RULESET_PACKS.dnd_lite }).state;
+        expect(back.pc).toMatchObject({ level: 4, xp: 30, xpToNext: 338 });
+        expect(back.pc.levelXpStash).toBeUndefined();
+        expect(back.pc.currencyStash).toBe(5);
+        const again = apply(back, { applySchema: sci }).state;
+        expect(again.pc.xp).toBe(5);
     });
 
     it('spends the balance on currency pools and refunds on respec', () => {
@@ -397,5 +404,24 @@ describe('class mastery is unchanged by the shared tick helper', () => {
         const before = root.state.mastery || 0;
         root = classSystemModule.apply(root, { levelUpTick: true }, {}).state;
         if (root.state.activeClassId) expect(root.state.mastery).toBe(before + 15);
+    });
+});
+
+describe('combat engine records skill uses for growth', () => {
+    it('counts ally skill uses per unit in the encounter outcome', async () => {
+        const { createEncounter, executeAction, finalizeEncounter } = await import('../src/core/combat/combat-engine.js');
+        const board = createEncounter({
+            mode: 'tactical',
+            gridSize: 10,
+            seed: 'growth_seed',
+            units: [
+                { id: 'pc', name: 'Hero', side: 'ally', x: 2, y: 5, hp: 30, maxHp: 30, ac: 14, damage: '1d8+4', range: 1, skillIds: ['frost_cone'] },
+                { id: 'e1', name: 'Goblin', side: 'enemy', x: 3, y: 5, hp: 20, maxHp: 20, ac: 12, saves: { fort: 1, ref: 1, will: 0 } },
+            ],
+        });
+        const after = executeAction(board, { actorId: 'pc', type: 'skill', skillId: 'frost_cone', targetCell: { x: 4, y: 5 } });
+        const outcome = finalizeEncounter(after.board, 'victory');
+        const name = after.board.skills.frost_cone.name;
+        expect(outcome.skillUses.pc[name]).toBe(1);
     });
 });

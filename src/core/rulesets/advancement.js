@@ -586,14 +586,20 @@ export function effectiveLevel(adv, unit, statRules, extra = {}) {
 export function migrateUnitXp(unit, fromAdv, toAdv) {
     if (!unit || !toAdv) return unit;
     const from = fromAdv || classicAdvancement();
-    const level = Math.max(1, Number(unit.level) || 1);
     const hadXp = unit.xp !== undefined && unit.xp !== null;
     const oldXp = Math.max(0, Number(unit.xp) || 0);
+    const progressIn = (adv, lvl) => (adv.mode === 'xp_levels'
+        ? (adv.counting === 'cumulative' ? Math.max(0, oldXp - cumulativeThreshold(adv, lvl)) : oldXp)
+        : 0);
 
     if (toAdv.mode === 'skill_based') {
-        if (from.mode !== 'skill_based' && hadXp) {
-            unit.levelXpStash = { xp: oldXp, xpToNext: unit.xpToNext ?? null, mode: from.mode, counting: from.counting };
-            unit.xp = 0;
+        if (from.mode !== 'skill_based') {
+            // The level and level XP are kept aside (skill-based systems have no level) and come back
+            // if the system switches to levels again.
+            const lvl = Math.max(1, Number(unit.level) || 1);
+            unit.levelXpStash = { level: lvl, progress: progressIn(from, lvl), xp: oldXp };
+            unit.xp = Math.max(0, Number(unit.currencyStash) || 0);
+            delete unit.currencyStash;
         }
         unit.pendingLevelUp = false;
         return unit;
@@ -601,22 +607,19 @@ export function migrateUnitXp(unit, fromAdv, toAdv) {
 
     let progress = 0;
     if (from.mode === 'skill_based') {
+        if (oldXp > 0) unit.currencyStash = oldXp;
         if (unit.levelXpStash) {
             const st = unit.levelXpStash;
-            progress = st.counting === 'cumulative' ? Math.max(0, st.xp - cumulativeThreshold(from, level)) : st.xp;
+            unit.level = Math.max(Math.max(1, Number(unit.level) || 1), Number(st.level) || 1);
+            progress = Math.max(0, Number(st.progress) || 0);
             delete unit.levelXpStash;
         }
-    } else if (from.mode === 'xp_levels') {
-        progress = from.counting === 'cumulative' ? Math.max(0, oldXp - cumulativeThreshold(from, level)) : oldXp;
-    } else {
-        progress = 0;
+    } else if (hadXp) {
+        progress = progressIn(from, Math.max(1, Number(unit.level) || 1));
     }
+    const level = Math.max(1, Number(unit.level) || 1);
 
     if (toAdv.mode === 'xp_levels') {
-        if (!hadXp && unit.xpToNext === undefined && !unit.levelXpStash) {
-            // A unit that never tracked XP (a party member) starts fresh.
-            progress = 0;
-        }
         unit.xpToNext = nextThreshold(toAdv, level);
         if (atLevelCap(toAdv, level)) {
             unit.xp = toAdv.counting === 'cumulative' ? cumulativeThreshold(toAdv, level) : 0;
