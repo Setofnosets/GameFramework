@@ -8,6 +8,7 @@ import { cryptoRandomInt } from '../dice/dice.js';
 import { extractJsonObject } from '../prompt/json-extract.js';
 import { chebyshevDistance, hasLineOfSight } from '../combat/aoe.js';
 import { whoIs, nameWords } from '../entities/names.js';
+import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 
 export const BUILT_IN_DECISIONS = {
     branchResolution: {
@@ -874,6 +875,7 @@ export const CLERK_GATE_MODULES = [
     { id: 'factions', desc: 'Did faction reputation, heat, or territory control change?' },
     { id: 'classSystem', desc: 'Did PC/party class mastery, promotions, races, or form evolution progress?' },
     { id: 'maps', desc: 'Did the party discover, connect, or move between dungeon map areas?' },
+    { id: 'narratedCombat', desc: 'Did a fight start, end, or did any enemy take damage, heal, use a skill, or change status?' },
 ];
 
 /** Gate question for customTrackers while the Clerk may spawn trackers: a brand-new arc must count, or the first tracker can never appear. */
@@ -913,7 +915,9 @@ export function buildPostTurnDecisionQuestions({
     if (tasks.clerkGatekeeper.enabled) {
         for (const m of CLERK_GATE_MODULES) {
             const cfgKey = m.id === 'maps' ? 'dungeonMaps' : m.id;
-            if (!enabledMods[cfgKey]) continue;
+            if (m.id === 'narratedCombat') {
+                if (!isNarratedCombatOn(config, { combatBoardActive })) continue;
+            } else if (!enabledMods[cfgKey]) continue;
             if (combatBoardActive && (m.id === 'rpgSheet' || m.id === 'economy')) continue;
             meta.clerkModules.push(m.id);
             const desc = m.id === 'customTrackers' && config.customTrackers?.dynamicEnabled

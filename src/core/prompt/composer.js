@@ -16,6 +16,7 @@ import { getRuleset } from '../rulesets/rulesets.js';
 import { projectLoreForPrompt } from '../../modules/lorebook-protocol.js';
 import { buildClassSystemContext } from '../class-system/prompts.js';
 import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
+import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { projectPlayerCard } from '../../modules/player-card.js';
 import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
@@ -245,6 +246,11 @@ export function composePromptZones({
     if (enabled.economy && modules.economy?.projectForPrompt && state.economy) {
         const p = modules.economy.projectForPrompt(state.economy, projCtx);
         if (p?.fullText) dynamicCandidates.push({ id: 'economy', label: 'Inventory & Actions', priority: 7, ...p });
+    }
+    if (modules.narratedCombat?.projectForPrompt && state.narratedCombat && isNarratedCombatOn(config, { combatBoardActive })) {
+        const rs = getRuleset(config?.rpg?.rulesetId, config?.rpg?.customSchemas);
+        const p = modules.narratedCombat.projectForPrompt(state.narratedCombat, { ...projCtx, defenseLabel: rs?.defenseLabel });
+        if (p?.fullText) dynamicCandidates.push({ id: 'narratedCombat', label: 'Narrated Combat', priority: 9, ...p });
     }
     if (enabled.factions && modules.factions?.projectForPrompt && state.factions) {
         const p = modules.factions.projectForPrompt(state.factions, projCtx);

@@ -17,6 +17,7 @@ import {
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
 import { customTrackersModule, stampSpawnPolicy } from '../modules/custom-trackers.js';
 import { isAutoPlayerCardOn } from '../modules/player-card.js';
+import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { npcAiSchema, npcCardLayout } from '../modules/npcs.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { uploadGzipArchive } from './storage.js';
@@ -248,6 +249,19 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                     if (entry) recorded.push(entry);
                 }
                 if (trackerNotes.length) console.info('[GameFramework] Custom trackers:', trackerNotes.join('; '));
+                // Narrated Combat tracker (Combat module on, Narration style).
+                if (isNarratedCombatOn(config) && updates.narratedCombat && typeof updates.narratedCombat === 'object'
+                    && (!allowedModules || allowedModules.includes('narratedCombat'))) {
+                    const entry = store.recordEntry(msgIndex, {
+                        module: 'narratedCombat',
+                        delta: updates.narratedCombat,
+                        summary,
+                        raw,
+                        swipe: targetSwipe,
+                        source: 'clerk',
+                    });
+                    if (entry) recorded.push(entry);
+                }
                 // Automatic narrative player card (RPG Sheet off): stored on the rpgSheet slice.
                 if (!config.modules?.rpgSheet && isAutoPlayerCardOn(config) && updates.playerCard && typeof updates.playerCard === 'object') {
                     const entry = store.recordEntry(msgIndex, {

@@ -852,3 +852,22 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 .gf-ct-pill.gf-ct-open { opacity: 0.6; }
 .gf-ct-pill.gf-ct-done { opacity: 1; }
 .gf-ct-colored { color: var(--gf-ct-c); font-weight: 600; }
+
+/* Narrated Combat panel (Combat tab, Narration style) */
+.gf-nc-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gf-nc-title > span:first-child { flex: 1; min-width: 0; }
+.gf-nc-side { margin-top: 6px; }
+.gf-nc-side-label { font-size: var(--gf-fs-sm); color: var(--gf-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 2px; }
+.gf-nc-enemy { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-sm); padding: 5px 7px; margin-bottom: 5px; background: color-mix(in srgb, var(--gf-danger) 5%, transparent); }
+.gf-nc-enemy.gf-nc-out { opacity: 0.55; }
+.gf-nc-enemy-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.gf-nc-enemy-head > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-nc-ctrls { display: inline-flex; gap: 3px; }
+.gf-nc-ctrls .gf-btn-xs { min-width: 22px; padding: 1px 5px; }
+.gf-nc-hp { margin: 3px 0; }
+.gf-nc-fill-enemy { background: var(--gf-danger); }
+.gf-nc-fill-low { background: var(--gf-warn); }
+.gf-nc-fill-enemy.gf-nc-fill-low { background: color-mix(in srgb, var(--gf-danger) 60%, #000); }
+.gf-nc-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--gf-fs-sm); margin: 2px 0 4px; }
+.gf-nc-enemy .gf-chips { margin-bottom: 3px; }
+.gf-tab-btn.gf-tab-live::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--gf-danger); vertical-align: middle; }

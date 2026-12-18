@@ -19,6 +19,7 @@ import { resolveCardProfile, isBlockOn, pruneRpgSheetClerkSchema, clerkUnitSnaps
 import { resolveSectionLayout, aiSectionSpec } from '../core/entities/card-sections.js';
 import { playerCardClerkPart } from './player-card.js';
 import { isPlaceholderClassName } from '../core/class-system/engine.js';
+import { isNarratedCombatOn, narratedCombatClerkPart, narratedCombatClerkSnapshot } from './narrated-combat.js';
 
 /** "none" for an empty or placeholder class ("N/A", "None", ...), else the class name. */
 function pcClassLabel(name) {
@@ -57,7 +58,9 @@ export function buildClerkMessages({
 }) {
     const enabled = config?.modules || {};
     const allowSet = Array.isArray(allowedModules) ? new Set(allowedModules) : null;
-    const isModOn = (mid) => Boolean(enabled[mid === 'maps' ? 'dungeonMaps' : mid]) && (!allowSet || allowSet.has(mid));
+    const isModOn = (mid) => (mid === 'narratedCombat'
+        ? isNarratedCombatOn(config)
+        : Boolean(enabled[mid === 'maps' ? 'dungeonMaps' : mid])) && (!allowSet || allowSet.has(mid));
     const schemaParts = [];
     const progRules = isModOn('rpgSheet') ? resolveProgressionRules(state.rpgSheet, { config }) : null;
     const aiPointAwards = Boolean(isProgressionActive(progRules) && progRules.aiBonusAwards);
@@ -195,6 +198,16 @@ export function buildClerkMessages({
 }`);
     }
 
+    let narratedCombatPart = null;
+    if (isModOn('narratedCombat')) {
+        const rs = getRuleset(config?.rpg?.rulesetId || state.rpgSheet?.rulesetId, config?.rpg?.customSchemas);
+        narratedCombatPart = narratedCombatClerkPart({
+            statIds: enabled.rpgSheet ? (rs?.attributes || []).map(a => a.id).filter(Boolean) : [],
+            defenseLabel: rs?.defenseLabel || 'AC',
+        });
+        schemaParts.push(narratedCombatPart.schemaText);
+    }
+
     if (isModOn('maps')) {
         schemaParts.push(`"maps": {
   "transactions": [{ "op": "create_node|move_pc|connect_nodes|discover_node|set_note", "id": "string", "label": "string", "from": "string", "to": "string", "note": "string" }]
@@ -244,6 +257,7 @@ export function buildClerkMessages({
             '- Dynamic Trackers limits: stay within the caps shown beside the schema, never spawn a tracker whose name or purpose matches an existing one, and do not re-track what World State, Bonds, Quests, Factions or Class Mastery already hold (HP, gold, a bond meter, a quest checklist).',
             '- Tracker looks: each field may set "display" (meter: bar|orbs|slots|pill|colored; number: plain|pill|colored|orbs|slots; text: plain|pill|colored; list/checklist: plain|pills) and "color" (accent|red|orange|amber|green|teal|blue|purple|pink|gray|heat|vital; heat goes green to red as it rises, vital red to green). Use orbs or slots for small meters (max 8 or less), heat for danger, vital for health or integrity.',
         ] : []),
+        ...(narratedCombatPart ? narratedCombatPart.rules : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',
         '',
         'Expected JSON schema (all top-level keys optional):',
@@ -280,6 +294,10 @@ export function buildClerkMessages({
                     .map(c => ({ name: c.name, className: pcClassLabel(c.activeClassName) })),
             } : {}),
         };
+    }
+    if (narratedCombatPart) {
+        const nc = narratedCombatClerkSnapshot(state.narratedCombat);
+        snapshot.narratedCombat = nc || { active: false };
     }
     if (isModOn('factions') && state.factions) snapshot.factions = Object.keys(state.factions.factions || {});
     if (isModOn('customTrackers') && state.customTrackers) {
