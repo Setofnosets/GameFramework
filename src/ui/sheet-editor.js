@@ -62,6 +62,14 @@ export function openSheetEditor({ runtime }) {
             };
         }
         readCardOverrideInputs(backdrop, unit, schema);
+        backdrop.querySelectorAll('.se-slot-spells').forEach(inp => {
+            const lvl = inp.dataset.lvl;
+            const pool = unit.spellSlots?.[lvl];
+            if (!pool) return;
+            const prev = new Map((pool.spells || []).map(sp => [String(typeof sp === 'string' ? sp : sp?.name || '').toLowerCase(), sp]));
+            pool.spells = inp.value.split(',').map(x => x.trim()).filter(Boolean)
+                .map(name => prev.get(name.toLowerCase()) || { name, category: `L${lvl} Spell`, description: '', effect: '' });
+        });
         const cantripVal = backdrop.querySelector('#se-cantrips')?.value;
         if (cantripVal !== undefined) {
             const prevCantrips = new Map((unit.cantrips || []).map(c => [typeof c === 'string' ? c.toLowerCase() : String(c.name || '').toLowerCase(), c]));
@@ -147,14 +155,18 @@ export function openSheetEditor({ runtime }) {
                     </div>
 
                     <div class="gf-section-label">Spell Slots</div>
-                    <div class="gf-form-inline" style="flex-wrap:wrap;gap:6px;">
+                    <div style="display:flex;flex-direction:column;gap:6px;">
                         ${slotEntries.map(([lvl, pool]) => `
-                            <span class="gf-chip">L${esc(lvl)}:
-                                <input type="number" class="gf-input se-slot-cur" data-lvl="${esc(lvl)}" value="${pool.cur ?? 0}" style="width:45px;" /> /
-                                <input type="number" class="gf-input se-slot-max" data-lvl="${esc(lvl)}" value="${pool.max ?? 0}" style="width:45px;" />
-                            </span>
+                            <div class="gf-form-inline" style="gap:6px;align-items:center;">
+                                <span class="gf-chip">L${esc(lvl)}:
+                                    <input type="number" class="gf-input se-slot-cur" data-lvl="${esc(lvl)}" value="${pool.cur ?? 0}" style="width:45px;" /> /
+                                    <input type="number" class="gf-input se-slot-max" data-lvl="${esc(lvl)}" value="${pool.max ?? 0}" style="width:45px;" />
+                                </span>
+                                <input class="gf-input se-slot-spells" data-lvl="${esc(lvl)}" placeholder="Spells (comma-separated)" value="${esc((pool.spells || []).map(sp => (typeof sp === 'string' ? sp : sp?.name)).filter(Boolean).join(', '))}" style="flex:1;" />
+                                <button type="button" class="gf-icon-btn se-del-slot" data-lvl="${esc(lvl)}" title="Remove slot level"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                            </div>
                         `).join('')}
-                        <button type="button" id="se-add-slot" class="gf-btn-xs">+ Add Slot Level</button>
+                        <div><button type="button" id="se-add-slot" class="gf-btn-xs">+ Add Slot Level</button></div>
                     </div>
 
                     <div class="gf-section-label">Timed Statuses (${(pc.statuses || []).length})</div>
@@ -267,10 +279,15 @@ export function openSheetEditor({ runtime }) {
             pc.spellSlots = pc.spellSlots || {};
             pc.spellSlots[inp.dataset.lvl] = { ...(pc.spellSlots[inp.dataset.lvl] || { cur: 0 }), max: Math.max(0, Number(inp.value) || 0) };
         }));
+        backdrop.querySelectorAll('.se-del-slot').forEach(btn => btn.addEventListener('click', () => {
+            syncInputsToUnit(getActiveUnit());
+            if (pc.spellSlots) delete pc.spellSlots[btn.dataset.lvl];
+            render();
+        }));
         backdrop.querySelector('#se-add-slot')?.addEventListener('click', () => {
             syncInputsToUnit(pc);
             pc.spellSlots = pc.spellSlots || {};
-            const nextLvl = String(Object.keys(pc.spellSlots).length + 1);
+            const nextLvl = String(Math.max(0, ...Object.keys(pc.spellSlots).map(Number).filter(Number.isFinite)) + 1);
             pc.spellSlots[nextLvl] = { cur: 1, max: 1, spells: [] };
             render();
         });

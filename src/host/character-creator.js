@@ -231,6 +231,54 @@ function buildStatsForLevel(level = 1, schema = null) {
     return base;
 }
 
+/** True unless the ruleset turns the Spells & slots sheet section off. */
+export function rulesetHasSpells(schema) {
+    return schema?.sections?.spells !== false;
+}
+
+const spellEntry = (name, category) => (typeof name === 'string' ? { name, category, description: '', effect: '' } : { category, ...name });
+
+/** Slot pools for a level: { 1: { cur, max, spells: [...] }, ... }. Slot levels a character hasn't reached are left out. */
+export function buildSpellSlots(slots = {}, level = 1) {
+    const lvl = Math.max(1, Number(level) || 1);
+    const out = {};
+    for (const [k, names] of Object.entries(slots || {})) {
+        const sl = Number(k);
+        if (!Number.isFinite(sl) || sl < 1 || !Array.isArray(names)) continue;
+        const reachAt = sl * 2 - 1; // L1 at level 1, L2 at 3, L3 at 5...
+        if (lvl < reachAt) continue;
+        const max = Math.min(4, 2 + Math.floor((lvl - reachAt) / 2));
+        out[sl] = { cur: max, max, spells: names.filter(Boolean).map(n => spellEntry(n, `L${sl} Spell`)) };
+    }
+    return out;
+}
+
+/**
+ * Reads cantrips and spells from an AI reply: `cantrips: [...]`, `spells: { "1": [...], "2": [...] }`
+ * (or a flat `spells: [...]`, treated as level 1). Returns null for parts the reply leaves out.
+ */
+export function readSpellsFromReply(u, level = 1, prevSlots = {}) {
+    const names = (v) => (Array.isArray(v) ? v : [])
+        .map(x => (typeof x === 'string' ? x.trim() : (x && typeof x === 'object' && x.name ? { ...x, name: String(x.name).trim() } : null)))
+        .filter(Boolean);
+    const cantrips = Array.isArray(u?.cantrips) ? names(u.cantrips).map(c => spellEntry(c, 'Cantrip')) : null;
+    let slots = null;
+    const sp = u?.spells;
+    const byLevel = Array.isArray(sp) ? { 1: sp } : (sp && typeof sp === 'object' ? sp : null);
+    if (byLevel) {
+        slots = {};
+        for (const [k, v] of Object.entries(byLevel)) {
+            const sl = Number(String(k).replace(/\D/g, ''));
+            const list = names(v);
+            if (!sl || !list.length) continue;
+            const prev = prevSlots?.[sl];
+            const fresh = buildSpellSlots({ [sl]: list }, Math.max(level, sl * 2 - 1))[sl];
+            slots[sl] = { cur: prev?.max ?? fresh.max, max: prev?.max ?? fresh.max, spells: fresh.spells };
+        }
+    }
+    return { cantrips, spellSlots: slots };
+}
+
 /** The genre template's bio belongs to its showcase class; any other class gets a short bio of its own. */
 function defaultBio(tpl, { className = '', archetype = '', species = '' } = {}) {
     if (!className || className === tpl.className) return tpl.bio;
@@ -273,6 +321,8 @@ export function buildDeterministicCharacter({
     const hpMax = 20 + lvl * 8;
     const mpMax = 10 + lvl * 5;
     const stats = buildStatsForLevel(lvl, schema);
+    const spells = inferred?.spells || { cantrips: [], slots: {} };
+    const casts = rulesetHasSpells(schema);
 
     return {
         name: String(name || tpl.defaultName).trim(),
@@ -302,6 +352,8 @@ export function buildDeterministicCharacter({
         gear: [...(tpl.gearByTier[tier] || tpl.gearByTier.starter)],
         traits: [...(inferred?.traits?.length ? inferred.traits : tpl.traits)],
         abilities: [...(inferred?.abilities?.length ? inferred.abilities : tpl.abilities)],
+        cantrips: casts ? spells.cantrips.map(n => spellEntry(n, 'Cantrip')) : [],
+        spellSlots: casts ? buildSpellSlots(spells.slots, lvl) : {},
         source: 'deterministic',
     };
 }
@@ -353,6 +405,7 @@ export async function generateCharacterWithAi({
         return fallback;
     }
 
+    const casts = rulesetHasSpells(schema);
     const attrKeys = Object.keys(fallback.stats || {});
     const statShape = attrKeys.length ? attrKeys.map(k => `"${k}": 10`).join(', ') : '"STR": 12, "DEX": 14, "CON": 12, "INT": 10, "WIS": 10, "CHA": 11';
     const givenLines = [
@@ -375,8 +428,9 @@ export async function generateCharacterWithAi({
                         `You are an RPG Character Creator making the player's character for an ongoing roleplay. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE}`,
                         'The user filled in some fields. Treat every given field as fixed: keep the given name, species and class exactly, and build the bio, traits, abilities, gear and stats around them and the concept notes.',
                         'Read the CURRENT STORY first: the main card, its first message and the recent chat often say who the player is, where they are and what they do. Make the character fit that setting, era and tone, and match any role the story already gives the player.',
-                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "stats": { ${statShape} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${sec.tail} }`,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "stats": { ${statShape} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${casts ? ', "cantrips": ["..."], "spells": { "1": ["..."], "2": ["..."] }' : ''}${sec.tail} }`,
                         ABILITY_RULES,
+                        casts ? 'Spells: only if the character casts magic (or the setting\'s equivalent); give 0-3 cantrips and 1-3 spells per slot level they can reach (slot level 2 from character level 3). Non-casters return empty "cantrips" and "spells".' : '',
                         sec.line,
                     ].filter(Boolean).join('\n'),
                 },
@@ -415,11 +469,22 @@ export async function generateCharacterWithAi({
             attributes: { ...mergedStats },
             gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : fallback.gear,
             ...readSheetEntries(u, sectionSpec, fallback),
+            ...aiSpells(u, fallback, casts),
             source: 'ai',
         };
     } catch {
         return fallback;
     }
+}
+
+/** Cantrips and slots from an AI reply, keeping the draft's own where the reply leaves them out. */
+function aiSpells(u, base, casts = true) {
+    if (!casts) return { cantrips: [], spellSlots: {} };
+    const r = readSpellsFromReply(u, base.level, base.spellSlots);
+    return {
+        cantrips: r.cantrips ?? base.cantrips ?? [],
+        spellSlots: r.spellSlots ?? base.spellSlots ?? {},
+    };
 }
 
 /**
@@ -544,7 +609,8 @@ export async function buildCharacterDraftFromSource({
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
                         sectionPromptBits(sectionSpec).line,
-                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${sectionPromptBits(sectionSpec).tail} }`,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${rulesetHasSpells(schema) ? ', "cantrips": ["..."], "spells": { "1": ["..."] }' : ''}${sectionPromptBits(sectionSpec).tail} }`,
+                        rulesetHasSpells(schema) ? 'Spells: keep the source\'s spells (renamed to fit the setting if needed); give spells only to characters who cast magic, otherwise return empty "cantrips" and "spells".' : '',
                         ABILITY_RULES,
                     ].filter(Boolean).join('\n'),
                 },
@@ -590,6 +656,7 @@ export async function buildCharacterDraftFromSource({
                 stats: mergedAttrs,
                 gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : baseDraft.gear,
                 ...readSheetEntries(u, sectionSpec, baseDraft),
+                ...aiSpells(u, baseDraft, rulesetHasSpells(schema)),
                 source: 'ai_adapted',
                 fromStPersona,
             };
@@ -673,6 +740,8 @@ export async function adaptLibraryNpcWithAi({
     return { npc: base, source: 'deterministic' };
 }
 
+const normCantrips = (list) => (Array.isArray(list) ? list : []).map(c => spellEntry(c, 'Cantrip'));
+
 /**
  * Commits an edited character draft to rpgSheet (PC or Party), classSystem (class + race + companion),
  * economy (starting gear), optional Global Character Library, and optional ST Persona sync.
@@ -751,7 +820,7 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
                     skills: draft.skills || [],
                     traits,
                     abilities,
-                    cantrips: draft.cantrips || [],
+                    cantrips: normCantrips(draft.cantrips),
                     spellSlots: draft.spellSlots || {},
                     ...(draft.cardOverrides ? { cardOverrides: draft.cardOverrides } : {}),
                     ...(draft.customPools ? { customPools: draft.customPools } : {}),
@@ -815,6 +884,9 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
                 ...(Array.isArray(draft.skills) && draft.skills.length ? { skills: draft.skills } : {}),
                 traits,
                 abilities,
+                // Always written, so a new PC never keeps the previous (or default) PC's spells.
+                cantrips: normCantrips(draft.cantrips),
+                spellSlots: draft.spellSlots && typeof draft.spellSlots === 'object' ? draft.spellSlots : {},
                 ...(Array.isArray(draft.gear) ? { gear: draft.gear } : {}),
                 ...(draft.cardOverrides ? { cardOverrides: draft.cardOverrides } : {}),
                 ...(draft.customPools ? { customPools: draft.customPools } : {}),
