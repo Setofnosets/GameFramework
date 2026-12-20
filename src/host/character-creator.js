@@ -17,7 +17,8 @@ import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
 import { inferClassFromContext, kitForGivenClass } from '../core/entities/class-inference.js';
 import { STORY_FIT_RULES } from '../core/prompt/story-context.js';
 import { coerceSectionValue, isEmptySectionValue } from '../core/entities/card-sections.js';
-import { ABILITY_JSON_SHAPE, TRAIT_JSON_SHAPE, ABILITY_RULES, readAbilitiesFromReply } from '../core/entities/ability-entries.js';
+import { ABILITY_JSON_SHAPE, TRAIT_JSON_SHAPE, ABILITY_RULES, readAbilitiesFromReply, normalizeAbilityEntry, normalizeTraitEntry } from '../core/entities/ability-entries.js';
+import { buildHeuristicDraft, buildCardSourceText } from '../core/entities/card-import.js';
 import { resolveProgressionRules } from '../modules/rpg-sheet.js';
 import { isProgressionActive } from '../core/rulesets/progression.js';
 
@@ -347,6 +348,8 @@ export function buildDeterministicCharacter({
         appearance: String(appearance || '').trim(),
         personality: String(personality || '').trim(),
         bio: String(bio || defaultBio(tpl, { className: explicitClass || inferred?.className || tpl.className, archetype: archetype || inferred?.archetype || explicitClass, species })).trim(),
+        // A bio the builder wrote itself (none was given), so "Fill the rest" may replace it.
+        bioGenerated: !String(bio || '').trim(),
         portrait: String(portrait || '').trim(),
         libraryId: String(libraryId || '').trim(),
         gear: [...(tpl.gearByTier[tier] || tpl.gearByTier.starter)],
@@ -519,6 +522,240 @@ export function buildQuickStartCampaign({ genre = 'fantasy', schema = null } = {
 }
 
 /**
+ * Sorts a SillyTavern card's text into PC sheet fields without changing anything (local, no AI).
+ * The sheet has no role / relationships / secrets fields, so those stay in the bio, labelled.
+ */
+export function cardToSheetFields(card = {}, { sectionIds = [] } = {}) {
+    const h = buildHeuristicDraft(card);
+    const f = h.fields || {};
+    const sections = {};
+    const extra = [];
+    if (f.agenda) {
+        if (sectionIds.includes('goals')) sections.goals = String(f.agenda).split(/\n|;/).map(x => x.trim()).filter(Boolean);
+        else extra.push(`Goals: ${f.agenda}`);
+    }
+    if (f.innerCircle?.length) extra.push(`Relationships: ${f.innerCircle.join('; ')}`);
+    if (f.secrets?.length) extra.push(`Secrets: ${f.secrets.join('; ')}`);
+    if (f.notes) extra.push(f.notes);
+    // The role often comes from the bio's own first sentence; only label it when the bio doesn't say it.
+    const roleLine = f.role && !String(f.background || '').toLowerCase().includes(f.role.toLowerCase()) ? `Role: ${f.role}` : '';
+    const bio = [roleLine, f.background, ...extra].filter(Boolean).join('\n\n');
+    return {
+        name: f.name || '',
+        aliases: f.aliases || [],
+        role: f.role || '',
+        species: f.species || '',
+        age: f.age || '',
+        sex: f.sex || '',
+        gender: f.gender || '',
+        orientation: f.orientation || '',
+        appearance: f.appearance || '',
+        personality: f.personality || '',
+        voice: f.voice || '',
+        imageTags: f.imageTags || '',
+        bio,
+        sections,
+    };
+}
+
+/** Free-text sheet fields "Fill the rest" may write when they are empty. */
+export const FILLABLE_TEXT_FIELDS = ['gender', 'age', 'appearance', 'personality', 'voice', 'bio'];
+
+const isBlank = (v) => (Array.isArray(v) ? !v.length : !String(v ?? '').trim());
+
+/** Empty fields and sections of a draft ("bio" counts as empty when the builder wrote a placeholder). */
+export function emptyDraftFields(draft = {}, sectionSpec = null) {
+    const fields = FILLABLE_TEXT_FIELDS.filter(k => (k === 'bio' && draft.bioGenerated) || isBlank(draft[k]));
+    const sections = (sectionSpec?.ids || []).filter(id => isEmptySectionValue(draft.sections?.[id]));
+    const undescribed = [...(draft.traits || []), ...(draft.abilities || [])]
+        .map(e => (typeof e === 'string' ? normalizeAbilityEntry(e) : e))
+        .filter(e => e?.name && !String(e.description || '').trim())
+        .map(e => e.name);
+    return { fields, sections, undescribed };
+}
+
+/** Copies descriptions/effects from AI entries onto the draft's own entries with the same name. */
+function describeEntries(list = [], aiList = [], normalize) {
+    const byName = new Map((aiList || []).map(e => [String(e.name || '').toLowerCase(), e]));
+    return (list || []).map(raw => {
+        const e = normalize(raw);
+        if (!e) return raw;
+        const ai = byName.get(e.name.toLowerCase());
+        if (!ai) return e;
+        return {
+            ...e,
+            description: e.description || ai.description || '',
+            effect: e.effect || ai.effect || '',
+            ...(e.maxUses || !ai.maxUses ? {} : { maxUses: ai.maxUses, uses: ai.maxUses }),
+        };
+    });
+}
+
+/**
+ * One AI pass over a draft. Returns { draft, aiUsed, error }; on failure the draft comes back unchanged.
+ *  - mode 'sort': the character is added as is. The AI only moves the SOURCE's facts into the right
+ *    sheet fields (class, traits, abilities, gear, sections, ...). Nothing is adapted or invented.
+ *  - mode 'fill': every filled field is fixed. The AI fills only the empty fields and sections and
+ *    describes traits/abilities that have no description, to fit the draft and the current story.
+ */
+export async function completeDraftWithAi(draft, {
+    mode = 'fill',
+    sourceText = '',
+    worldContext = '',
+    schema = null,
+    sectionSpec = null,
+    knownClasses = [],
+    profileId = '',
+    maxTokens = 1800,
+} = {}) {
+    if (!draft || typeof sendLlmRequest !== 'function') return { draft, aiUsed: false, error: 'AI unavailable' };
+    const casts = rulesetHasSpells(schema);
+    const sec = sectionPromptBits(sectionSpec);
+    const attrKeys = Object.keys(draft.attributes || draft.stats || {});
+    const entryNames = (l) => (l || []).map(e => (typeof e === 'string' ? e : e?.name)).filter(Boolean);
+    const str = (v) => (typeof v === 'string' ? v.trim() : (typeof v === 'number' ? String(v) : ''));
+
+    let messages;
+    let empty = null;
+    if (mode === 'sort') {
+        messages = [
+            {
+                role: 'system',
+                content: [
+                    'You are the GameFramework Character Sorter. A character is being added AS IS: move the facts in the SOURCE into the right fields of a player character sheet.',
+                    'Do not change, adapt, rename or invent facts, and do not fit them to any story. Keep the source\'s own wording where you can; only condense very long text. A field the source says nothing about stays empty ("" or []).',
+                    'Fields: bio = history, occupation and situation; appearance = looks, body and clothing; personality = temperament and behaviour; voice = how they talk; gender = gender identity (pronouns count).',
+                    `className = the class, occupation or fighting style the source gives; if it gives none, the closest fitting class. ${CLASS_CHOICE_RULE}`,
+                    'attributes = your estimate from what the source shows (10 is average). traits and abilities = the qualities, powers and skills the source describes, under its own names. gear = only items the source says they own or carry.',
+                    `Return ONLY valid JSON: { "species": "", "age": "", "sex": "", "gender": "", "orientation": "", "className": "", "bio": "", "appearance": "", "personality": "", "voice": "", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": [], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${casts ? ', "cantrips": [], "spells": { "1": [] }' : ''}${sec.tail} }`,
+                    casts ? 'Spells: only the spells or magic the source gives them; otherwise empty "cantrips" and "spells".' : '',
+                    ABILITY_RULES,
+                    sec.line ? `${sec.line} Fill them only from what the source shows or clearly implies.` : '',
+                ].filter(Boolean).join('\n'),
+            },
+            {
+                role: 'user',
+                content: [
+                    `Character: ${draft.name}`,
+                    knownClassesLine(knownClasses),
+                    `Level: ${draft.level || 1}`,
+                    `SOURCE:\n${String(sourceText || draft.bio || '').slice(0, 12000)}`,
+                ].filter(Boolean).join('\n\n'),
+            },
+        ];
+    } else {
+        empty = emptyDraftFields(draft, sectionSpec);
+        if (!empty.fields.length && !empty.sections.length && !empty.undescribed.length) {
+            return { draft, aiUsed: false, error: 'Nothing left to fill' };
+        }
+        const filled = {
+            name: draft.name,
+            species: draft.species || '',
+            className: draft.className,
+            level: draft.level,
+            ...Object.fromEntries(FILLABLE_TEXT_FIELDS.filter(k => !empty.fields.includes(k) && !isBlank(draft[k])).map(k => [k, draft[k]])),
+            ...(draft.sex ? { sex: draft.sex } : {}),
+            attributes: draft.attributes || draft.stats || {},
+            gear: entryNames(draft.gear),
+            traits: entryNames(draft.traits),
+            abilities: entryNames(draft.abilities),
+            ...(casts && draft.cantrips?.length ? { cantrips: entryNames(draft.cantrips) } : {}),
+            sections: Object.fromEntries(Object.entries(draft.sections || {}).filter(([, v]) => !isEmptySectionValue(v))),
+        };
+        const keys = [
+            ...empty.fields.map(k => `"${k}": ""`),
+            ...(empty.undescribed.length ? [TRAIT_JSON_SHAPE, ABILITY_JSON_SHAPE] : []),
+            ...empty.sections.map(id => `"${id}": ${sectionSpec?.types?.[id] === 'list' || !sectionSpec?.types?.[id] ? '[]' : '""'}`),
+        ];
+        const guide = sectionSpec?.guide && empty.sections.length
+            ? `Sections to fill: ${String(sectionSpec.guide).split('; ').filter(g => empty.sections.some(id => g.startsWith(`${id} =`))).join('; ')}. Short list entries, 1-4 each.`
+            : '';
+        messages = [
+            {
+                role: 'system',
+                content: [
+                    'You are completing a player character sheet for an ongoing roleplay.',
+                    'The FILLED fields are fixed: do not change, contradict or repeat them. Write ONLY the EMPTY fields, so they fit the filled ones and the current story.',
+                    empty.undescribed.length ? `Describe these existing traits/abilities, keeping their exact names (do not add new ones): ${empty.undescribed.join(', ')}.` : '',
+                    guide,
+                    'bio = history, occupation and where they are now; appearance = looks and clothing; voice = how they talk; gender = gender identity.',
+                    `Return ONLY valid JSON: { ${keys.join(', ')} }`,
+                ].filter(Boolean).join('\n'),
+            },
+            {
+                role: 'user',
+                content: [
+                    `FILLED:\n${JSON.stringify(filled, null, 1)}`,
+                    `EMPTY: ${[...empty.fields, ...empty.sections].join(', ') || '(only descriptions)'}`,
+                    sourceText ? `SOURCE (facts to stay true to):\n${String(sourceText).slice(0, 6000)}` : '',
+                    `CURRENT STORY:\n${worldContext ? String(worldContext).slice(0, 6000) : '(no details yet)'}`,
+                ].filter(Boolean).join('\n\n'),
+            },
+        ];
+    }
+
+    try {
+        const raw = await sendLlmRequest({ profileId, maxTokens, messages });
+        const parsed = parseClerkResponse(raw);
+        if (!parsed.ok || !parsed.updates || typeof parsed.updates !== 'object') {
+            return { draft, aiUsed: false, error: parsed.parseError || 'Unreadable AI reply' };
+        }
+        const u = parsed.updates;
+        if (mode === 'sort') {
+            const text = {};
+            for (const k of ['species', 'age', 'sex', 'gender', 'orientation', 'bio', 'appearance', 'personality', 'voice']) {
+                const v = str(u[k]);
+                if (v) text[k] = v;
+            }
+            const attrs = u.attributes && typeof u.attributes === 'object'
+                ? { ...(draft.attributes || draft.stats), ...Object.fromEntries(Object.entries(u.attributes).filter(([, v]) => Number.isFinite(Number(v))).map(([k, v]) => [k, Number(v)])) }
+                : (draft.attributes || draft.stats);
+            const className = str(u.className);
+            return {
+                draft: {
+                    ...draft,
+                    ...text,
+                    bioGenerated: text.bio ? false : draft.bioGenerated,
+                    ...(className ? { className, archetype: className, classSource: 'card' } : {}),
+                    attributes: attrs,
+                    stats: attrs,
+                    gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String).filter(Boolean) : draft.gear,
+                    ...readSheetEntries(u, sectionSpec, draft),
+                    ...aiSpells(u, draft, casts),
+                    source: `${draft.sourceType || 'card'}_sorted`,
+                },
+                aiUsed: true,
+                error: null,
+            };
+        }
+        // mode 'fill'
+        const next = { ...draft };
+        for (const k of empty.fields) {
+            const v = str(u[k]);
+            if (v) {
+                next[k] = v;
+                if (k === 'bio') next.bioGenerated = false;
+            }
+        }
+        if (empty.sections.length) {
+            const got = readSections(u, sectionSpec, {});
+            const sections = { ...(draft.sections || {}) };
+            for (const id of empty.sections) if (got[id] !== undefined) sections[id] = got[id];
+            next.sections = sections;
+        }
+        if (empty.undescribed.length) {
+            const r = readAbilitiesFromReply(u, {});
+            const aiEntries = [...(r.traits || []), ...(r.abilities || [])];
+            next.traits = describeEntries(draft.traits, aiEntries, normalizeTraitEntry);
+            next.abilities = describeEntries(draft.abilities, aiEntries, normalizeAbilityEntry);
+        }
+        return { draft: next, aiUsed: true, error: null };
+    } catch (err) {
+        return { draft, aiUsed: false, error: String(err?.message || err) };
+    }
+}
+
+/**
  * Builds an editable PC/Party draft from any of the 4 sources:
  * 'scratch' | 'library' | 'st_card' | 'st_persona', in either 'as_is' (zero LLM) or 'fit_story' (AI with fallback).
  */
@@ -536,6 +773,7 @@ export async function buildCharacterDraftFromSource({
     maxTokens = 1800,
     knownClasses = [],
     sectionSpec = null,
+    sortWithAi = false,
 } = {}) {
     let baseDraft;
     let fromStPersona = false;
@@ -550,14 +788,24 @@ export async function buildCharacterDraftFromSource({
             source: 'library_as_is',
             sourceType,
         };
-    } else if (sourceType === 'st_card') {
-        const inp = stCardToDraftInput(sourceData);
+    } else if (sourceType === 'st_card' || sourceType === 'st_persona') {
+        // Both are SillyTavern text: sort "Key: value" / W++ / header sections into the sheet's own fields.
+        const isPersona = sourceType === 'st_persona';
+        const inp = isPersona ? stPersonaToDraftInput(sourceData) : stCardToDraftInput(sourceData);
+        const card = isPersona ? { name: inp.name, description: inp.background } : sourceData;
+        const f = cardToSheetFields(card, { sectionIds: sectionSpec?.ids || [] });
+        fromStPersona = isPersona;
         baseDraft = {
             ...buildDeterministicCharacter({
-                name: inp.name,
-                bio: inp.background,
-                personality: inp.personality,
-                appearance: inp.appearance,
+                name: isPersona ? inp.name : (f.name || inp.name),
+                species: f.species,
+                age: f.age,
+                sex: f.sex,
+                gender: f.gender,
+                orientation: f.orientation,
+                bio: f.bio || inp.background,
+                personality: f.personality || inp.personality,
+                appearance: f.appearance,
                 portrait: inp.portrait,
                 genre,
                 level,
@@ -565,25 +813,13 @@ export async function buildCharacterDraftFromSource({
                 schema,
                 knownClasses,
             }),
-            source: 'st_card_as_is',
+            voice: f.voice,
+            imageTags: f.imageTags,
+            sections: f.sections,
+            sourceText: isPersona ? String(inp.background || '').slice(0, 12000) : buildCardSourceText(sourceData).slice(0, 12000),
+            source: isPersona ? 'st_persona_as_is' : 'st_card_as_is',
             sourceType,
-        };
-    } else if (sourceType === 'st_persona') {
-        const inp = stPersonaToDraftInput(sourceData);
-        fromStPersona = true;
-        baseDraft = {
-            ...buildDeterministicCharacter({
-                name: inp.name,
-                bio: inp.background,
-                genre,
-                level,
-                gearTier,
-                schema,
-                knownClasses,
-            }),
-            source: 'st_persona_as_is',
-            sourceType,
-            fromStPersona: true,
+            ...(isPersona ? { fromStPersona: true } : {}),
         };
     } else {
         baseDraft = {
@@ -593,6 +829,10 @@ export async function buildCharacterDraftFromSource({
         };
     }
 
+    if (mode === 'as_is' && sortWithAi && baseDraft.sourceText && typeof sendLlmRequest === 'function') {
+        const r = await completeDraftWithAi(baseDraft, { mode: 'sort', sourceText: baseDraft.sourceText, schema, sectionSpec, knownClasses, profileId, maxTokens });
+        return { ...r.draft, fromStPersona };
+    }
     if (mode !== 'fit_story' || typeof sendLlmRequest !== 'function') {
         return { ...baseDraft, fromStPersona };
     }
@@ -628,6 +868,8 @@ export async function buildCharacterDraftFromSource({
                         knownClassesLine(knownClasses),
                         `Target Level: ${baseDraft.level} | Gear Tier: ${gearTier}`,
                         baseDraft.bio ? `Bio/Description:\n${baseDraft.bio.slice(0, 1800)}` : '',
+                        baseDraft.appearance ? `Appearance:\n${baseDraft.appearance.slice(0, 700)}` : '',
+                        baseDraft.sourceText ? `Full source text (more facts to draw from):\n${baseDraft.sourceText.slice(0, 6000)}` : '',
                         baseDraft.personality ? `Personality:\n${baseDraft.personality.slice(0, 600)}` : '',
                         baseDraft.sections && Object.keys(baseDraft.sections).length ? `Card sections:\n${JSON.stringify(baseDraft.sections)}` : '',
                         `CURRENT STORY (the only setting that exists):\n${worldContext ? worldContext.slice(0, 5000) : '(no details yet)'}`,
