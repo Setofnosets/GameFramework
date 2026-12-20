@@ -109,14 +109,13 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
 
     function render() {
         const all = listLibraryCharacters();
-        const filtered = query
-            ? all.filter(c => `${c.name} ${c.species} ${c.role} ${(c.tags || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
-            : all;
+        const searchText = (c) => `${c.name} ${c.species} ${c.role} ${(c.tags || []).join(' ')}`.toLowerCase();
+        const matches = (c) => !query || searchText(c).includes(query.toLowerCase());
         const editing = editingId ? all.find(c => c.id === editingId) : null;
 
         body.innerHTML = `
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
-                <input id="gf-lib-search" class="gf-input" placeholder="🔍 Search name, species, role, tag..." value="${esc(query)}" style="flex:1;min-width:180px;" />
+                <input id="gf-lib-search" type="search" autocomplete="off" class="gf-input" placeholder="🔍 Search name, species, role, tag..." value="${esc(query)}" style="flex:1;min-width:180px;" />
                 <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-new">+ New Character</button>
                 <button type="button" class="gf-btn-xs gf-lib-import"><i class="fa-solid fa-upload" aria-hidden="true"></i> Import (.gfchar / .mnpc)</button>
                 <button type="button" class="gf-btn-xs gf-lib-export-all" ${all.length ? '' : 'disabled'}><i class="fa-solid fa-download" aria-hidden="true"></i> Export Pack</button>
@@ -166,8 +165,8 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             ` : ''}
 
             <div style="display:flex;flex-direction:column;gap:8px;max-height:58vh;overflow:auto;">
-                ${filtered.length ? filtered.map(c => `
-                    <div class="gf-card" style="display:flex;gap:10px;align-items:flex-start;">
+                ${all.length ? all.map(c => `
+                    <div class="gf-card gf-lib-row" data-search="${esc(searchText(c))}" style="display:${matches(c) ? 'flex' : 'none'};gap:10px;align-items:flex-start;">
                         <div style="width:48px;height:48px;border-radius:8px;overflow:hidden;flex-shrink:0;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;">
                             ${c.portrait ? `<img src="${esc(c.portrait)}" style="width:100%;height:100%;object-fit:cover;" />` : '👤'}
                         </div>
@@ -188,11 +187,23 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                             </div>
                         </div>
                     </div>
-                `).join('') : '<div class="gf-empty">No characters in the Global Library yet. Save an NPC, Party member, or PC, or import a .gfchar.json / .mnpc.json file.</div>'}
+                `).join('') + `<div class="gf-muted-sm gf-lib-nomatch" style="display:${all.some(matches) ? 'none' : 'block'};">No matching characters.</div>` : '<div class="gf-empty">No characters in the Global Library yet. Save an NPC, Party member, or PC, or import a .gfchar.json / .mnpc.json file.</div>'}
             </div>
         `;
 
-        body.querySelector('#gf-lib-search')?.addEventListener('input', e => { query = e.target.value; render(); });
+        // Filter the rendered rows in place: re-rendering would replace the input and close the mobile keyboard.
+        body.querySelector('#gf-lib-search')?.addEventListener('input', e => {
+            query = e.target.value;
+            const q = query.toLowerCase();
+            let shown = 0;
+            body.querySelectorAll('.gf-lib-row').forEach(row => {
+                const hit = !q || String(row.dataset.search || '').includes(q);
+                row.style.display = hit ? 'flex' : 'none';
+                if (hit) shown++;
+            });
+            const none = body.querySelector('.gf-lib-nomatch');
+            if (none) none.style.display = shown ? 'none' : 'block';
+        });
         body.querySelector('.gf-lib-new')?.addEventListener('click', async () => {
             const rec = await saveCharacterToLibrary(createLibraryCharacterRecord({ name: 'New Character' }));
             editingId = rec.id;

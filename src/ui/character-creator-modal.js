@@ -10,6 +10,8 @@ import {
     buildCharacterDraftFromSource,
     collectKnownClassNames,
     commitCharacterDraftToRuntime,
+    completeDraftWithAi,
+    emptyDraftFields,
     rulesetHasSpells,
 } from '../host/character-creator.js';
 import {
@@ -29,7 +31,17 @@ import { importScriptJson } from '../core/scripting/script-schema.js';
 import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { gatherStoryContext } from '../host/story-context.js';
-import { aiSectionSpecForConfig } from '../core/entities/card-sections.js';
+import { aiSectionSpecForConfig, resolveSectionLayout } from '../core/entities/card-sections.js';
+import { sectionInputsHtml, readSectionInputs, mergeSectionInputs } from './card-sections-ui.js';
+
+/** SillyTavern's own small avatar thumbnail for a card. */
+function cardThumbUrl(avatar) {
+    return avatar && avatar !== 'none' ? `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}` : '';
+}
+
+function portraitHtml(src) {
+    return `<span class="gf-cc-thumb" aria-hidden="true">${src ? `<img loading="lazy" src="${esc(src)}" alt="" onerror="this.remove()">` : ''}<i class="fa-solid fa-user"></i></span>`;
+}
 
 function esc(s) {
     return String(s ?? '')
@@ -76,6 +88,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
     let stPersonas = [];
     let selectedPersonaId = '';
     let searchFilter = '';
+    let sortWithAi = true; // As-Is from an ST card / persona: let the AI sort the text into the sheet
+    let busy = false;
 
     listSillyTavernPersonas().then(list => {
         stPersonas = list || [];
@@ -153,6 +167,15 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         next.bio = body.querySelector('#gf-cc-prev-bio')?.value.trim() || '';
         next.appearance = body.querySelector('#gf-cc-prev-app')?.value.trim() || '';
         next.personality = body.querySelector('#gf-cc-prev-pers')?.value.trim() || '';
+        for (const [k, sel] of [['gender', '#gf-cc-prev-gender'], ['age', '#gf-cc-prev-age'], ['voice', '#gf-cc-prev-voice']]) {
+            const el = body.querySelector(sel);
+            if (el) next[k] = el.value.trim();
+        }
+        // An edited placeholder bio is the user's own now.
+        if (next.bioGenerated && next.bio !== String(draft.bio || '').trim()) next.bioGenerated = false;
+        if (body.querySelector('.gf-cc-prev-section')) {
+            next.sections = mergeSectionInputs(draft.sections, readSectionInputs(body, 'gf-cc-prev-section'));
+        }
         const gearRaw = body.querySelector('#gf-cc-prev-gear')?.value;
         if (gearRaw !== undefined) next.gear = gearRaw.split(',').map(s => s.trim()).filter(Boolean);
         const traitsRaw = body.querySelector('#gf-cc-prev-traits')?.value;
@@ -188,15 +211,101 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         return next;
     }
 
+    function libItems() {
+        const all = listLibraryCharacters();
+        const q = searchFilter.toLowerCase();
+        return q ? all.filter(c => `${c.name} ${c.species} ${c.role}`.toLowerCase().includes(q)) : all;
+    }
+    function cardItems() {
+        const q = searchFilter.toLowerCase();
+        return q ? stCards.filter(c => c.name.toLowerCase().includes(q)) : stCards;
+    }
+
+    function listHtml() {
+        if (sourceTab === 'library') {
+            const list = libItems();
+            if (!list.length) return `<div class="gf-muted-sm">${searchFilter ? 'No matching characters.' : 'No characters in Global Library yet.'}</div>`;
+            return list.map(c => `
+                <div class="gf-card gf-cc-row">
+                    ${portraitHtml(c.portrait)}
+                    <div class="gf-cc-row-main"><strong>${esc(c.name)}</strong> ${c.species ? `<span class="gf-badge">${esc(c.species)}</span>` : ''} ${c.buildSnapshot ? `<span class="gf-badge">Lv.${c.buildSnapshot.level} ${esc(c.buildSnapshot.className)}</span>` : ''}</div>
+                    <div class="gf-chips" style="margin:0;">
+                        <button type="button" class="gf-btn-xs gf-cc-lib-asis" data-id="${esc(c.id)}" ${busy ? 'disabled' : ''}><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>
+                        <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-lib-ai" data-id="${esc(c.id)}" ${busy ? 'disabled' : ''}><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit Story</button>
+                    </div>
+                </div>`).join('');
+        }
+        const list = cardItems();
+        if (!list.length) return `<div class="gf-muted-sm">${searchFilter ? 'No matching cards.' : 'No SillyTavern character cards detected.'}</div>`;
+        return list.slice(0, 50).map((c, idx) => `
+            <div class="gf-card gf-cc-row">
+                ${portraitHtml(cardThumbUrl(c.avatar))}
+                <div class="gf-cc-row-main" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(c.name)}</strong> ${c.shallow ? '<span class="gf-badge">Lazy</span>' : ''}</div>
+                <div class="gf-chips" style="margin:0;">
+                    <button type="button" class="gf-btn-xs gf-cc-card-asis" data-idx="${idx}" ${busy ? 'disabled' : ''}><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>
+                    <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-card-ai" data-idx="${idx}" ${busy ? 'disabled' : ''}><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit Story</button>
+                </div>
+            </div>`).join('') + (list.length > 50 ? `<div class="gf-muted-sm">${list.length - 50} more — type to narrow the list.</div>` : '');
+    }
+
+    const sectionSpec = () => aiSectionSpecForConfig(runtime.getConfig?.() || {});
+
+    /** "Fill the rest" button: writes only the draft's empty fields and sections, keeps everything filled. */
+    function fillButtonHtml() {
+        const e = emptyDraftFields(draft, sectionSpec());
+        const n = e.fields.length + e.sections.length + (e.undescribed.length ? 1 : 0);
+        if (!n) return '';
+        const what = [...e.fields, ...e.sections].slice(0, 6).join(', ') + (e.undescribed.length ? `${e.fields.length + e.sections.length ? ', ' : ''}trait/ability descriptions` : '');
+        return `<button type="button" class="gf-btn gf-cc-fill" ${busy ? 'disabled' : ''} title="Keeps every filled field as it is. Empty: ${esc(what)}"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Fill the rest with AI</button>`;
+    }
+
+    const getAiOpts = () => ({
+        schema: runtime.getActiveSchema?.(),
+        knownClasses: collectKnownClassNames(runtime),
+        worldContext: gatherStoryContext(runtime),
+        sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
+        profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+        maxTokens: cfg.workers?.maxTokens || 1800,
+    });
+
+    /** Runs one draft-building step with the buttons disabled (no double requests). */
+    async function runBusy(fn) {
+        if (busy) return;
+        busy = true;
+        try { await fn(); } finally { busy = false; render(); }
+    }
+
+    function bindList() {
+        body.querySelectorAll('.gf-cc-lib-asis, .gf-cc-lib-ai').forEach(b => b.addEventListener('click', () => runBusy(async () => {
+            const rec = listLibraryCharacters().find(c => c.id === b.dataset.id);
+            if (!rec) return;
+            const mode = b.classList.contains('gf-cc-lib-ai') ? 'fit_story' : 'as_is';
+            statusMsg = mode === 'fit_story' ? `Adapting "${rec.name}" to current story...` : `Loading "${rec.name}" As-Is...`;
+            render();
+            draft = await buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, ...getAiOpts() });
+            statusMsg = `Draft ready: ${draft.name} [${draft.source}]`;
+        })));
+
+        body.querySelectorAll('.gf-cc-card-asis, .gf-cc-card-ai').forEach(b => b.addEventListener('click', () => runBusy(async () => {
+            let card = cardItems()[Number(b.dataset.idx)];
+            if (!card) return;
+            const mode = b.classList.contains('gf-cc-card-ai') ? 'fit_story' : 'as_is';
+            statusMsg = mode === 'fit_story'
+                ? `Adapting "${card.name}" to current story...`
+                : (sortWithAi ? `Sorting "${card.name}" into the sheet (As-Is)...` : `Loading "${card.name}" As-Is...`);
+            render();
+            if (card.shallow && card.avatar) {
+                const full = await hydrateCharacterCard(card.avatar);
+                if (full) card = full;
+            }
+            draft = await buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, sortWithAi, ...getAiOpts() });
+            statusMsg = `Draft ready from ST Card: ${draft.name} [${draft.source}]`;
+        })));
+    }
+
     function render() {
         const genreOptions = CREATOR_GENRES.map(g => `<option value="${esc(g)}">${esc(g.toUpperCase())}</option>`).join('');
         const libChars = listLibraryCharacters();
-        const filteredLib = searchFilter
-            ? libChars.filter(c => `${c.name} ${c.species} ${c.role}`.toLowerCase().includes(searchFilter.toLowerCase()))
-            : libChars;
-        const filteredCards = searchFilter
-            ? stCards.filter(c => c.name.toLowerCase().includes(searchFilter.toLowerCase()))
-            : stCards;
         const activePersona = stPersonas.find(p => p.avatarId === selectedPersonaId) || stPersonas[0] || null;
 
         let sourceHtml = '';
@@ -223,40 +332,15 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <button type="button" class="gf-btn gf-cc-det"><i class="fa-solid fa-file-pen" aria-hidden="true"></i> Deterministic Draft</button>
                 </div>
             `;
-        } else if (sourceTab === 'library') {
+        } else if (sourceTab === 'library' || sourceTab === 'st_card') {
+            const isLib = sourceTab === 'library';
             sourceHtml = `
                 <div style="display:flex;gap:6px;margin-bottom:8px;">
-                    <input class="gf-input gf-cc-search" placeholder="🔍 Search Character Library..." value="${esc(searchFilter)}" style="flex:1;" />
-                    <button type="button" class="gf-btn-xs gf-cc-open-lib"><i class="fa-solid fa-book" aria-hidden="true"></i> Full Library Manager</button>
+                    <input type="search" class="gf-input gf-cc-search" placeholder="🔍 Search ${isLib ? 'Character Library' : 'SillyTavern Character Cards'}..." value="${esc(searchFilter)}" style="flex:1;min-width:0;" autocomplete="off" />
+                    ${isLib ? '<button type="button" class="gf-btn-xs gf-cc-open-lib"><i class="fa-solid fa-book" aria-hidden="true"></i> Full Library Manager</button>' : ''}
                 </div>
-                <div style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
-                    ${filteredLib.length ? filteredLib.map(c => `
-                        <div class="gf-card" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                            <div style="min-width:0;"><strong>${esc(c.name)}</strong> ${c.species ? `<span class="gf-badge">${esc(c.species)}</span>` : ''} ${c.buildSnapshot ? `<span class="gf-badge">Lv.${c.buildSnapshot.level} ${esc(c.buildSnapshot.className)}</span>` : ''}</div>
-                            <div class="gf-chips" style="margin:0;">
-                                <button type="button" class="gf-btn-xs gf-cc-lib-asis" data-id="${esc(c.id)}"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>
-                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-lib-ai" data-id="${esc(c.id)}"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit Story</button>
-                            </div>
-                        </div>
-                    `).join('') : '<div class="gf-muted-sm">No characters in Global Library yet.</div>'}
-                </div>
-            `;
-        } else if (sourceTab === 'st_card') {
-            sourceHtml = `
-                <div style="display:flex;gap:6px;margin-bottom:8px;">
-                    <input class="gf-input gf-cc-search" placeholder="🔍 Search SillyTavern Character Cards..." value="${esc(searchFilter)}" style="flex:1;" />
-                </div>
-                <div style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
-                    ${filteredCards.length ? filteredCards.slice(0, 25).map((c, idx) => `
-                        <div class="gf-card" style="padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(c.name)}</strong> ${c.shallow ? '<span class="gf-badge">Lazy</span>' : ''}</div>
-                            <div class="gf-chips" style="margin:0;">
-                                <button type="button" class="gf-btn-xs gf-cc-card-asis" data-idx="${idx}"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>
-                                <button type="button" class="gf-btn-xs gf-btn-primary gf-cc-card-ai" data-idx="${idx}"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit Story</button>
-                            </div>
-                        </div>
-                    `).join('') : '<div class="gf-muted-sm">No SillyTavern character cards detected.</div>'}
-                </div>
+                ${isLib ? '' : `<label class="gf-toggle-row" style="margin-bottom:6px;" title="As-Is never changes the character. With this on, the AI only moves the card's facts into the right sheet sections (class, traits, abilities, gear, appearance...). Off: a free local parse."><input type="checkbox" class="gf-cc-sort-ai" ${sortWithAi ? 'checked' : ''} /><span>As-Is: let AI sort the card into sheet sections (no changes to the character)</span></label>`}
+                <div class="gf-cc-list" style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">${listHtml()}</div>
             `;
         } else if (sourceTab === 'st_persona') {
             sourceHtml = `
@@ -268,6 +352,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                             </select>
                         </label>
                         <div class="gf-muted-sm" style="background:rgba(0,0,0,0.25);padding:6px 8px;border-radius:6px;max-height:80px;overflow:auto;">${esc(activePersona?.description || '(No persona description set)')}</div>
+                        <label class="gf-toggle-row"><input type="checkbox" class="gf-cc-sort-ai" ${sortWithAi ? 'checked' : ''} /><span>As-Is: let AI sort the description into sheet sections (no changes to the character)</span></label>
                         <div style="display:flex;gap:8px;">
                             <button type="button" class="gf-btn gf-cc-pers-asis"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Use As-Is</button>
                             <button type="button" class="gf-btn gf-btn-primary gf-cc-pers-ai"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit into Story (AI)</button>
@@ -285,13 +370,22 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label>Species / Race<input id="gf-cc-prev-species" class="gf-input" value="${esc(draft.species || '')}" /></label>
                     <label>Class<input id="gf-cc-prev-class" class="gf-input" value="${esc(draft.className || '')}" /></label>
                     <label>Level<input id="gf-cc-prev-level" type="number" min="1" max="20" class="gf-input" value="${draft.level || 1}" /></label>
-                    <label style="grid-column:span 2;">Appearance<input id="gf-cc-prev-app" class="gf-input" value="${esc(draft.appearance || '')}" /></label>
-                    <label style="grid-column:span 2;">Personality<input id="gf-cc-prev-pers" class="gf-input" value="${esc(draft.personality || '')}" /></label>
-                    <label style="grid-column:span 2;">Bio / Background<textarea id="gf-cc-prev-bio" class="gf-input" rows="2">${esc(draft.bio || '')}</textarea></label>
+                    <label>Gender<input id="gf-cc-prev-gender" class="gf-input" value="${esc(draft.gender || '')}" /></label>
+                    <label>Age<input id="gf-cc-prev-age" class="gf-input" value="${esc(draft.age || '')}" /></label>
+                    <label style="grid-column:span 2;">Appearance<textarea id="gf-cc-prev-app" class="gf-input" rows="2">${esc(draft.appearance || '')}</textarea></label>
+                    <label style="grid-column:span 2;">Personality<textarea id="gf-cc-prev-pers" class="gf-input" rows="2">${esc(draft.personality || '')}</textarea></label>
+                    <label style="grid-column:span 2;">Voice / Speech<input id="gf-cc-prev-voice" class="gf-input" value="${esc(draft.voice || '')}" /></label>
+                    <label style="grid-column:span 2;">Bio / Background<textarea id="gf-cc-prev-bio" class="gf-input" rows="3">${esc(draft.bio || '')}</textarea></label>
                     <label style="grid-column:span 2;">Starting Gear (comma-separated)<input id="gf-cc-prev-gear" class="gf-input" value="${esc((draft.gear || []).map(g => typeof g === 'string' ? g : g.name).join(', '))}" /></label>
                     <label style="grid-column:span 2;">Traits (comma-separated)<input id="gf-cc-prev-traits" class="gf-input" value="${esc(entryNames(draft.traits).join(', '))}" /></label>
                     <label style="grid-column:span 2;">Abilities / Skills (comma-separated)<input id="gf-cc-prev-abilities" class="gf-input" value="${esc(entryNames(draft.abilities).join(', '))}" /></label>
                     ${spellsHtml(draft)}
+                    <details class="gf-cc-prev-sections" style="grid-column:span 2;" ${Object.keys(draft.sections || {}).length ? 'open' : ''}>
+                        <summary style="cursor:pointer;">Card sections (${Object.keys(draft.sections || {}).length} filled)</summary>
+                        <div class="gf-grid-2" style="gap:6px;margin-top:4px;">
+                            ${sectionInputsHtml(resolveSectionLayout(cfg, draft), draft.sections, { cls: 'gf-cc-prev-section', allowRemove: false })}
+                        </div>
+                    </details>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
                     ${Object.entries(draft.attributes || draft.stats || {}).map(([k, v]) => `
@@ -304,8 +398,9 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label class="gf-toggle-row"><input id="gf-cc-opt-lib" type="checkbox" /><span>Save finished character to Global Character Library</span></label>
                     <label class="gf-toggle-row"><input id="gf-cc-opt-persona" type="checkbox" /><span>Sync &amp; Lock SillyTavern Persona (name-only; preserves description if built from Persona)</span></label>
                 </div>
-                <div style="display:flex;justify-content:flex-end;margin-top:8px;">
-                    <button type="button" class="gf-btn gf-btn-primary gf-cc-apply"><i class="fa-solid fa-check" aria-hidden="true"></i> Apply as Active PC</button>
+                <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                    ${fillButtonHtml()}
+                    <button type="button" class="gf-btn gf-btn-primary gf-cc-apply" ${busy ? 'disabled' : ''}><i class="fa-solid fa-check" aria-hidden="true"></i> Apply as Active PC</button>
                 </div>
             </div>
         ` : '<div class="gf-muted-sm" style="margin-top:8px;">Pick a source above to generate or load a draft for review.</div>';
@@ -324,22 +419,21 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
 
         restoreScratchInputs();
         body.querySelectorAll('.gf-cc-tab').forEach(b => b.addEventListener('click', () => { saveScratchInputs(); sourceTab = b.dataset.tab; render(); }));
-        body.querySelector('.gf-cc-search')?.addEventListener('input', e => { searchFilter = e.target.value; render(); });
+        // Only the list re-renders while typing: rebuilding the input would close the mobile keyboard.
+        body.querySelector('.gf-cc-search')?.addEventListener('input', e => {
+            searchFilter = e.target.value;
+            const list = body.querySelector('.gf-cc-list');
+            if (list) list.innerHTML = listHtml();
+            bindList();
+        });
+        body.querySelectorAll('.gf-cc-sort-ai').forEach(el => el.addEventListener('change', e => { sortWithAi = e.target.checked; }));
         body.querySelector('.gf-cc-open-lib')?.addEventListener('click', () => {
             close();
             openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) });
         });
 
-        const getAiOpts = () => ({
-            schema: runtime.getActiveSchema?.(),
-            knownClasses: collectKnownClassNames(runtime),
-            worldContext: gatherStoryContext(runtime),
-            sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
-            profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
-            maxTokens: cfg.workers?.maxTokens || 1800,
-        });
 
-        body.querySelector('.gf-cc-ai')?.addEventListener('click', async () => {
+        body.querySelector('.gf-cc-ai')?.addEventListener('click', () => runBusy(async () => {
             const f = saveScratchInputs();
             statusMsg = 'Generating character with AI...';
             render();
@@ -357,8 +451,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             });
             draft = pc;
             statusMsg = `Generated ${pc.name} (${pc.className}, Lv.${pc.level}) [${pc.source}]`;
-            render();
-        });
+        }));
         body.querySelector('.gf-cc-quick')?.addEventListener('click', () => {
             const genre = body.querySelector('.gf-cc-genre')?.value || 'fantasy';
             const campaign = buildQuickStartCampaign({ genre, schema: runtime.getActiveSchema?.() });
@@ -383,46 +476,42 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 schema: runtime.getActiveSchema?.(),
                 knownClasses: collectKnownClassNames(runtime),
             });
-            statusMsg = `Built deterministic draft for ${draft.name}.`;
+            statusMsg = `Built deterministic draft for ${draft.name}. Use "Fill the rest with AI" below to complete the other sections.`;
             render();
         });
 
-        body.querySelectorAll('.gf-cc-lib-asis, .gf-cc-lib-ai').forEach(b => b.addEventListener('click', async () => {
-            const rec = libChars.find(c => c.id === b.dataset.id);
-            if (!rec) return;
-            const mode = b.classList.contains('gf-cc-lib-ai') ? 'fit_story' : 'as_is';
-            statusMsg = mode === 'fit_story' ? `Adapting "${rec.name}" to current story...` : `Loading "${rec.name}" As-Is...`;
-            render();
-            draft = await buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, ...getAiOpts() });
-            statusMsg = `Draft ready: ${draft.name} [${draft.source}]`;
-            render();
-        }));
-
-        body.querySelectorAll('.gf-cc-card-asis, .gf-cc-card-ai').forEach(b => b.addEventListener('click', async () => {
-            let card = filteredCards[Number(b.dataset.idx)];
-            if (!card) return;
-            const mode = b.classList.contains('gf-cc-card-ai') ? 'fit_story' : 'as_is';
-            statusMsg = `Loading SillyTavern Card "${card.name}"...`;
-            render();
-            if (card.shallow && card.avatar) {
-                const full = await hydrateCharacterCard(card.avatar);
-                if (full) card = full;
-            }
-            draft = await buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, ...getAiOpts() });
-            statusMsg = `Draft ready from ST Card: ${draft.name} [${draft.source}]`;
-            render();
-        }));
+        bindList();
 
         body.querySelector('.gf-cc-persona-sel')?.addEventListener('change', e => { selectedPersonaId = e.target.value; render(); });
-        body.querySelectorAll('.gf-cc-pers-asis, .gf-cc-pers-ai').forEach(b => b.addEventListener('click', async () => {
+        body.querySelectorAll('.gf-cc-pers-asis, .gf-cc-pers-ai').forEach(b => b.addEventListener('click', () => runBusy(async () => {
             if (!activePersona) return;
             const mode = b.classList.contains('gf-cc-pers-ai') ? 'fit_story' : 'as_is';
-            statusMsg = mode === 'fit_story' ? `Adapting Persona "${activePersona.name}"...` : `Loading Persona "${activePersona.name}" As-Is...`;
+            statusMsg = mode === 'fit_story'
+                ? `Adapting Persona "${activePersona.name}"...`
+                : (sortWithAi ? `Sorting Persona "${activePersona.name}" into the sheet (As-Is)...` : `Loading Persona "${activePersona.name}" As-Is...`);
             render();
-            draft = await buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, ...getAiOpts() });
+            draft = await buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, sortWithAi, ...getAiOpts() });
             statusMsg = `Draft ready from ST Persona: ${draft.name} [${draft.source}]`;
-            render();
-        }));
+        })));
+
+        body.querySelector('.gf-cc-fill')?.addEventListener('click', () => {
+            const current = readDraftFromPreviewInputs();
+            if (!current) return;
+            draft = current;
+            void runBusy(async () => {
+                statusMsg = `Filling the empty parts of ${draft.name}'s sheet...`;
+                render();
+                const opts = getAiOpts();
+                const r = await completeDraftWithAi(draft, {
+                    mode: 'fill',
+                    sourceText: draft.sourceText || '',
+                    ...opts,
+                    worldContext: gatherStoryContext(runtime, { detailed: true, recentCount: 12, maxChars: 9000 }),
+                });
+                draft = r.draft;
+                statusMsg = r.aiUsed ? `Filled the rest of ${draft.name}'s sheet. Filled fields were kept as they were.` : `Could not fill the sheet: ${r.error}`;
+            });
+        });
 
         body.querySelector('.gf-cc-apply')?.addEventListener('click', async () => {
             const finalDraft = readDraftFromPreviewInputs();
