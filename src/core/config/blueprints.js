@@ -25,6 +25,7 @@ export const MODULE_CATALOG = {
     classSystem: { id: 'classSystem', label: 'Dynamic Class System & Codex', phase: 2, category: 'rpg', defaultEnabled: false },
     economy: { id: 'economy', label: 'Inventory, Economy & Shops', phase: 2, category: 'rpg', defaultEnabled: false },
     combat: { id: 'combat', label: 'Tactical / Traditional / Lewd Combat', phase: 2, category: 'rpg', defaultEnabled: false },
+    narratedCombat: { id: 'narratedCombat', label: 'Narrated Combat Tracker (enemy HP, stats, skills)', phase: 2, category: 'rpg', defaultEnabled: false },
     // Phase 3 active module
     scripting: { id: 'scripting', label: 'Two-Tier Card Scripting & EventPacks', phase: 3, category: 'scripting', defaultEnabled: false },
     // Phase 4 active module
@@ -269,7 +270,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             pacing: 'standard', // 'standard' | 'gritty' | 'forgiving'
             deployment: true, // Tactical: place allies before the first round
             architect: false, // Generate enemies from the scene with an LLM call (Narration-tracked enemies are always reused)
-            narratedTracker: true, // Narration style: Clerk-tracked enemy panel in the Combat tab
+            narratedTracker: true, // Legacy: pre-module configs only. Now `modules.narratedCombat`.
             lewdEnabled: false,
             lewdTriggerMode: 'competitions', // 'competitions' | 'always'
             lewdControlMode: 'auto', // 'auto' | 'player-all' | 'ai-others'

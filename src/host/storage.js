@@ -22,6 +22,7 @@ import {
 } from '../core/config/blueprints.js';
 import { buildTabPatch } from '../core/config/reset.js';
 import { deepClone } from '../core/store/json-patch.js';
+import { migrateNarratedCombatToggle } from '../modules/narrated-combat.js';
 
 const SETTINGS_KEY = 'game_framework';
 
@@ -45,6 +46,8 @@ function ensureSettingsRoot() {
         }
     }
     if (!root.charConfigs) root.charConfigs = {};
+    migrateNarratedCombatToggle(root.globalConfig);
+    for (const cc of Object.values(root.charConfigs)) migrateNarratedCombatToggle(cc);
     if (!root.tabScopes) root.tabScopes = {};
     if (!Array.isArray(root.portableNpcLibrary)) root.portableNpcLibrary = [];
     return root;
