@@ -9,6 +9,8 @@ import { buildCompanionMessages } from '../src/modules/companion-protocol.js';
 import { resolveBranchActorSummary } from '../src/core/decisions/decisions.js';
 import { dropXpTrackerSpawns } from '../src/modules/custom-trackers.js';
 import { RULESET_PACKS, normalizeCustomRuleset } from '../src/core/rulesets/rulesets.js';
+import { composePromptZones } from '../src/core/prompt/composer.js';
+import { NO_XP_RULE, isXpFreeStory, stripXpFromChat, stripXpFromStatusLines } from '../src/core/prompt/no-xp.js';
 import { rpgSheetModule } from '../src/modules/rpg-sheet.js';
 
 const NON_RPG = Object.keys(BLUEPRINTS).filter(id => !BLUEPRINTS[id].modules.rpgSheet);
@@ -95,5 +97,48 @@ describe('AI-made XP trackers', () => {
             { name: 'Experiment Log', kind: 'text' },
         ];
         expect(spawn(...list).delta.spawnTrackers).toEqual(list);
+    });
+});
+
+describe('XP in the story footer', () => {
+    it.each(['lite_rp', 'narrative_adventure', 'narrator_companion'])('%s: tells the narrator there is no XP', (id) => {
+        expect(composePromptZones({ config: createDefaultConfig(id) }).staticText).toContain(NO_XP_RULE);
+    });
+
+    it('stays out of games that use levels: RPG, scripts, MVU or the player\'s own XP tracker', () => {
+        expect(composePromptZones({ config: createDefaultConfig('full_rpg') }).staticText).not.toContain(NO_XP_RULE);
+        expect(isXpFreeStory(createDefaultConfig('scripted_game'))).toBe(false);
+        const mvu = createDefaultConfig('narrative_adventure');
+        mvu.scripts.mvuCoexistence = true;
+        expect(isXpFreeStory(mvu)).toBe(false);
+        const own = createDefaultConfig('narrative_adventure');
+        own.customTrackers.schemas = [{ id: 'xp', name: 'XP', fields: [{ id: 'v', label: 'Value', type: 'number' }] }];
+        expect(isXpFreeStory(own)).toBe(false);
+    });
+
+    it.each([
+        ['Day 2, 9 PM | Docks | Level 3 | XP: 120/300', 'Day 2, 9 PM | Docks'],
+        ['[Time: 9 PM | Location: Docks | XP: 120/300]', '[Time: 9 PM | Location: Docks]'],
+        ['<small>📍 Docks • ⭐ Lv. 3 (120/300 XP) • 🕘 9 PM</small>', '<small>📍 Docks • 🕘 9 PM</small>'],
+        ['**Time:** 9 PM | **XP:** 1,250 | **Location:** Docks', '**Time:** 9 PM | **Location:** Docks'],
+        ['XP: 40 | Location: Docks', 'Location: Docks'],
+        ['Location: Docks\n**Level:** 3\n- XP: 120/300\nTime: 9 PM', 'Location: Docks\nTime: 9 PM'],
+        ['Level 2 | +20 XP', ''],
+    ])('cleans %j', (from, to) => expect(stripXpFromStatusLines(from)).toBe(to));
+
+    it.each([
+        'She had ten years of experience and 3 knives.',
+        'They took the lift to level 3.',
+        'Location: Level 3 Parking | Time: 9 PM',
+        'Alarm Level: 3 | Time: 9 PM',
+        'Time: 9 PM | Location: Docks',
+    ])('leaves %j alone', (s) => expect(stripXpFromStatusLines(s)).toBe(s));
+
+    it('changes only narrator messages, without editing the originals', () => {
+        const chat = [{ is_user: true, mes: 'XP: 5' }, { is_user: false, mes: 'Hi.\nDocks | XP: 5' }];
+        const out = stripXpFromChat(chat);
+        expect(out[0]).toBe(chat[0]);
+        expect(out[1].mes).toBe('Hi.\nDocks');
+        expect(chat[1].mes).toContain('XP: 5');
     });
 });

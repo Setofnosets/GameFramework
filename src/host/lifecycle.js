@@ -34,6 +34,7 @@ import { buildCompilerGrounding } from './class-grounding.js';
 import { shouldAutoTriggerClerk } from '../modules/clerk-protocol.js';
 import { createStateStore } from '../core/store/store.js';
 import { composePromptZones } from '../core/prompt/composer.js';
+import { isXpFreeStory, stripXpFromChat } from '../core/prompt/no-xp.js';
 import { stripOldCyoaFromChat } from '../core/prompt/cyoa.js';
 
 import { worldModule } from '../modules/world.js';
@@ -1077,6 +1078,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                     chat[i] = cleaned[i];
                 }
             }
+        }
+
+        // 4. Drop XP / level from old status footers in the outgoing copy, so the narrator stops repeating them
+        if (Array.isArray(chat) && isXpFreeStory(config, store.getAllState())) {
+            stripXpFromChat(chat).forEach((m, i) => { if (m !== chat[i]) chat[i] = m; });
         }
     }
 

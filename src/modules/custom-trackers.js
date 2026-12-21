@@ -260,7 +260,7 @@ const XP_NAME = /^(?:(?:total|current|character|player|hero|pc|party)\s+)?(?:xp|
 const LEVEL_NAME = /^(?:(?:current|character|player|hero|pc|class|party)\s+)?level(?:\s*-?\s*up)?(?:\s+(?:progress|progression|tracker))?$/i;
 
 /** True for "XP", "Character Level", "Level & XP"... but not "Alarm Level" or "Threat Level". */
-function isXpOrLevelName(name) {
+export function isXpOrLevelName(name) {
     const parts = String(name || '').replace(/_/g, ' ').split(/\s*(?:&|\/|\+|,|\band\b)\s*/i).map(s => s.trim()).filter(Boolean);
     return parts.length > 0 && parts.every(p => XP_NAME.test(p) || LEVEL_NAME.test(p));
 }
