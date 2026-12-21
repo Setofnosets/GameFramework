@@ -6,7 +6,7 @@
  */
 
 import { deepClone } from '../store/json-patch.js';
-import { normalizeSkillEntry, slugifySkill } from '../rulesets/skill-registry.js';
+import { normalizeSkillEntry, slugifySkill, normalizeFormDuration } from '../rulesets/skill-registry.js';
 
 /** The placeholder loadout older sheets were created with; it is not a real class grant. */
 export const LEGACY_PLACEHOLDER_SKILL_IDS = ['power_strike', 'frost_cone', 'mend_wounds'];
@@ -290,6 +290,7 @@ export function collectSubjectForms(subject = {}, registryForms = {}) {
             id,
             name: card?.name || name || id,
             replaceSkills: full,
+            duration: normalizeFormDuration(card?.duration),
             skills: card?.skills || [],
             ...(full && compiled ? { stats: { ac: card.ac, attackBonus: card.attackBonus, damage: card.damage, speed: card.speed } } : {}),
         });
@@ -335,6 +336,7 @@ export function buildCombatUnitFromSheet(sheetUnit = {}, {
         formLoadouts[form.id] = {
             name: String(form.name || form.id),
             replaceSkills: Boolean(form.replaceSkills),
+            duration: normalizeFormDuration(form.duration),
             skillIds: lo.skillIds,
             passives: lo.passives,
             abilityUses: lo.abilityUses,

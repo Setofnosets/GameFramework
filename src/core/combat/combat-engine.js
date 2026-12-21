@@ -232,7 +232,11 @@ export function createEncounter({
     }
 
     for (const u of board.units) {
-        if (u.activeFormId && u.formLoadouts?.[u.activeFormId]) applyFormLoadout(board, u, u.activeFormId, { silent: true });
+        if (u.activeFormId && u.formLoadouts?.[u.activeFormId]) {
+            applyFormLoadout(board, u, u.activeFormId, { silent: true });
+            u.persistentFormId = u.activeFormId;
+        }
+        u.startFormId = u.activeFormId || null;
         u.budget = freshBudget(u);
     }
     if (board.enforceTurns) startFirstTurns(board);
@@ -1181,6 +1185,17 @@ function tickUnitUpkeep(board, u, getRng) {
     }
     u.statuses = nextStatuses;
 
+    if (u.activeFormId && u.formRoundsLeft != null) {
+        u.formRoundsLeft -= 1;
+        if (u.formRoundsLeft <= 0) {
+            const name = u.formLoadouts?.[u.activeFormId]?.name || 'their form';
+            const back = u.persistentFormId && u.persistentFormId !== u.activeFormId && u.formLoadouts?.[u.persistentFormId] ? u.persistentFormId : null;
+            applyFormLoadout(board, u, back, { silent: true });
+            if (back) u.persistentFormId = back;
+            board.log.push(`${u.name}'s ${name} wore off.`);
+        }
+    }
+
     if (u._activeForm && u._activeForm.roundsLeft != null) {
         u._activeForm.roundsLeft -= 1;
         if (u._activeForm.roundsLeft <= 0 && u._priorForm) {
@@ -1365,10 +1380,12 @@ function applyFormLoadout(board, u, formId, { silent = false } = {}) {
         Object.assign(u, u._formBaseStats);
         delete u._formBaseStats;
     }
+    u.formRoundsLeft = null;
     if (!formId) {
         u.skillIds = [...base.skillIds];
         u.passives = [...base.passives];
         u.activeFormId = null;
+        if (!silent) u.persistentFormId = null;
         if (!silent) board.log.push(`${u.name} returned to their normal form${prevName ? ` from ${prevName}` : ''}.`);
         return;
     }
@@ -1388,7 +1405,14 @@ function applyFormLoadout(board, u, formId, { silent = false } = {}) {
         if (lo.stats.speed != null) u.move = Math.max(1, Number(lo.stats.speed));
     }
     u.activeFormId = formId;
-    if (!silent) board.log.push(`${u.name} shifted into ${lo.name} (${lo.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}).`);
+    const mode = lo.duration?.mode || 'toggle';
+    if (mode === 'rounds') u.formRoundsLeft = Math.max(1, Number(lo.duration.rounds) || 3);
+    // Only at-will forms carry over after the fight; combat / timed forms end with it.
+    if (mode === 'toggle') u.persistentFormId = formId;
+    if (!silent) {
+        const lasts = mode === 'rounds' ? `, ${u.formRoundsLeft} rounds` : mode === 'combat' ? ', until the fight ends' : '';
+        board.log.push(`${u.name} shifted into ${lo.name} (${lo.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}${lasts}).`);
+    }
 }
 
 export function finalizeEncounter(board, outcomeOverride = null) {
@@ -1437,6 +1461,9 @@ export function finalizeEncounter(board, outcomeOverride = null) {
                 defeated: u.defeated,
                 fled: Boolean(u.fled),
                 activeFormId: u.activeFormId || null,
+                startFormId: u.startFormId || null,
+                persistentFormId: u.persistentFormId || null,
+                persistentFormName: u.persistentFormId ? (u.formLoadouts?.[u.persistentFormId]?.name || u.persistentFormId) : null,
             };
         }),
         narratorSummary: summary,
@@ -1489,7 +1516,7 @@ export function applyTransform(prevBoard, unitId, form) {
         id: form.id || form.name,
         name: form.name || 'Form',
         replaceSkills: Boolean(form.replaceSkills),
-        roundsLeft: form.duration?.permanent ? null : (form.duration?.rounds ?? 3),
+        roundsLeft: (form.duration?.mode === 'rounds' || (!form.duration?.mode && !form.duration?.permanent)) ? Number(form.duration?.rounds ?? 3) : null,
     };
     board.log = board.log || [];
     board.log.push(`${u.name} shifted into ${u._activeForm.name} (${form.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}).`);

@@ -795,6 +795,26 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 summary: `Combat used ${consumed.map(it => `${it.used}x ${it.name}`).join(', ')}`,
             });
         }
+        // At-will forms entered or left during the fight carry over; combat and timed forms end with it.
+        const csNow = getConfig().modules?.classSystem ? store.getState('classSystem')?.state : null;
+        if (csNow && getConfig().classSystem?.transformationsEnabled) {
+            const rpgNow = store.getState('rpgSheet');
+            for (const u of outcome.unitsFinal || []) {
+                if ((u.persistentFormId || null) === (u.startFormId || null)) continue;
+                let target = {};
+                if (u.id !== 'pc') {
+                    const member = rpgNow?.party?.[u.id];
+                    const key = Object.keys(csNow.companions || {}).find(k =>
+                        String(csNow.companions[k]?.name || '').toLowerCase().trim() === String(member?.name || u.name).toLowerCase().trim());
+                    if (!key) continue;
+                    target = { targetCompanionId: key };
+                }
+                store.recordUserEdit('classSystem', {
+                    delta: { ...target, raceAction: u.persistentFormId ? { type: 'activateForm', formName: u.persistentFormName } : { type: 'clearForm' } },
+                    summary: u.persistentFormId ? `${u.name} stays in ${u.persistentFormName} after combat` : `${u.name} left their form in combat`,
+                });
+            }
+        }
         if (getConfig().modules?.classSystem) {
             store.recordUserEdit('classSystem', {
                 delta: {

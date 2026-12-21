@@ -7,9 +7,11 @@ import {
     getPendingAiUnitIds,
     runPendingAiTurns,
     chooseLocalAiAction,
+    finalizeEncounter,
 } from '../src/core/combat/combat-engine.js';
+import { validateCompiledFormCard } from '../src/core/class-system/races.js';
 import { buildCombatUnitFromSheet, collectSubjectForms } from '../src/core/combat/unit-builder.js';
-import { STARTER_SKILLS } from '../src/core/rulesets/skill-registry.js';
+import { STARTER_SKILLS, normalizeFormDuration } from '../src/core/rulesets/skill-registry.js';
 import { skillsModule } from '../src/modules/skills-module.js';
 
 const hero = (extra = {}) => ({ id: 'pc', name: 'Hero', side: 'ally', hp: 30, maxHp: 30, ac: 14, atkBonus: 5, damage: '1d8+3', move: 5, x: 1, y: 1, ...extra });
@@ -203,5 +205,58 @@ describe('transformations', () => {
         const reg = skillsModule.apply(skillsModule.empty(), { upsertForm: regForms.wolf }).state;
         expect(reg.forms.wolf).toBeTruthy();
         expect(reg.skills.savage_bite.owners).toEqual([expect.objectContaining({ type: 'form', name: 'Wolf' })]);
+    });
+});
+
+describe('transformation durations', () => {
+    const forms = [
+        { id: 'wolf', name: 'Wolf', replaceSkills: false, duration: { mode: 'toggle' }, skills: [{ name: 'Savage Bite', effect: 'Melee: 2d8 damage.' }] },
+        { id: 'rage', name: 'Battle Rage', replaceSkills: false, duration: { mode: 'combat' }, skills: [{ name: 'Reckless Swing', effect: 'Melee: 2d10 damage.' }] },
+        { id: 'potion', name: 'Giant Form', replaceSkills: false, duration: { mode: 'rounds', rounds: 2 }, skills: [{ name: 'Stomp', effect: 'Melee: 3d6 damage.' }] },
+    ];
+    const start = (activeFormId = null) => {
+        const built = buildCombatUnitFromSheet({ name: 'Kael' }, { id: 'pc', registry: STARTER_SKILLS, forms, activeFormId });
+        return phased([{ ...built.unit, x: 1, y: 1 }, orc()], { skills: { ...STARTER_SKILLS, ...built.skills } });
+    };
+    const nextRound = (b) => endTurn(endPlayerPhase(b).board, 'orc').board;
+
+    it('timed forms wear off after their rounds', () => {
+        let b = executeAction(start(), { actorId: 'pc', type: 'transform', formId: 'potion' }).board;
+        expect(b.units[0].formRoundsLeft).toBe(2);
+        b = nextRound(b);
+        expect(b.units[0].activeFormId).toBe('potion');
+        b = nextRound(b);
+        expect(b.units[0].activeFormId).toBe(null);
+        expect(b.log.some(l => /Giant Form wore off/.test(l))).toBe(true);
+    });
+
+    it('only at-will forms carry over after combat', () => {
+        let b = executeAction(start(), { actorId: 'pc', type: 'transform', formId: 'rage' }).board;
+        let out = finalizeEncounter(b, 'victory').unitsFinal[0];
+        expect(out).toMatchObject({ activeFormId: 'rage', persistentFormId: null, startFormId: null });
+
+        b = executeAction(start(), { actorId: 'pc', type: 'transform', formId: 'wolf' }).board;
+        out = finalizeEncounter(b, 'victory').unitsFinal[0];
+        expect(out).toMatchObject({ persistentFormId: 'wolf', persistentFormName: 'Wolf' });
+
+        b = executeAction(start('wolf'), { actorId: 'pc', type: 'revert_form' }).board;
+        out = finalizeEncounter(b, 'victory').unitsFinal[0];
+        expect(out).toMatchObject({ startFormId: 'wolf', persistentFormId: null });
+    });
+
+    it('a timed form entered from an at-will form falls back to it when it wears off', () => {
+        let b = executeAction(start('wolf'), { actorId: 'pc', type: 'transform', formId: 'potion' }).board;
+        b = nextRound(nextRound(b));
+        expect(b.units[0].activeFormId).toBe('wolf');
+    });
+
+    it('form durations are normalized, old forms default to at will, and compiled cards keep the mode', () => {
+        expect(normalizeFormDuration(undefined)).toMatchObject({ mode: 'toggle' });
+        expect(normalizeFormDuration({ rounds: 3, permanent: false })).toMatchObject({ mode: 'toggle' });
+        expect(normalizeFormDuration({ mode: 'rounds', rounds: 4 })).toMatchObject({ mode: 'rounds', rounds: 4 });
+        const v = validateCompiledFormCard({ name: 'Rage', brief: 'Fury.', duration: 'lasts for the battle', skills: [{ name: 'Roar' }] });
+        expect(v.form.duration.mode).toBe('combat');
+        const t = validateCompiledFormCard({ name: 'Elixir', brief: 'x', duration: { mode: 'rounds', rounds: 5 }, skills: [{ name: 'Grow' }] });
+        expect(t.form.duration).toMatchObject({ mode: 'rounds', rounds: 5 });
     });
 });
