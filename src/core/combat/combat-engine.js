@@ -273,7 +273,7 @@ function hasBehavior(unit, behaviorName) {
     });
 }
 
-function getEffectiveAc(board, unit) {
+export function getEffectiveAc(board, unit) {
     let ac = unit.ac;
     if (board.grid) {
         const t = TERRAIN_MODIFIERS[getTerrainAt(board.grid, unit.x, unit.y)];

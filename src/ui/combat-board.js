@@ -35,13 +35,20 @@ import {
 } from '../core/combat/lewd-combat.js';
 import { tipAttr } from './tooltip.js';
 import { isBonusActionSkill } from '../core/combat/turns.js';
+import {
+    esc,
+    barHtml,
+    hpTier,
+    statusChipsHtml,
+    tokenHtml,
+    unitCardHtml,
+    turnRailHtml,
+    computeTargetHighlights,
+    skillReachRange,
+    hpDeltas,
+} from './combat-board-view.js';
 
-function esc(s) {
-    return String(s ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-}
+const FLOATER_MS = 1600;
 
 export function createCombatBoardController(runtime, { renderLewdOverlay = null } = {}) {
     let overlayEl = null;
@@ -52,6 +59,10 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
     let aiBusy = false;
     let lastError = '';
     let lastAutoRunBoard = null;
+    let inspectId = null;
+    let lastSeenBoard = null;
+    let floaters = new Map();
+    let floatersAt = 0;
 
     function closeOverlay() {
         if (overlayEl) {
@@ -119,12 +130,32 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             targetCell: hoveredCell || (previewTarget ? { x: previewTarget.x, y: previewTarget.y } : { x: pc.x, y: pc.y }),
         });
 
+        // Damage/heal floaters: diff against the last board we drew, keep them briefly across re-renders.
+        if (board !== lastSeenBoard) {
+            const d = hpDeltas(lastSeenBoard, board);
+            if (d.size) {
+                floaters = d;
+                floatersAt = Date.now();
+                setTimeout(() => { if (overlayEl) render(); }, FLOATER_MS + 50);
+            }
+            lastSeenBoard = board;
+        }
+        if (floaters.size && Date.now() - floatersAt > FLOATER_MS) floaters = new Map();
+
+        const targets = myTurn ? computeTargetHighlights(board, pc, selectedAction) : new Map();
+        const reach = skillReachRange(board, pc, selectedAction);
+        const activeUnitId = board.turnStyle === 'initiative' ? board.activeUnitId : null;
+        if (inspectId && !board.units.some(u => u.id === inspectId)) inspectId = null;
+        const inspectUnit = board.units.find(u => u.id === inspectId)
+            || (hoverUnit && hoverUnit.id !== pc.id ? hoverUnit : null);
+
         const aoeSet = new Set((prevObj.affectedCells || []).map(c => `${c.x},${c.y}`));
         const moveSet = selectedAction.type === 'move' && board.mode === 'tactical'
             ? new Set(getReachableCells(board, pc).map(c => `${c.x},${c.y}`))
             : new Set();
-        const atkSet = (selectedAction.type === 'multiattack' || selectedAction.type === 'attack') && board.mode === 'tactical'
-            ? new Set(getTargetableCells(board, pc, pc.range).map(c => `${c.x},${c.y}`))
+        const atkRange = (selectedAction.type === 'multiattack' || selectedAction.type === 'attack') ? pc.range : reach;
+        const atkSet = atkRange && board.mode === 'tactical' && myTurn
+            ? new Set(getTargetableCells(board, pc, atkRange).map(c => `${c.x},${c.y}`))
             : new Set();
         const skills = (pc.skillIds || []).map(id => board.skills?.[id]).filter(Boolean);
         const consumables = (pc.items || []).filter(it => it && it.qty > 0);
@@ -136,22 +167,33 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             </div>`
             : '';
 
-        const initStrip = board.turnStyle === 'initiative' && board.initiativeOrder?.length
-            ? `<div class="gf-chips gf-init-strip" style="margin-bottom:6px;">
-                ${board.initiativeOrder.map(o => {
-                    const u = board.units.find(x => x.id === o.unitId);
-                    if (!u || u.defeated) return '';
-                    const active = board.activeUnitId === u.id ? 'gf-btn-primary' : '';
-                    return `<span class="gf-chip ${active} gf-side-${esc(u.side)}" title="Initiative ${o.roll}">${esc(u.name)} (${o.roll})</span>`;
-                }).join('')}
-            </div>`
-            : '';
+        const initStrip = board.phase === 'deployment' ? '' : turnRailHtml(board, { selectedId: pc.id, inspectId });
 
         const telegraphBanner = board.bossTelegraph
             ? `<div class="gf-card gf-telegraph-banner" style="border-color:var(--gf-danger);margin-bottom:6px;">
                 <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Boss Telegraph:</strong> ${esc(board.bossTelegraph.warning || board.bossTelegraph.name)}
             </div>`
             : '';
+
+        const tradCardClasses = (u) => [
+            u.id === pc.id ? 'gf-btn-primary' : '',
+            u.defeated ? 'gf-diff-disabled' : '',
+            u.id === activeUnitId ? 'gf-token-active' : '',
+            targets.has(u.id) ? (targets.get(u.id).legal ? 'gf-token-legal' : 'gf-token-illegal') : '',
+        ].filter(Boolean).join(' ');
+        const tradTip = (u) => {
+            const t = targets.get(u.id);
+            return t ? (t.legal ? `Legal target${t.hitPct != null ? ` · ${t.hitPct}% to hit` : ''}` : `Can't target: ${t.reason}`) : u.name;
+        };
+        const tradCardBody = (u) => {
+            const t = targets.get(u.id);
+            const f = floaters.get(u.id);
+            return `<div class="gf-unit-card-head"><strong>${esc(u.name)}</strong>${u.defeated ? '<span class="gf-badge gf-badge-warn">Down</span>' : ''}${t?.legal && t.hitPct != null ? `<span class="gf-tok-hit">${t.hitPct}%</span>` : ''}${f ? `<span class="gf-floater ${f > 0 ? 'gf-floater-heal' : 'gf-floater-dmg'}">${f > 0 ? '+' : ''}${f}</span>` : ''}</div>
+                <div class="gf-kv"><span>HP</span><span>${Math.max(0, u.hp)}/${u.maxHp}</span></div>
+                ${barHtml(u.hp, u.maxHp, 'hp', { tier: hpTier(u) })}
+                ${u.maxWillpower ? `<div class="gf-kv"><span>Willpower</span><span>${u.willpower}/${u.maxWillpower}</span></div>${barHtml(u.willpower, u.maxWillpower, 'wp')}` : ''}
+                ${statusChipsHtml(u)}`;
+        };
 
         let gridHtml = '';
         if (board.mode === 'tactical' && board.grid) {
@@ -175,7 +217,12 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     ].filter(Boolean).join(' ');
                     rows.push(`
                         <div class="${classes}" data-x="${x}" data-y="${y}">
-                            ${u ? `<span class="gf-token gf-side-${u.side} ${u.id === pc.id ? 'gf-token-selected' : ''}" data-unit-id="${u.id}" title="${esc(u.name)} (${u.hp}/${u.maxHp} HP)">${esc(u.name.slice(0, 3))}</span>` : ''}
+                            ${u ? tokenHtml(board, u, {
+                                selected: u.id === pc.id,
+                                active: u.id === activeUnitId,
+                                target: targets.get(u.id) || null,
+                                floater: floaters.get(u.id) || null,
+                            }) : ''}
                         </div>
                     `);
                 }
@@ -187,20 +234,16 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     <div class="gf-trad-col">
                         <div class="gf-section-label">Allies</div>
                         ${board.units.filter(u => u.side === 'ally').map(u => `
-                            <div class="gf-card gf-ally-card ${u.id === pc.id ? 'gf-btn-primary' : ''} ${u.defeated ? 'gf-diff-disabled' : ''}" data-ally-id="${u.id}">
-                                <strong>${esc(u.name)}</strong>
-                                <div class="gf-kv"><span>HP</span><span>${u.hp}/${u.maxHp}</span></div>
-                                <div class="gf-kv"><span>Willpower</span><span>${u.willpower}/${u.maxWillpower}</span></div>
+                            <div class="gf-card gf-ally-card ${tradCardClasses(u)}" data-ally-id="${u.id}" title="${esc(tradTip(u))}">
+                                ${tradCardBody(u)}
                             </div>
                         `).join('')}
                     </div>
                     <div class="gf-trad-col">
                         <div class="gf-section-label">Enemies</div>
                         ${board.units.filter(u => u.side === 'enemy').map(u => `
-                            <div class="gf-card gf-enemy-card ${u.defeated ? 'gf-diff-disabled' : ''}" data-target-id="${u.id}">
-                                <strong>${esc(u.name)}</strong>
-                                <div class="gf-kv"><span>HP</span><span>${u.hp}/${u.maxHp}</span></div>
-                                <div class="gf-kv"><span>Willpower</span><span>${u.willpower}/${u.maxWillpower}</span></div>
+                            <div class="gf-card gf-enemy-card ${tradCardClasses(u)}" data-target-id="${u.id}" title="${esc(tradTip(u))}">
+                                ${tradCardBody(u)}
                             </div>
                         `).join('')}
                     </div>
@@ -277,6 +320,8 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                         </div>
                     </div>
                     <div class="gf-combat-side">
+                        ${unitCardHtml(board, pc, { heading: myTurn ? 'Acting' : 'Selected' })}
+                        ${inspectUnit && inspectUnit.id !== pc.id ? unitCardHtml(board, inspectUnit, { heading: 'Inspecting', pinned: inspectUnit.id === inspectId }) : ''}
                         <div class="gf-section-label">Combat Log</div>
                         <div class="gf-combat-log">${board.log.slice(-14).map(l => `<div>${esc(l)}</div>`).join('')}</div>
                         ${showLedger ? `<div class="gf-section-label">Resource Ledger</div><pre class="gf-pre">${esc(JSON.stringify(board.resourceLedger, null, 2))}</pre>` : ''}
@@ -284,6 +329,25 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                 </div>
             </div>
         `;
+
+        overlayEl.querySelectorAll('[data-inspect-id]').forEach(chip => {
+            chip.addEventListener('click', () => {
+                const id = chip.dataset.inspectId;
+                const u = board.units.find(x => x.id === id);
+                // Picking one of your own idle allies in phased mode makes it the acting unit.
+                if (u && u.side === 'ally' && !u.defeated && !isAiControlled(board, u) && board.turnStyle !== 'initiative') {
+                    selectedAllyId = u.id;
+                    inspectId = null;
+                } else {
+                    inspectId = inspectId === id ? null : id;
+                }
+                render();
+            });
+        });
+        overlayEl.querySelector('.gf-unpin-card')?.addEventListener('click', () => {
+            inspectId = null;
+            render();
+        });
 
         overlayEl.querySelector('.gf-toggle-ledger').addEventListener('click', () => {
             showLedger = !showLedger;
