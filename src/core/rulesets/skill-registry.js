@@ -635,6 +635,34 @@ export function upsertSkillForm(registry, def = {}, { force = false } = {}) {
     return next;
 }
 
+/**
+ * Registers every skill of a transformation form as its own registry entry owned by that form,
+ * so a shapeshifter's form-specific abilities exist (and can be compiled) before the form is used.
+ */
+export function registerFormSkills(registry, form = {}) {
+    let next = registry;
+    const formName = String(form?.name || form?.id || 'Form');
+    for (const sk of form?.skills || []) {
+        const name = typeof sk === 'string' ? sk : sk?.name;
+        if (!name) continue;
+        const obj = typeof sk === 'object' ? sk : {};
+        next = registerSkill(next, {
+            name,
+            type: obj.type && SKILL_TYPES.includes(obj.type) ? obj.type : 'ability',
+            brief: obj.description || obj.brief || '',
+            effectSummary: obj.effect || obj.effectSummary || '',
+            category: obj.category || 'Active',
+            ...(obj.mechanics ? { mechanics: obj.mechanics } : {}),
+            ...(obj.maxUses != null ? { maxUses: obj.maxUses } : {}),
+            source: obj.mechanics ? 'compiler' : 'inferred',
+            status: obj.effect || obj.mechanics ? 'confirmed' : 'inferred',
+            owners: [{ type: 'form', name: formName }],
+            tags: [formName],
+        }, { force: false });
+    }
+    return next;
+}
+
 export function registerSkill(registry, def = {}, { force = false } = {}) {
     const next = deepClone(registry || createEmptyRegistry());
     const name = String(def.name || '').trim();

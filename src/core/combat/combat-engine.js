@@ -25,7 +25,18 @@ import {
     evaluateCombatCondition,
     executeEffectTemplate,
 } from './effect-template.js';
-import { generateProceduralTerrain } from './procedural-terrain.js';
+import { generateProceduralTerrain, getReachableCells } from './procedural-terrain.js';
+import {
+    freshBudget,
+    ensureBudget,
+    getActionSlot,
+    takesTurns,
+    isAiControlled,
+    isUnitsTurn,
+    whyCannotAct,
+} from './turns.js';
+
+export { isAiControlled, isUnitsTurn, describeBudget, takesTurns } from './turns.js';
 
 function nextRng(board) {
     const rng = createSeededRng(board.rngState);
@@ -113,6 +124,13 @@ function normalizeUnit(u, idx, gridSize) {
         skillMeta: deepClone(u.skillMeta || {}),
         items: Array.isArray(u.items) ? deepClone(u.items) : [],
         className: String(u.className || ''),
+        baseSkillIds: Array.isArray(u.baseSkillIds) ? [...u.baseSkillIds] : (Array.isArray(u.skillIds) ? [...u.skillIds] : []),
+        basePassives: Array.isArray(u.basePassives) ? [...u.basePassives] : (Array.isArray(u.passives) ? [...u.passives] : []),
+        formLoadouts: deepClone(u.formLoadouts || {}),
+        activeFormId: u.activeFormId || null,
+        fled: false,
+        turnDone: false,
+        budget: null,
         statuses: Array.isArray(u.statuses) ? deepClone(u.statuses) : [],
         level: Number(u.level ?? 1),
         init: Number(u.init ?? u.initiative ?? 0),
@@ -140,6 +158,7 @@ export function createEncounter({
     forms = {},
     engagementState = 'ACTIVE',
     turnStyle = 'phased',
+    enforceTurns = true,
 } = {}) {
     const size = Math.min(20, Math.max(6, Number(gridSize) || 10));
     const normUnits = units.map((u, i) => normalizeUnit(u, i, size));
@@ -193,6 +212,8 @@ export function createEncounter({
         forms: deepClone(forms || {}),
         resourceLedger,
         observerAutoControlAllies: false,
+        enforceTurns: Boolean(enforceTurns),
+        activeSide: 'ally',
         classSkillUses: 0,
         log: [`Encounter started (${mode}, Round 1).`],
         finished: false,
@@ -209,6 +230,12 @@ export function createEncounter({
         board.initiativeOrder = rolled;
         board.activeUnitId = rolled[0]?.unitId || null;
     }
+
+    for (const u of board.units) {
+        if (u.activeFormId && u.formLoadouts?.[u.activeFormId]) applyFormLoadout(board, u, u.activeFormId, { silent: true });
+        u.budget = freshBudget(u);
+    }
+    if (board.enforceTurns) startFirstTurns(board);
 
     return board;
 }
@@ -427,6 +454,7 @@ function recordSkillUse(board, actor, skill, skillId) {
 }
 
 function checkEncounterEnd(board) {
+    if (board.finished) return;
     const alliesAlive = board.units.some(u => u.side === 'ally' && !u.defeated && !u.observing);
     const soloObserver = board.units.some(u => u.side === 'ally' && !u.defeated && u.observing);
     const enemiesAlive = board.units.some(u => u.side === 'enemy' && !u.defeated);
@@ -436,8 +464,9 @@ function checkEncounterEnd(board) {
         board.log.push('Victory! All enemies resolved.');
     } else if (!alliesAlive && !soloObserver) {
         board.finished = true;
-        board.outcome = 'defeat';
-        board.log.push('Defeat! All allies incapacitated.');
+        const anyFled = board.units.some(u => u.side === 'ally' && u.fled);
+        board.outcome = anyFled ? 'fled' : 'defeat';
+        board.log.push(anyFled ? 'Retreat! The party escaped the fight.' : 'Defeat! All allies incapacitated.');
     }
 }
 
@@ -486,6 +515,30 @@ export function switchSidesEncounter(prevBoard, unitId = 'pc') {
     board.outcome = 'defected';
     board.log.push(`[DEFECTION] ${u?.name || 'PC'} switched sides! Combat ended.`);
     return { board, ok: true };
+}
+
+/** 'hostile' | 'friendly' | 'self' — who a skill may be aimed at. */
+export function getSkillTargetRole(skill) {
+    const m = skill?.mechanics || {};
+    if (m.target === 'self') return 'self';
+    if (skill?.heal || m.kind === 'heal' || m.kind === 'buff' || m.target === 'ally') {
+        return skill?.damage || skill?.willpowerDamage ? 'hostile' : 'friendly';
+    }
+    if (skill?.damage || skill?.willpowerDamage || skill?.save || m.kind === 'attack') return 'hostile';
+    if (m.utility || m.kind === 'special') return m.target === 'enemy' && (m.effectTemplate || []).length ? 'hostile' : 'self';
+    return 'hostile';
+}
+
+export function getSkillRange(skill, actor) {
+    const r = skill?.mechanics?.range ?? skill?.range;
+    return Math.max(1, Number(r ?? actor?.range ?? 1));
+}
+
+/** Damage skills without a saving throw hit through an attack roll against AC. */
+function usesAttackRoll(skill) {
+    if (!skill?.damage && !skill?.willpowerDamage) return false;
+    if (skill.save) return false;
+    return !skill.check || skill.check.type === 'attack' || skill.check.type === 'none';
 }
 
 /**
@@ -561,28 +614,54 @@ export function previewAction(board, actorId, action = {}) {
         if (cost.uses && cost.uses.cur <= 0) return { legal: false, reason: `${skill.name} has no uses left` };
 
         const origin = { x: actor.x, y: actor.y };
-        const targetCell = action.targetCell || (() => {
-            const t = board.units.find(u => u.id === action.targetId);
-            return t ? { x: t.x, y: t.y } : origin;
-        })();
+        const role = getSkillTargetRole(skill);
+        const range = getSkillRange(skill, actor);
+        const explicitTarget = action.targetId ? board.units.find(u => u.id === action.targetId && !u.defeated) : null;
+        const targetCell = action.targetCell || (explicitTarget ? { x: explicitTarget.x, y: explicitTarget.y } : origin);
 
         let affectedCells = [];
         let affectedUnits = [];
         if (board.mode === 'tactical' && skill.area) {
+            const shape = skill.area.shape;
+            const selfCentered = skill.area.origin === 'self' || role === 'self';
+            if (!selfCentered && shape !== 'cone' && shape !== 'line' && chebyshevDistance(origin, targetCell) > range) {
+                return { legal: false, reason: `Out of range (${chebyshevDistance(origin, targetCell)} > ${range})` };
+            }
             affectedCells = getAoeCells({
-                shape: skill.area.shape,
+                shape,
                 origin,
-                target: targetCell,
+                target: selfCentered ? origin : targetCell,
                 radius: skill.area.radius,
                 length: skill.area.length,
                 width: skill.area.width,
                 grid: board.grid,
             });
             const cellSet = new Set(affectedCells.map(c => `${c.x},${c.y}`));
-            affectedUnits = board.units.filter(u => !u.defeated && u.id !== actor.id && cellSet.has(`${u.x},${u.y}`));
+            const friendlyFire = Boolean(skill.area.friendlyFire);
+            affectedUnits = board.units.filter(u => !u.defeated && cellSet.has(`${u.x},${u.y}`) && (
+                role === 'hostile'
+                    ? (u.id !== actor.id && (friendlyFire || u.side !== actor.side))
+                    : u.side === actor.side
+            ));
+            if (role !== 'hostile' && !affectedUnits.some(u => u.id === actor.id) && selfCentered) affectedUnits.unshift(actor);
         } else {
-            const t = board.units.find(u => u.id === action.targetId && !u.defeated);
-            if (t) affectedUnits = [t];
+            let t = role === 'self' ? actor : explicitTarget;
+            if (!t && role === 'friendly') t = actor;
+            if (!t) return { legal: false, reason: 'Choose a target' };
+            if (role === 'hostile' && t.side === actor.side && t.id !== actor.id && !hasBehavior(actor, 'confused')) {
+                return { legal: false, reason: `${skill.name} targets enemies` };
+            }
+            if (role === 'hostile' && t.id === actor.id) return { legal: false, reason: `${skill.name} targets enemies` };
+            if (role === 'friendly' && t.side !== actor.side) return { legal: false, reason: `${skill.name} targets allies` };
+            if (board.mode === 'tactical' && t.id !== actor.id) {
+                const dist = chebyshevDistance(actor, t);
+                if (dist > range) return { legal: false, reason: `Out of range (${dist} > ${range})` };
+                if (!hasLineOfSight(board.grid, actor, t)) return { legal: false, reason: 'No line of sight' };
+            }
+            affectedUnits = [t];
+        }
+        if (role === 'hostile' && skill.area && board.mode === 'tactical' && !affectedUnits.length) {
+            return { legal: false, reason: 'No targets in the area' };
         }
 
         const dmg = skill.damage ? estimateFormulaStats(skill.damage) : { min: 0, avg: 0, max: 0 };
@@ -597,9 +676,19 @@ export function previewAction(board, actorId, action = {}) {
             saveFailPct = Math.round((failRolls / 20) * 100);
         }
 
+        let skillHitPct = null;
+        if (usesAttackRoll(skill) && affectedUnits[0]) {
+            const effAc = getEffectiveAc(board, affectedUnits[0]);
+            const atk = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor) + Number(skill.atkBonus || skill.mechanics?.attackBonus || 0);
+            const needed = Math.max(2, Math.min(20, effAc - atk));
+            skillHitPct = Math.round(((21 - needed) / 20) * 100);
+        }
+
         return {
             legal: true,
             skillName: skill.name,
+            hitPct: skillHitPct ?? undefined,
+            targetRole: role,
             saveDc: skill.save ? (skill.save.dc || actor.spellDc) : null,
             saveAbility: skill.save?.ability || null,
             saveFailPct,
@@ -620,16 +709,45 @@ export function previewAction(board, actorId, action = {}) {
 /**
  * Executes a deterministic combat action (Move, Attack, Multiattack/APR, Save-DC Skill/Spell, Defend, End Turn).
  */
+/**
+ * Executes one action for the acting unit, enforcing whose turn it is and the unit's
+ * per-turn budget (movement cells, one action, one bonus action) unless the board
+ * was created with `enforceTurns: false` (sandbox / legacy math tests).
+ */
 export function executeAction(prevBoard, action = {}) {
+    if (prevBoard?.enforceTurns === false) return executeActionUnchecked(prevBoard, action);
+    const actorPrev = prevBoard?.units?.find(u => u.id === action.actorId);
+    const skill = (action.type === 'skill' || action.type === 'spell') ? prevBoard?.skills?.[action.skillId] : null;
+    const slot = getActionSlot(action, skill);
+    if (actorPrev) {
+        const probe = { ...actorPrev, budget: actorPrev.budget ? { ...actorPrev.budget } : freshBudget(actorPrev) };
+        const reason = whyCannotAct(prevBoard, probe, slot);
+        if (reason) return { board: prevBoard, ok: false, reason };
+    }
+    if (action.type === 'wait') return endTurn(prevBoard, action.actorId);
+
+    const res = executeActionUnchecked(prevBoard, action);
+    if (!res.ok) return res;
+    const actor = res.board.units.find(u => u.id === action.actorId);
+    if (actor) {
+        const budget = ensureBudget(actor);
+        if (slot === 'move') budget.move = Math.max(0, budget.move - Number(res.moveCost || 0));
+        else if (slot === 'action') budget.action = false;
+        else if (slot === 'bonus') budget.bonus = false;
+        if (action.type === 'dash') budget.move += Math.max(0, Number(actor.move || 0));
+        if (action.type === 'flee' || actor.fled || actor.defeated) actor.turnDone = true;
+    }
+    if (action.type === 'flee' && !res.board.finished) return { ...endTurn(res.board, action.actorId), ok: true };
+    return res;
+}
+
+function executeActionUnchecked(prevBoard, action = {}) {
     const board = deepClone(prevBoard);
     if (board.finished) return { board, ok: false, reason: 'Encounter already finished' };
 
     const actor = board.units.find(u => u.id === action.actorId);
     if (!actor || actor.defeated) return { board, ok: false, reason: 'Invalid actor' };
     if (hasBehavior(actor, 'stunned')) {
-        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
-            board.classSkillUses = (board.classSkillUses || 0) + 1;
-        }
         actor.actedThisRound = true;
         board.log.push(`${actor.name} is stunned and cannot act!`);
         return { board, ok: false, reason: `${actor.name} is stunned` };
@@ -639,12 +757,36 @@ export function executeAction(prevBoard, action = {}) {
 
     if (action.type === 'move' && board.mode === 'tactical') {
         const blocked = new Set(board.units.filter(u => !u.defeated && u.id !== actor.id).map(u => `${u.x},${u.y}`));
-        const pathRes = findPath(board.grid, { x: actor.x, y: actor.y }, action.targetCell, actor.move, blocked);
-        if (!pathRes) return { board, ok: false, reason: 'Destination unreachable' };
+        const maxMove = board.enforceTurns === false ? actor.move : (actor.budget?.move ?? actor.move);
+        if (!action.targetCell) return { board, ok: false, reason: 'No destination' };
+        const pathRes = findPath(board.grid, { x: actor.x, y: actor.y }, action.targetCell, maxMove, blocked);
+        if (!pathRes || blocked.has(`${action.targetCell.x},${action.targetCell.y}`)) return { board, ok: false, reason: 'Destination unreachable' };
         actor.x = action.targetCell.x;
         actor.y = action.targetCell.y;
         actor.movedThisRound = true;
         board.log.push(`${actor.name} moved to (${actor.x}, ${actor.y}).`);
+        return { board, ok: true, moveCost: pathRes.cost };
+    }
+
+    if (action.type === 'dash') {
+        board.log.push(`${actor.name} dashes, doubling their movement this turn.`);
+        return { board, ok: true };
+    }
+
+    if (action.type === 'flee') {
+        actor.fled = true;
+        actor.defeated = true;
+        actor.brokenReason = 'fled';
+        board.log.push(`${actor.name} fled the battle.`);
+        checkEncounterEnd(board);
+        return { board, ok: true };
+    }
+
+    if (action.type === 'transform' || action.type === 'revert_form') {
+        const formId = action.type === 'revert_form' ? null : action.formId;
+        if (formId && !actor.formLoadouts?.[formId]) return { board, ok: false, reason: 'Unknown form' };
+        if ((formId || null) === (actor.activeFormId || null)) return { board, ok: false, reason: formId ? 'Already in that form' : 'Not transformed' };
+        applyFormLoadout(board, actor, formId);
         return { board, ok: true };
     }
 
@@ -696,9 +838,6 @@ export function executeAction(prevBoard, action = {}) {
                 board.log.push(`${actor.name} strike #${i + 1} (${d20}+${bonus}=${total} vs AC ${effAc}) missed ${target.name}.`);
             }
         }
-        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
-            board.classSkillUses = (board.classSkillUses || 0) + 1;
-        }
         actor.actedThisRound = true;
         checkEncounterEnd(board);
         return { board, ok: true };
@@ -709,6 +848,9 @@ export function executeAction(prevBoard, action = {}) {
         if (!prev.legal) return { board, ok: false, reason: prev.reason };
         const skill = board.skills[action.skillId];
         recordSkillUse(board, actor, skill, action.skillId);
+        if (actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature' || actor.skillMeta?.[action.skillId]?.source === 'class')) {
+            board.classSkillUses = (board.classSkillUses || 0) + 1;
+        }
 
         // Spend slot / ability use and record in Resource Ledger
         const cost = getSkillCost(actor, skill, action.skillId);
@@ -750,9 +892,6 @@ export function executeAction(prevBoard, action = {}) {
             for (const u of board.units) {
                 if (!u.defeated) checkDefeatAndWillpower(board, u, wpOutcome, actor);
             }
-            if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
-            board.classSkillUses = (board.classSkillUses || 0) + 1;
-        }
         actor.actedThisRound = true;
             checkEncounterEnd(board);
             return { board, ok: true };
@@ -787,6 +926,22 @@ export function executeAction(prevBoard, action = {}) {
                 continue;
             }
 
+            let critMult = 1;
+            if (usesAttackRoll(skill)) {
+                const bonus = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor)
+                    + getStatusStatTotals(actor).attackBonus + Number(skill.atkBonus || skill.mechanics?.attackBonus || 0);
+                const effAc = getEffectiveAc(board, t);
+                const d20 = rng.nextInt(1, 20);
+                const hit = d20 === 20 || (d20 !== 1 && d20 + bonus >= effAc);
+                triggerCompiledPassives(board, 'attacked', t, { target: actor }, rng);
+                if (!hit) {
+                    board.log.push(`${actor.name}'s ${skill.name} (${d20}+${bonus}=${d20 + bonus} vs AC ${effAc}) missed ${t.name}.`);
+                    continue;
+                }
+                if (d20 === 20) critMult = 2;
+                board.log.push(`${actor.name}'s ${skill.name} (${d20}+${bonus}=${d20 + bonus} vs AC ${effAc}) ${critMult > 1 ? 'CRIT ' : ''}hit ${t.name}.`);
+            }
+
             let saved = false;
             if (skill.save) {
                 const dc = skill.save.dc || actor.spellDc || 13;
@@ -800,7 +955,9 @@ export function executeAction(prevBoard, action = {}) {
             }
 
             if (skill.damage) {
-                let dmg = Math.max(1, rollFormula(skill.damage, rng).total);
+                let dmg = Math.max(1, rollFormula(skill.damage, rng).total) * critMult;
+                const reduction = getStatusStatTotals(t).damageReduction;
+                if (reduction > 0) dmg = Math.max(0, dmg - reduction);
                 if (saved && skill.save?.halfOnSave) dmg = Math.floor(dmg / 2);
                 else if (saved && !skill.save?.halfOnSave) dmg = 0;
                 if (dmg > 0) {
@@ -825,9 +982,6 @@ export function executeAction(prevBoard, action = {}) {
             checkDefeatAndWillpower(board, t, wpOutcome, actor);
         }
 
-        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
-            board.classSkillUses = (board.classSkillUses || 0) + 1;
-        }
         actor.actedThisRound = true;
         checkEncounterEnd(board);
         return { board, ok: true };
@@ -866,18 +1020,12 @@ export function executeAction(prevBoard, action = {}) {
             itemId: item.id || item.name,
             itemName: item.name || 'Consumable',
         });
-        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
-            board.classSkillUses = (board.classSkillUses || 0) + 1;
-        }
         actor.actedThisRound = true;
         return { board, ok: true };
     }
 
     if (action.type === 'defend') {
         if (!actor.statuses.includes('defending')) actor.statuses.push('defending');
-        if (typeof skill !== 'undefined' && skill && actor.id === 'pc' && (skill.sourceClassId || skill.type === 'class-feature')) {
-            board.classSkillUses = (board.classSkillUses || 0) + 1;
-        }
         actor.actedThisRound = true;
         board.log.push(`${actor.name} took a defensive stance (+2 AC).`);
         return { board, ok: true };
@@ -887,118 +1035,360 @@ export function executeAction(prevBoard, action = {}) {
 }
 
 /**
- * Deterministic Local Enemy AI fallback.
+ * Deterministic local AI: picks the next action for a unit given what is left of its turn.
+ * Call repeatedly (see runAiUnitTurn) until it returns null.
  */
 export function chooseLocalAiAction(board, unitId) {
     const actor = board.units.find(u => u.id === unitId && !u.defeated);
     if (!actor) return null;
     if (hasBehavior(actor, 'stunned')) return null;
-    if (hasBehavior(actor, 'charmed')) return { actorId: actor.id, type: 'defend' };
+    const budget = actor.budget || freshBudget(actor);
+    const enforce = board.enforceTurns !== false;
+    const canAct = !enforce || budget.action;
+    const canMove = board.mode === 'tactical' && board.grid && (!enforce || budget.move > 0);
+    if (hasBehavior(actor, 'charmed')) return canAct ? { actorId: actor.id, type: 'defend' } : null;
 
     const isChaotic = hasBehavior(actor, 'confused') || hasBehavior(actor, 'berserk');
-    const foes = isChaotic
+    const foes = (isChaotic
         ? board.units.filter(u => !u.defeated && !u.observing && u.id !== actor.id)
-        : board.units.filter(u => !u.defeated && !u.observing && u.side !== actor.side);
+        : board.units.filter(u => !u.defeated && !u.observing && u.side !== actor.side))
+        .sort((a, b) => chebyshevDistance(actor, a) - chebyshevDistance(actor, b));
     if (!foes.length) return null;
-
-    foes.sort((a, b) => chebyshevDistance(actor, a) - chebyshevDistance(actor, b));
     const target = foes[0];
 
     if (hasBehavior(actor, 'frightened') && board.mode === 'tactical' && board.grid) {
-        const dx = Math.sign(actor.x - target.x);
-        const dy = Math.sign(actor.y - target.y);
-        const nx = Math.max(0, Math.min(board.grid.width - 1, actor.x + dx));
-        const ny = Math.max(0, Math.min(board.grid.height - 1, actor.y + dy));
-        if (nx !== actor.x || ny !== actor.y) {
-            return { actorId: actor.id, type: 'move', targetCell: { x: nx, y: ny } };
+        if (canMove) {
+            const away = getReachableCells(board, actor)
+                .sort((a, b) => chebyshevDistance(b, target) - chebyshevDistance(a, target))[0];
+            if (away && chebyshevDistance(away, target) > chebyshevDistance(actor, target)) {
+                return { actorId: actor.id, type: 'move', targetCell: { x: away.x, y: away.y } };
+            }
         }
-        return { actorId: actor.id, type: 'defend' };
+        return canAct ? { actorId: actor.id, type: 'defend' } : null;
     }
 
-    if (board.mode === 'tactical' && chebyshevDistance(actor, target) > actor.range) {
-        const dx = Math.sign(target.x - actor.x);
-        const dy = Math.sign(target.y - actor.y);
-        return { actorId: actor.id, type: 'move', targetCell: { x: actor.x + dx, y: actor.y + dy } };
+    if (canAct) {
+        const allies = board.units.filter(u => !u.defeated && u.side === actor.side);
+        const usable = (actor.skillIds || [])
+            .map(id => ({ id, skill: board.skills?.[id] }))
+            .filter(({ skill }) => skill && !skill.mechanics?.passive);
+        // 1. Heal a badly hurt ally.
+        const hurt = allies.filter(u => u.hp < u.maxHp * 0.5).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+        if (hurt) {
+            for (const { id, skill } of usable) {
+                if (!skill.heal || getSkillTargetRole(skill) !== 'friendly') continue;
+                const act = { actorId: actor.id, type: 'skill', skillId: id, targetId: hurt.id, targetCell: { x: hurt.x, y: hurt.y } };
+                if (previewAction(board, actor.id, act).legal) return act;
+            }
+        }
+        // 2. Best damaging skill that is legal right now.
+        let best = null;
+        for (const { id, skill } of usable) {
+            if (getSkillTargetRole(skill) !== 'hostile' || !skill.damage) continue;
+            for (const foe of foes) {
+                const act = { actorId: actor.id, type: 'skill', skillId: id, targetId: foe.id, targetCell: { x: foe.x, y: foe.y } };
+                const pv = previewAction(board, actor.id, act);
+                if (!pv.legal) continue;
+                const score = (pv.avgDmg || 0) * Math.max(1, (pv.affectedUnitIds || []).length) * ((pv.hitPct ?? 100) / 100);
+                if (!best || score > best.score) best = { act, score };
+            }
+        }
+        const basicAvg = estimateFormulaStats(actor.damage).avg * (actor.attacksPerRound || 1);
+        const inReach = foes.find(f => board.mode !== 'tactical'
+            || (chebyshevDistance(actor, f) <= actor.range && hasLineOfSight(board.grid, actor, f)));
+        if (best && (!inReach || best.score >= basicAvg * 0.6)) return best.act;
+        // 3. Basic attack on the nearest foe in reach.
+        if (inReach) {
+            return { actorId: actor.id, type: actor.attacksPerRound > 1 ? 'multiattack' : 'attack', targetId: inReach.id };
+        }
     }
 
-    return {
-        actorId: actor.id,
-        type: actor.attacksPerRound > 1 ? 'multiattack' : 'attack',
-        targetId: target.id,
+    // 4. Close the distance with the movement left.
+    if (canMove) {
+        const reach = getReachableCells(board, actor);
+        const scored = reach
+            .map(c => ({ c, d: chebyshevDistance(c, target), los: hasLineOfSight(board.grid, c, target) }))
+            .sort((a, b) => {
+                const aIn = a.d <= actor.range && a.los ? 0 : 1;
+                const bIn = b.d <= actor.range && b.los ? 0 : 1;
+                return aIn - bIn || a.d - b.d || a.c.cost - b.c.cost;
+            });
+        const pick = scored[0];
+        if (pick && pick.d < chebyshevDistance(actor, target)) {
+            return { actorId: actor.id, type: 'move', targetCell: { x: pick.c.x, y: pick.c.y } };
+        }
+    }
+
+    if (canAct && enforce) return { actorId: actor.id, type: 'defend' };
+    return null;
+}
+
+/**
+ * Plays out one AI unit's whole turn with the local AI (optionally asking `pick` first for each step),
+ * then ends that unit's turn. `pick(board, unitId)` may return an action or null.
+ */
+export async function runAiUnitTurn(prevBoard, unitId, pick = null) {
+    let board = prevBoard;
+    for (let step = 0; step < 6 && !board.finished; step++) {
+        const unit = board.units.find(u => u.id === unitId);
+        if (!unit || !isUnitsTurn(board, unit)) break;
+        let act = pick ? await Promise.resolve(pick(board, unitId)).catch(() => null) : null;
+        let res = act ? executeAction(board, { ...act, actorId: unitId }) : null;
+        if (!res?.ok) {
+            act = chooseLocalAiAction(board, unitId);
+            if (!act) break;
+            res = executeAction(board, act);
+            if (!res.ok) break;
+        }
+        board = res.board;
+    }
+    const unit = board.units.find(u => u.id === unitId);
+    if (!board.finished && unit && isUnitsTurn(board, unit)) board = endTurn(board, unitId).board;
+    return board;
+}
+
+/** Runs every pending AI turn until a player-controlled unit is up or the fight ends. */
+export async function runPendingAiTurns(prevBoard, pick = null, { maxUnits = 64 } = {}) {
+    let board = prevBoard;
+    for (let i = 0; i < maxUnits && !board.finished; i++) {
+        const pending = getPendingAiUnitIds(board);
+        if (!pending.length) break;
+        board = await runAiUnitTurn(board, pending[0], pick);
+    }
+    return board;
+}
+
+/** Start-of-turn upkeep for one unit: status durations and DoT, form timers, hazards, regeneration. */
+function tickUnitUpkeep(board, u, getRng) {
+    u.actedThisRound = false;
+    u.movedThisRound = false;
+
+    const nextStatuses = [];
+    for (const s of u.statuses || []) {
+        if (s === 'defending') continue;
+        if (s && typeof s === 'object') {
+            if (!u.defeated && s.dotDice) {
+                const dot = Math.max(1, rollFormula(s.dotDice, getRng()).total);
+                u.hp -= dot;
+                board.log.push(`${u.name} took ${dot} DoT damage from ${s.name}.`);
+                checkDefeatAndWillpower(board, u);
+            }
+            const rem = (s.rounds != null ? Number(s.rounds) : 1) - 1;
+            if (rem > 0) nextStatuses.push({ ...s, rounds: rem });
+        } else {
+            nextStatuses.push(s);
+        }
+    }
+    u.statuses = nextStatuses;
+
+    if (u._activeForm && u._activeForm.roundsLeft != null) {
+        u._activeForm.roundsLeft -= 1;
+        if (u._activeForm.roundsLeft <= 0 && u._priorForm) {
+            Object.assign(u, u._priorForm);
+            delete u._priorForm;
+            delete u._activeForm;
+            board.log.push(`${u.name} reverted to their original form.`);
+        }
+    }
+
+    if (u.defeated) return;
+    if (board.grid) {
+        const terr = TERRAIN_MODIFIERS[getTerrainAt(board.grid, u.x, u.y)];
+        if (terr?.hazardDice) {
+            const hdmg = Math.max(1, rollFormula(terr.hazardDice, getRng()).total);
+            u.hp -= hdmg;
+            board.log.push(`${u.name} took ${hdmg} hazard terrain damage.`);
+            checkDefeatAndWillpower(board, u);
+        }
+    }
+    if (u.defeated) return;
+    for (const r of evaluatePassives('round-start', u, {})) {
+        if (r.heal) {
+            u.hp = Math.min(u.maxHp, u.hp + r.heal);
+            board.log.push(`${u.name}: ${r.note}`);
+        }
+    }
+    triggerCompiledPassives(board, 'round-start', u, {}, null);
+}
+
+function lazyRng(board) {
+    let rng = null;
+    return () => {
+        if (!rng) rng = nextRng(board);
+        return rng;
     };
 }
 
+/** Begins one unit's turn: fresh budget, upkeep, and an automatic skip when stunned. */
+function beginUnitTurn(board, u, getRng = lazyRng(board), { upkeep = true } = {}) {
+    u.turnDone = false;
+    u.budget = freshBudget(u);
+    // A unit's first turn has no upkeep, so nobody takes hazard or status damage before acting once.
+    if (upkeep && u._hadTurn) tickUnitUpkeep(board, u, getRng);
+    u._hadTurn = true;
+    if (!takesTurns(u)) {
+        u.turnDone = true;
+        return;
+    }
+    if (hasBehavior(u, 'stunned')) {
+        board.log.push(`${u.name} is stunned and loses their turn.`);
+        u.turnDone = true;
+    }
+}
+
+function beginSide(board, side, opts = {}) {
+    board.activeSide = side;
+    const getRng = lazyRng(board);
+    for (const u of board.units) {
+        if (u.side === side && takesTurns(u)) beginUnitTurn(board, u, getRng, opts);
+        else if (u.side === side) u.turnDone = true;
+    }
+}
+
+function startNewRound(board) {
+    board.round += 1;
+    board.bossTelegraph = null;
+    board.log.push(`--- Round ${board.round} ---`);
+}
+
+function startFirstTurns(board) {
+    if (board.turnStyle === 'initiative' && board.initiativeOrder?.length) {
+        board.turnIndex = -1;
+        board.activeUnitId = null;
+        advanceInitiative(board, { upkeep: false });
+    } else {
+        beginSide(board, 'ally', { upkeep: false });
+        if (board.units.every(u => u.side !== 'ally' || u.turnDone)) advancePhased(board);
+    }
+}
+
+function advanceInitiative(board, opts = {}) {
+    const order = board.initiativeOrder || [];
+    for (let guard = 0; guard < order.length * 3 + 2 && !board.finished; guard++) {
+        board.turnIndex = (Number(board.turnIndex ?? -1)) + 1;
+        if (board.turnIndex >= order.length) {
+            board.turnIndex = 0;
+            startNewRound(board);
+        }
+        const unit = board.units.find(u => u.id === order[board.turnIndex]?.unitId);
+        if (!unit || !takesTurns(unit)) continue;
+        board.activeUnitId = unit.id;
+        beginUnitTurn(board, unit, lazyRng(board), opts);
+        checkEncounterEnd(board);
+        if (!unit.turnDone) return;
+    }
+    board.activeUnitId = null;
+}
+
+function advancePhased(board) {
+    for (let guard = 0; guard < 6 && !board.finished; guard++) {
+        const side = board.activeSide || 'ally';
+        const pending = board.units.some(u => u.side === side && takesTurns(u) && !u.turnDone);
+        if (pending) return;
+        if (side === 'ally') {
+            beginSide(board, 'enemy');
+        } else {
+            startNewRound(board);
+            beginSide(board, 'ally');
+        }
+        checkEncounterEnd(board);
+    }
+}
+
+/**
+ * Ends a unit's turn and hands play to the next unit (initiative) or, once every unit
+ * of the acting side is done, to the other side (phased). Rounds advance automatically.
+ */
+export function endTurn(prevBoard, unitId) {
+    const board = deepClone(prevBoard);
+    if (board.finished) return { board, ok: false, reason: 'Encounter already finished' };
+    const unit = board.units.find(u => u.id === unitId);
+    if (!unit) return { board, ok: false, reason: 'Invalid unit' };
+    if (board.turnStyle === 'initiative') {
+        if (board.activeUnitId && board.activeUnitId !== unit.id) return { board, ok: false, reason: `It is not ${unit.name}'s turn` };
+        unit.turnDone = true;
+        advanceInitiative(board);
+    } else {
+        unit.turnDone = true;
+        advancePhased(board);
+    }
+    checkEncounterEnd(board);
+    return { board, ok: true };
+}
+
+/** Phased mode: ends the turn of every remaining unit on the acting side that the player controls. */
+export function endPlayerPhase(prevBoard) {
+    let board = deepClone(prevBoard);
+    for (const u of board.units) {
+        if (u.side === (board.activeSide || 'ally') && takesTurns(u) && !isAiControlled(board, u)) u.turnDone = true;
+    }
+    advancePhased(board);
+    checkEncounterEnd(board);
+    return { board, ok: true };
+}
+
+/** Units the AI should act for right now, in order. */
+export function getPendingAiUnitIds(board) {
+    if (!board || board.finished || board.phase === 'deployment') return [];
+    if (board.turnStyle === 'initiative') {
+        const u = board.units.find(x => x.id === board.activeUnitId);
+        return u && isAiControlled(board, u) && isUnitsTurn(board, u) ? [u.id] : [];
+    }
+    return board.units.filter(u => isAiControlled(board, u) && isUnitsTurn(board, u)).map(u => u.id);
+}
+
+/** Legacy whole-round upkeep (every unit at once). The turn flow uses endTurn / endPlayerPhase instead. */
 export function advanceRound(prevBoard) {
     const board = deepClone(prevBoard);
     board.round += 1;
     board.bossTelegraph = null;
-    let rng = null;
-    const getRng = () => {
-        if (!rng) rng = nextRng(board);
-        return rng;
-    };
-
+    const getRng = lazyRng(board);
     for (const u of board.units) {
-        u.actedThisRound = false;
-        u.movedThisRound = false;
-
-        // Tick structured statuses (DoT + duration countdown) and clear 'defending'
-        const nextStatuses = [];
-        for (const s of u.statuses || []) {
-            if (s === 'defending') continue;
-            if (s && typeof s === 'object') {
-                if (!u.defeated && s.dotDice) {
-                    const dot = Math.max(1, rollFormula(s.dotDice, getRng()).total);
-                    u.hp -= dot;
-                    board.log.push(`${u.name} took ${dot} DoT damage from ${s.name}.`);
-                    checkDefeatAndWillpower(board, u);
-                }
-                const rem = (s.rounds != null ? Number(s.rounds) : 1) - 1;
-                if (rem > 0) nextStatuses.push({ ...s, rounds: rem });
-            } else {
-                nextStatuses.push(s);
-            }
-        }
-        u.statuses = nextStatuses;
-
-        // Revert expired transform form
-        if (u._activeForm && u._activeForm.roundsLeft != null) {
-            u._activeForm.roundsLeft -= 1;
-            if (u._activeForm.roundsLeft <= 0 && u._priorForm) {
-                Object.assign(u, u._priorForm);
-                delete u._priorForm;
-                delete u._activeForm;
-                board.log.push(`${u.name} reverted to their original form.`);
-            }
-        }
-
-        if (!u.defeated) {
-            // Hazard terrain ticking
-            if (board.grid) {
-                const terr = TERRAIN_MODIFIERS[getTerrainAt(board.grid, u.x, u.y)];
-                if (terr?.hazardDice) {
-                    const hdmg = Math.max(1, rollFormula(terr.hazardDice, getRng()).total);
-                    u.hp -= hdmg;
-                    board.log.push(`${u.name} took ${hdmg} hazard terrain damage.`);
-                    checkDefeatAndWillpower(board, u);
-                }
-            }
-            if (!u.defeated) {
-                const regens = evaluatePassives('round-start', u, {});
-                for (const r of regens) {
-                    if (r.heal) {
-                        u.hp = Math.min(u.maxHp, u.hp + r.heal);
-                        board.log.push(`${u.name}: ${r.note}`);
-                    }
-                }
-                triggerCompiledPassives(board, 'round-start', u, {}, null);
-            }
-        }
+        tickUnitUpkeep(board, u, getRng);
+        u.budget = freshBudget(u);
+        u.turnDone = false;
     }
-
+    board.activeSide = 'ally';
     checkEncounterEnd(board);
     board.log.push(`--- Round ${board.round} ---`);
     return board;
+}
+
+/**
+ * Swaps a unit into a registered form (or back to its base loadout when formId is null).
+ * Full-shift forms replace the skill list; additive aspects add to it. Use counters persist.
+ */
+function applyFormLoadout(board, u, formId, { silent = false } = {}) {
+    const base = { skillIds: u.baseSkillIds || [], passives: u.basePassives || [] };
+    const prevName = u.activeFormId ? (u.formLoadouts?.[u.activeFormId]?.name || 'form') : '';
+    if (u._formBaseStats) {
+        Object.assign(u, u._formBaseStats);
+        delete u._formBaseStats;
+    }
+    if (!formId) {
+        u.skillIds = [...base.skillIds];
+        u.passives = [...base.passives];
+        u.activeFormId = null;
+        if (!silent) board.log.push(`${u.name} returned to their normal form${prevName ? ` from ${prevName}` : ''}.`);
+        return;
+    }
+    const lo = u.formLoadouts[formId];
+    u.skillIds = lo.replaceSkills ? [...(lo.skillIds || [])] : [...new Set([...base.skillIds, ...(lo.skillIds || [])])];
+    u.passives = lo.replaceSkills ? [...(lo.passives || [])] : [...new Set([...base.passives, ...(lo.passives || [])])];
+    u.abilityUses = { ...(lo.abilityUses || {}), ...(u.abilityUses || {}) };
+    if (lo.stats && typeof lo.stats === 'object') {
+        u._formBaseStats = { ac: u.ac, atkBonus: u.atkBonus, iterativeBonuses: [...(u.iterativeBonuses || [])], damage: u.damage, move: u.move };
+        if (lo.stats.ac != null) u.ac = Number(lo.stats.ac);
+        if (lo.stats.attackBonus != null) {
+            const delta = Number(lo.stats.attackBonus) - u.atkBonus;
+            u.atkBonus = Number(lo.stats.attackBonus);
+            u.iterativeBonuses = (u.iterativeBonuses || [u.atkBonus]).map(b => b + delta);
+        }
+        if (lo.stats.damage) u.damage = String(lo.stats.damage);
+        if (lo.stats.speed != null) u.move = Math.max(1, Number(lo.stats.speed));
+    }
+    u.activeFormId = formId;
+    if (!silent) board.log.push(`${u.name} shifted into ${lo.name} (${lo.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}).`);
 }
 
 export function finalizeEncounter(board, outcomeOverride = null) {
@@ -1045,6 +1435,8 @@ export function finalizeEncounter(board, outcomeOverride = null) {
                     .map(it => ({ id: it.id, name: it.name, used: Number(it.startQty) - Number(it.qty), usesCharges: Boolean(it.usesCharges) })),
                 statuses,
                 defeated: u.defeated,
+                fled: Boolean(u.fled),
+                activeFormId: u.activeFormId || null,
             };
         }),
         narratorSummary: summary,

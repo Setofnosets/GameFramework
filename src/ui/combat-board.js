@@ -8,8 +8,14 @@
 import {
     previewAction,
     executeAction,
-    chooseLocalAiAction,
-    advanceRound,
+    endTurn,
+    endPlayerPhase,
+    runPendingAiTurns,
+    getPendingAiUnitIds,
+    getSkillTargetRole,
+    isAiControlled,
+    isUnitsTurn,
+    describeBudget,
     setUnitObserving,
     surrenderEncounter,
     switchSidesEncounter,
@@ -28,6 +34,7 @@ import {
     triggerSafeWord,
 } from '../core/combat/lewd-combat.js';
 import { tipAttr } from './tooltip.js';
+import { isBonusActionSkill } from '../core/combat/turns.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -42,6 +49,9 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
     let selectedAllyId = null;
     let hoveredCell = null;
     let showLedger = false;
+    let aiBusy = false;
+    let lastError = '';
+    let lastAutoRunBoard = null;
 
     function closeOverlay() {
         if (overlayEl) {
@@ -50,21 +60,31 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         }
     }
 
-    async function runEnemyTurns(board) {
+    function aiPicker() {
         const cfg = runtime.getConfig?.() || {};
         const useAgent = Boolean(cfg.decisions?.enabled && cfg.decisions?.tasks?.combatAi?.enabled && typeof runtime.chooseAiTurnWithAgent === 'function');
-        let cur = board;
-        for (const u of cur.units) {
-            if (cur.finished) break;
-            if (u.side === 'enemy' && !u.defeated && !u.actedThisRound) {
-                const act = useAgent
-                    ? (await runtime.chooseAiTurnWithAgent({ board: cur, unitId: u.id }).catch(() => null)) || chooseLocalAiAction(cur, u.id)
-                    : chooseLocalAiAction(cur, u.id);
-                if (act) cur = executeAction(cur, act).board;
-            }
+        return useAgent ? (b, unitId) => runtime.chooseAiTurnWithAgent({ board: b, unitId }) : null;
+    }
+
+    /** Plays every AI turn that is due (enemies, AI allies), then hands control back to the player. */
+    async function runAiTurns(board) {
+        if (aiBusy) return;
+        aiBusy = true;
+        render();
+        try {
+            const next = await runPendingAiTurns(board, aiPicker());
+            runtime.setActiveCombat(next);
+        } finally {
+            aiBusy = false;
+            render();
         }
-        if (!cur.finished) cur = advanceRound(cur);
-        return cur;
+    }
+
+    function commit(res) {
+        lastError = res.ok ? '' : (res.reason || 'Action not allowed');
+        if (res.ok) runtime.setActiveCombat(res.board);
+        else render();
+        if (res.ok && getPendingAiUnitIds(res.board).length) runAiTurns(res.board);
     }
 
     function renderPrimaryBoard(board) {
@@ -76,15 +96,27 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         }
 
         const livingAllies = board.units.filter(u => u.side === 'ally' && !u.defeated);
-        const pc = livingAllies.find(u => u.id === selectedAllyId) || livingAllies[0] || board.units[0];
+        const activeAlly = board.turnStyle === 'initiative'
+            ? livingAllies.find(u => u.id === board.activeUnitId && !isAiControlled(board, u))
+            : null;
+        const pc = activeAlly || livingAllies.find(u => u.id === selectedAllyId) || livingAllies[0] || board.units[0];
         selectedAllyId = pc?.id || null;
         const enemies = board.units.filter(u => u.side === 'enemy' && !u.defeated);
-        const defaultTarget = enemies[0];
+        const myTurn = isUnitsTurn(board, pc) && !isAiControlled(board, pc) && !aiBusy;
+        const budget = pc.budget || { move: pc.move, action: true, bonus: true };
+        const activeName = board.turnStyle === 'initiative'
+            ? (board.units.find(u => u.id === board.activeUnitId)?.name || '—')
+            : ((board.activeSide || 'ally') === 'ally' ? 'Player phase' : 'Enemy phase');
 
+        // Preview only: aim at the hovered unit/cell, else the nearest legal enemy (or self for support skills).
+        const selSkill = selectedAction.skillId ? board.skills?.[selectedAction.skillId] : null;
+        const role = selSkill ? getSkillTargetRole(selSkill) : 'hostile';
+        const hoverUnit = hoveredCell ? board.units.find(u => !u.defeated && u.x === hoveredCell.x && u.y === hoveredCell.y) : null;
+        const previewTarget = hoverUnit || (role === 'hostile' ? enemies[0] : pc);
         const prevObj = previewAction(board, pc.id, {
             ...selectedAction,
-            targetId: defaultTarget?.id,
-            targetCell: hoveredCell || (defaultTarget ? { x: defaultTarget.x, y: defaultTarget.y } : { x: pc.x, y: pc.y }),
+            targetId: previewTarget?.id,
+            targetCell: hoveredCell || (previewTarget ? { x: previewTarget.x, y: previewTarget.y } : { x: pc.x, y: pc.y }),
         });
 
         const aoeSet = new Set((prevObj.affectedCells || []).map(c => `${c.x},${c.y}`));
@@ -110,7 +142,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     const u = board.units.find(x => x.id === o.unitId);
                     if (!u || u.defeated) return '';
                     const active = board.activeUnitId === u.id ? 'gf-btn-primary' : '';
-                    return `<span class="gf-chip ${active}">${esc(u.name)} (${o.roll})</span>`;
+                    return `<span class="gf-chip ${active} gf-side-${esc(u.side)}" title="Initiative ${o.roll}">${esc(u.name)} (${o.roll})</span>`;
                 }).join('')}
             </div>`
             : '';
@@ -176,11 +208,17 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             `;
         }
 
+        const noAction = !myTurn || !budget.action;
+        const formButtons = Object.entries(pc.formLoadouts || {}).map(([fid, lo]) => (
+            `<button type="button" class="gf-btn-xs ${pc.activeFormId === fid ? 'gf-btn-primary' : ''}" data-form="${esc(fid)}" ${noAction || pc.activeFormId === fid ? 'disabled' : ''} title="${esc(`${lo.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}: ${(lo.skillNames || []).join(', ') || 'no form skills'}`)}"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(lo.name)}</button>`
+        )).join('') + (pc.activeFormId ? `<button type="button" class="gf-btn-xs" data-form="" ${noAction ? 'disabled' : ''}>Revert Form</button>` : '');
+        const turnHtml = `<div class="gf-turn-info"><strong>Round ${board.round}</strong> · ${esc(activeName)}${aiBusy ? ' · <em>Enemies are acting…</em>' : ''}${myTurn ? ` · ${esc(pc.name)}: ${esc(describeBudget(pc))}` : ''}${pc.activeFormId ? ` · Form: ${esc(pc.formLoadouts?.[pc.activeFormId]?.name || pc.activeFormId)}` : ''}</div>`;
+        const errorHtml = lastError ? `<div class="gf-action-error" style="color:var(--gf-danger);">${esc(lastError)}</div>` : '';
         const previewHtml = prevObj.legal
             ? (prevObj.hitPct !== undefined
                 ? `Preview: ${prevObj.attacks}x Strike | Hit ${prevObj.hitPct}% (Crit ${prevObj.critPct}%) | Est Dmg ${prevObj.minDmg}–${prevObj.maxDmg} (avg ${prevObj.avgDmg})`
                 : prevObj.skillName
-                    ? `Preview: ${esc(prevObj.skillName)}${prevObj.saveDc ? ` | ${prevObj.saveAbility.toUpperCase()} DC ${prevObj.saveDc} (Fail ${prevObj.saveFailPct ?? '?'}%)` : ''}${prevObj.maxDmg ? ` | Dmg ${prevObj.minDmg}–${prevObj.maxDmg}` : ''}${prevObj.maxHeal ? ` | Heal ${prevObj.minHeal}–${prevObj.maxHeal}` : ''}`
+                    ? `Preview: ${esc(prevObj.skillName)}${prevObj.hitPct !== undefined ? ` | Hit ${prevObj.hitPct}%` : ''}${prevObj.saveDc ? ` | ${prevObj.saveAbility.toUpperCase()} DC ${prevObj.saveDc} (Fail ${prevObj.saveFailPct ?? '?'}%)` : ''}${prevObj.maxDmg ? ` | Dmg ${prevObj.minDmg}–${prevObj.maxDmg}` : ''}${prevObj.maxHeal ? ` | Heal ${prevObj.minHeal}–${prevObj.maxHeal}` : ''}`
                     : 'Ready')
             : `Blocked: ${esc(prevObj.reason)}`;
 
@@ -199,10 +237,13 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                         ${initStrip}
                         ${telegraphBanner}
                         ${gridHtml}
+                        ${turnHtml}
                         <div class="gf-action-preview">${previewHtml}</div>
+                        ${errorHtml}
                         <div class="gf-combat-toolbar">
-                            <button type="button" class="gf-btn-xs ${selectedAction.type === 'multiattack' ? 'gf-btn-primary' : ''}" data-act="multiattack">Strike (${pc.attacksPerRound}x APR)</button>
-                            ${board.mode === 'tactical' ? `<button type="button" class="gf-btn-xs ${selectedAction.type === 'move' ? 'gf-btn-primary' : ''}" data-act="move">Move</button>` : ''}
+                            <button type="button" class="gf-btn-xs ${selectedAction.type === 'multiattack' ? 'gf-btn-primary' : ''}" data-act="multiattack" ${noAction ? 'disabled' : ''}>Strike (${pc.attacksPerRound}x APR)</button>
+                            ${board.mode === 'tactical' ? `<button type="button" class="gf-btn-xs ${selectedAction.type === 'move' ? 'gf-btn-primary' : ''}" data-act="move" ${!myTurn || budget.move <= 0 ? 'disabled' : ''}>Move <small>${budget.move}</small></button>` : ''}
+                            ${board.mode === 'tactical' ? `<button type="button" class="gf-btn-xs" data-act="dash" ${noAction ? 'disabled' : ''} title="Spend your action to double your movement this turn.">Dash</button>` : ''}
                             ${skills.map(s => {
                                 const saveLabel = typeof s.save === 'string'
                                     ? s.save.toUpperCase()
@@ -216,18 +257,23 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                                 ].filter(Boolean).join(' • ');
                                 const usesLabel = describeSkillUses(pc, s, s.id);
                                 const cost = getSkillCost(pc, s, s.id);
-                                const spent = cost.slotLevel
+                                const bonus = isBonusActionSkill(s);
+                                const spent = (cost.slotLevel
                                     ? (pc.spellSlots?.[cost.slotLevel]?.cur ?? 0) <= 0
-                                    : Boolean(cost.uses && cost.uses.cur <= 0);
+                                    : Boolean(cost.uses && cost.uses.cur <= 0))
+                                    || !myTurn || (bonus ? !budget.bonus : !budget.action);
                                 const tip = tipAttr({ title: s.name, badge: s.type || 'Skill', description: s.description || '', effect: [s.effectSummary || eff, usesLabel].filter(Boolean).join(' • ') });
-                                return `<button type="button" class="gf-btn-xs ${selectedAction.skillId === s.id ? 'gf-btn-primary' : ''}" data-skill="${esc(s.id)}" ${spent ? 'disabled' : ''} ${tip}>${esc(s.name)}${s.area ? ` (${esc(s.area.shape)})` : ''} <small>${esc(usesLabel)}</small></button>`;
+                                return `<button type="button" class="gf-btn-xs ${selectedAction.skillId === s.id ? 'gf-btn-primary' : ''}" data-skill="${esc(s.id)}" ${spent ? 'disabled' : ''} ${tip}>${esc(s.name)}${s.area ? ` (${esc(s.area.shape)})` : ''} <small>${esc(usesLabel)}${bonus ? ' · bonus' : ''}</small></button>`;
                             }).join('')}
-                            ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}" title="${esc(it.description || it.name)}"><i class="fa-solid fa-flask" aria-hidden="true"></i> ${esc(it.name || 'Item')} <small>x${it.qty}</small></button>`).join('')}
-                            <button type="button" class="gf-btn-xs" data-act="defend">Defend</button>
+                            ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}" ${noAction ? 'disabled' : ''} title="${esc(it.description || it.name)}"><i class="fa-solid fa-flask" aria-hidden="true"></i> ${esc(it.name || 'Item')} <small>x${it.qty}</small></button>`).join('')}
+                            ${formButtons}
+                            <button type="button" class="gf-btn-xs" data-act="defend" ${noAction ? 'disabled' : ''}>Defend</button>
+                            <button type="button" class="gf-btn-xs" data-act="wait" ${!myTurn ? 'disabled' : ''} title="End this character's turn.">Wait</button>
+                            <button type="button" class="gf-btn-xs" data-act="flee" ${noAction ? 'disabled' : ''} title="Leave the battle. If every ally flees, the fight ends in a retreat.">Flee</button>
                             <button type="button" class="gf-btn-xs gf-obs-btn">${pc.observing ? '⚔ Join Fight' : '👁 Observe'}</button>
                             <button type="button" class="gf-btn-xs gf-surr-btn"><i class="fa-solid fa-flag" aria-hidden="true"></i> Surrender</button>
                             <button type="button" class="gf-btn-xs gf-defect-btn"><i class="fa-solid fa-shuffle" aria-hidden="true"></i> Switch Sides</button>
-                            <button type="button" class="gf-btn-xs gf-btn-primary" data-act="end_round">End Turn →</button>
+                            <button type="button" class="gf-btn-xs gf-btn-primary" data-act="end_round" ${aiBusy || board.finished ? 'disabled' : ''}>${board.turnStyle === 'initiative' ? 'End Turn →' : 'End Player Phase →'}</button>
                         </div>
                     </div>
                     <div class="gf-combat-side">
@@ -263,23 +309,43 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         overlayEl.querySelectorAll('[data-act]').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const act = btn.dataset.act;
-                if (act === 'defend') {
-                    const next = executeAction(board, { actorId: pc.id, type: 'defend' }).board;
-                    runtime.setActiveCombat(next);
+                if (act === 'defend' || act === 'dash' || act === 'flee' || act === 'wait') {
+                    commit(executeAction(board, { actorId: pc.id, type: act }));
                     return;
                 }
                 if (act === 'end_round') {
-                    runtime.setActiveCombat(await runEnemyTurns(board));
+                    lastError = '';
+                    const res = board.turnStyle === 'initiative'
+                        ? (board.activeUnitId === pc.id ? endTurn(board, pc.id) : { ok: true, board })
+                        : endPlayerPhase(board);
+                    commit(res);
                     return;
                 }
                 selectedAction = { type: act, skillId: null };
+                lastError = '';
                 render();
+            });
+        });
+
+        overlayEl.querySelectorAll('[data-form]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const formId = btn.dataset.form;
+                commit(executeAction(board, formId
+                    ? { actorId: pc.id, type: 'transform', formId }
+                    : { actorId: pc.id, type: 'revert_form' }));
             });
         });
 
         overlayEl.querySelectorAll('[data-skill]').forEach(btn => {
             btn.addEventListener('click', () => {
                 selectedAction = { type: 'skill', skillId: btn.dataset.skill };
+                lastError = '';
+                const sk = board.skills?.[btn.dataset.skill];
+                // Self-only skills fire right away; others wait for a target click.
+                if (sk && getSkillTargetRole(sk) === 'self') {
+                    commit(executeAction(board, { actorId: pc.id, type: 'skill', skillId: sk.id, targetId: pc.id }));
+                    return;
+                }
                 render();
             });
         });
@@ -289,7 +355,12 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         });
         overlayEl.querySelectorAll('.gf-ally-card').forEach(card => {
             card.addEventListener('click', () => {
+                if (selectedAction.type === 'skill' && role !== 'hostile') {
+                    commit(executeAction(board, { actorId: pc.id, type: 'skill', skillId: selectedAction.skillId, targetId: card.dataset.allyId }));
+                    return;
+                }
                 selectedAllyId = card.dataset.allyId;
+                lastError = '';
                 render();
             });
         });
@@ -297,8 +368,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             btn.addEventListener('click', () => {
                 const it = consumables[Number(btn.dataset.itemIdx)];
                 if (!it) return;
-                const res = executeAction(board, { actorId: pc.id, type: 'use_item', itemId: it.id, targetId: pc.id });
-                if (res.ok) runtime.setActiveCombat(res.board);
+                commit(executeAction(board, { actorId: pc.id, type: 'use_item', itemId: it.id, targetId: pc.id }));
             });
         });
 
@@ -307,15 +377,18 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             const x = Number(cell.dataset.x);
             const y = Number(cell.dataset.y);
             cell.addEventListener('mouseenter', () => {
-                if (selectedAction.type === 'skill' && (!hoveredCell || hoveredCell.x !== x || hoveredCell.y !== y)) {
+                if (selectedAction.type !== 'move' && (!hoveredCell || hoveredCell.x !== x || hoveredCell.y !== y)) {
                     hoveredCell = { x, y };
                     render();
                 }
             });
             cell.addEventListener('click', () => {
                 const clickedUnit = board.units.find(u => !u.defeated && u.x === x && u.y === y);
-                if (clickedUnit && clickedUnit.side === 'ally' && clickedUnit.id !== pc.id && selectedAction.type !== 'skill') {
+                const supportSkill = selectedAction.type === 'skill' && role !== 'hostile';
+                if (clickedUnit && clickedUnit.side === 'ally' && clickedUnit.id !== pc.id && !supportSkill
+                    && !isAiControlled(board, clickedUnit) && board.turnStyle !== 'initiative') {
                     selectedAllyId = clickedUnit.id;
+                    lastError = '';
                     render();
                     return;
                 }
@@ -324,29 +397,38 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     if (res.ok) runtime.setActiveCombat(res.board);
                     return;
                 }
-                const res = executeAction(board, {
+                if ((selectedAction.type === 'attack' || selectedAction.type === 'multiattack') && (!clickedUnit || clickedUnit.side === pc.side)) {
+                    lastError = 'Click an enemy to attack.';
+                    render();
+                    return;
+                }
+                commit(executeAction(board, {
                     actorId: pc.id,
                     type: selectedAction.type,
                     skillId: selectedAction.skillId,
-                    targetId: clickedUnit?.id || defaultTarget?.id,
+                    targetId: clickedUnit?.id,
                     targetCell: { x, y },
-                });
-                if (res.ok) runtime.setActiveCombat(res.board);
+                }));
             });
         });
 
         // Traditional mode enemy click
         overlayEl.querySelectorAll('.gf-enemy-card').forEach(card => {
             card.addEventListener('click', () => {
-                const res = executeAction(board, {
+                commit(executeAction(board, {
                     actorId: pc.id,
                     type: selectedAction.type,
                     skillId: selectedAction.skillId,
                     targetId: card.dataset.targetId,
-                });
-                if (res.ok) runtime.setActiveCombat(res.board);
+                }));
             });
         });
+
+        // Kick off AI turns that are already due (e.g. an enemy won initiative).
+        if (!aiBusy && !board.finished && board !== lastAutoRunBoard && getPendingAiUnitIds(board).length) {
+            lastAutoRunBoard = board;
+            setTimeout(() => runAiTurns(runtime.getActiveCombat() || board), 0);
+        }
     }
 
     function renderLewdBoard(board) {

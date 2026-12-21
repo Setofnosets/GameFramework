@@ -271,6 +271,38 @@ export function buildLoadout(sheetUnit = {}, registry = {}) {
 }
 
 /**
+ * Combat-ready forms for a class-system subject (PC or tracked companion): every transformation
+ * on its roster that is not lost, with skills from the Skill Registry's form card.
+ * Full-shift forms carry their stat block only when it was compiled (fallback forms keep the base stats).
+ */
+export function collectSubjectForms(subject = {}, registryForms = {}) {
+    const out = [];
+    const seen = new Set();
+    const push = (formId, name, replaceSkills) => {
+        const card = registryForms?.[formId]
+            || Object.values(registryForms || {}).find(f => String(f?.name || '').toLowerCase() === String(name || '').toLowerCase());
+        const id = card?.id || formId;
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        const full = Boolean(card?.replaceSkills ?? replaceSkills);
+        const compiled = card && card.compiled && card.source !== 'fallback';
+        out.push({
+            id,
+            name: card?.name || name || id,
+            replaceSkills: full,
+            skills: card?.skills || [],
+            ...(full && compiled ? { stats: { ac: card.ac, attackBonus: card.attackBonus, damage: card.damage, speed: card.speed } } : {}),
+        });
+    };
+    for (const t of subject?.raceRoster?.transformations || []) {
+        if (!t || t.status === 'lost') continue;
+        push(t.formId || slugifySkill(t.name), t.name, t.replaceSkills);
+    }
+    if (subject?.activeFormId) push(subject.activeFormId, subject.activeFormName, false);
+    return out;
+}
+
+/**
  * Builds a combat unit (createEncounter input) from a sheet unit.
  */
 export function buildCombatUnitFromSheet(sheetUnit = {}, {
@@ -281,8 +313,35 @@ export function buildCombatUnitFromSheet(sheetUnit = {}, {
     registry = {},
     equipment = null,
     inventoryItems = null,
+    forms = [],
+    activeFormId = null,
 } = {}) {
-    const loadout = buildLoadout(sheetUnit, registry);
+    // Form skills synced onto the sheet belong to their form's loadout, not the base one.
+    const baseSheet = { ...sheetUnit, abilities: (sheetUnit.abilities || []).filter(a => !a?.sourceFormId) };
+    const loadout = buildLoadout(baseSheet, registry);
+    const formLoadouts = {};
+    const formList = [...(forms || [])];
+    const activeFromSheet = (sheetUnit.abilities || []).filter(a => a?.sourceFormId);
+    if (activeFormId && !formList.some(f => f.id === activeFormId) && activeFromSheet.length) {
+        formList.push({ id: activeFormId, name: activeFormId, skills: activeFromSheet });
+    }
+    for (const form of formList) {
+        if (!form?.id) continue;
+        const skillsSrc = (form.skills || []).map(sk => (typeof sk === 'string' ? { name: sk, category: 'Active' } : sk));
+        const lo = buildLoadout({ abilities: skillsSrc, level: sheetUnit.level }, registry);
+        Object.assign(loadout.skills, lo.skills);
+        lo.unresolved.forEach(n => loadout.unresolved.push(n));
+        Object.assign(loadout.skillMeta, Object.fromEntries(Object.entries(lo.skillMeta).map(([k, v]) => [k, { ...v, formId: form.id }])));
+        formLoadouts[form.id] = {
+            name: String(form.name || form.id),
+            replaceSkills: Boolean(form.replaceSkills),
+            skillIds: lo.skillIds,
+            passives: lo.passives,
+            abilityUses: lo.abilityUses,
+            skillNames: lo.skillIds.map(id => lo.skillMeta[id]?.name || id),
+            ...(form.stats ? { stats: deepClone(form.stats) } : {}),
+        };
+    }
     const equip = equipment || { ac: 0, atk: 0, dmg: 0, maxHp: 0, maxWillpower: 0 };
     const atk = Number(sheetUnit.atkBonus ?? 4) + Number(equip.atk || 0);
     const iterative = Array.isArray(sheetUnit.iterativeBonuses) && sheetUnit.iterativeBonuses.length
@@ -312,6 +371,10 @@ export function buildCombatUnitFromSheet(sheetUnit = {}, {
             className: String(sheetUnit.className || ''),
             skillIds: loadout.skillIds,
             passives: loadout.passives,
+            baseSkillIds: loadout.skillIds,
+            basePassives: loadout.passives,
+            formLoadouts,
+            activeFormId: activeFormId && formLoadouts[activeFormId] ? activeFormId : null,
             skillMeta: loadout.skillMeta,
             abilityUses: loadout.abilityUses,
             spellSlots: deepClone(sheetUnit.spellSlots || {}),

@@ -91,7 +91,7 @@ import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-impo
 import { draftScriptWithAi } from './script-wizard.js';
 import { filterActiveScripts, parseCommandInvocation } from '../core/scripting/script-schema.js';
 import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
-import { buildCombatUnitFromSheet } from '../core/combat/unit-builder.js';
+import { buildCombatUnitFromSheet, collectSubjectForms } from '../core/combat/unit-builder.js';
 import { STARTER_SKILLS } from '../core/rulesets/skill-registry.js';
 import { createLewdEncounter, canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 import { syncNativeTools } from './tools.js';
@@ -616,9 +616,17 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             built.unresolved.forEach(n => unresolved.add(n));
             return built.unit;
         };
+        // Transformations: each unlocked form brings its own registered skill set, switchable in combat.
+        const cs = cfg.modules?.classSystem ? store.getState('classSystem')?.state : null;
+        const regForms = store.getState('skills')?.forms || {};
+        const formsFor = (subject) => (subject && cfg.classSystem?.transformationsEnabled
+            ? { forms: collectSubjectForms(subject, regForms), activeFormId: subject.activeFormId || null }
+            : {});
+        const companionFor = (member) => Object.values(cs?.companions || {})
+            .find(c => String(c?.name || '').toLowerCase().trim() === String(member?.name || '').toLowerCase().trim());
         const units = [
-            fromSheet(rpg?.pc, { id: 'pc', fallbackName: name1 || 'Hero', equipment: equip, inventoryItems: economy?.items || [] }),
-            ...Object.entries(rpg?.party || {}).map(([key, m]) => fromSheet(m, { id: key, fallbackName: 'Ally' })),
+            fromSheet(rpg?.pc, { id: 'pc', fallbackName: name1 || 'Hero', equipment: equip, inventoryItems: economy?.items || [], ...formsFor(cs) }),
+            ...Object.entries(rpg?.party || {}).map(([key, m]) => fromSheet(m, { id: key, fallbackName: 'Ally', ...formsFor(companionFor(m)) })),
             ...enemyNames.map((n, i) => ({ id: `enemy_${i}`, name: n, side: 'enemy', control: 'ai', hp: 22, maxHp: 22, willpower: 15, maxWillpower: 15, ac: 12, atkBonus: 3, damage: '1d6+2' })),
         ];
         activeCombat = createEncounter({
@@ -629,6 +637,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             seed: `gf_${Date.now()}`,
             skills: boardSkills,
             forms,
+            turnStyle: cfg.combat?.turnStyle === 'initiative' ? 'initiative' : 'phased',
         });
         // Sheet abilities the registry did not know yet become inferred entries the Skill Codex can compile later.
         if (unresolved.size && store.getState('skills')) {

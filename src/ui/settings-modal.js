@@ -1343,6 +1343,13 @@ export function createSettingsModalController(runtime) {
                         <label>Tactical Grid Size (6-20)</label>
                         <input id="gf-combat-grid" type="number" class="gf-input" min="6" max="20" value="${cfg.combat?.gridSize ?? 10}" />
                     </div>
+                    <div class="gf-form-row" title="Phased: all your characters act in any order, then all enemies. Initiative: everyone acts one at a time in rolled order.">
+                        <label>Turn Order (Tactical &amp; Traditional)</label>
+                        <select id="gf-combat-turn-style" class="gf-input">
+                            <option value="phased" ${cfg.combat?.turnStyle !== 'initiative' ? 'selected' : ''}>Phased (player phase, then enemy phase)</option>
+                            <option value="initiative" ${cfg.combat?.turnStyle === 'initiative' ? 'selected' : ''}>Initiative (one unit at a time)</option>
+                        </select>
+                    </div>
                 </div>
                 <label class="gf-toggle-row" title="Narration Combat only: the Clerk records each fight's enemies (HP, defense, key stats, skills, statuses) and the Combat tab shows them. The narrator also gets the current numbers so the fight stays consistent.">
                     <input id="gf-nc-tracker" type="checkbox" ${cfg.combat?.narratedTracker !== false ? 'checked' : ''} />
@@ -1445,6 +1452,7 @@ export function createSettingsModalController(runtime) {
                 mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), rulesetId: e.target.value }; });
             });
             body.querySelector('#gf-combat-style').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), style: e.target.value }; }));
+            body.querySelector('#gf-combat-turn-style')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), turnStyle: e.target.value === 'initiative' ? 'initiative' : 'phased' }; }));
             body.querySelector('#gf-combat-grid')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), gridSize: Math.max(6, Math.min(20, Number(e.target.value) || 10)) }; }));
             body.querySelector('#gf-nc-tracker')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), narratedTracker: e.target.checked }; }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));

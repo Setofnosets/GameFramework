@@ -14,6 +14,7 @@ import {
     upsertSkillRace,
     deleteSkillRace,
     upsertSkillForm,
+    registerFormSkills,
     clearResolvedRecipes,
     collectSkillsFromSheetAndCodex,
     slugifySkill,
@@ -98,6 +99,7 @@ export const skillsModule = {
 
         if (delta.upsertForm && delta.upsertForm.name) {
             state = upsertSkillForm(state, delta.upsertForm, { force: Boolean(delta.force ?? true) });
+            state = registerFormSkills(state, delta.upsertForm);
             applied.push(`Form: ${delta.upsertForm.name}`);
         }
 
@@ -133,6 +135,7 @@ export const skillsModule = {
                 for (const fm of Object.values(delta.importJson.forms)) {
                     if (fm?.name) {
                         state = upsertSkillForm(state, fm, { force: Boolean(delta.force) });
+                        state = registerFormSkills(state, fm);
                     }
                 }
             }
@@ -157,7 +160,10 @@ export const skillsModule = {
             for (const fm of Object.values(delta.hydrateFromLorebook.forms || {})) {
                 if (fm?.name) {
                     const norm = normalizeSkillForm(fm);
-                    if (!state.forms[norm.id]) state.forms[norm.id] = norm;
+                    if (!state.forms[norm.id]) {
+                        state.forms[norm.id] = norm;
+                        state = registerFormSkills(state, norm);
+                    }
                 }
             }
             for (const rc of Object.values(delta.hydrateFromLorebook.races || {})) {

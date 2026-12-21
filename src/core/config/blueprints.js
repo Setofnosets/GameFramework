@@ -265,6 +265,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'
             gridSize: 10,
+            turnStyle: 'phased', // 'phased' | 'initiative'
             narratedTracker: true, // Narration style: Clerk-tracked enemy panel in the Combat tab
             lewdEnabled: false,
             lewdTriggerMode: 'competitions', // 'competitions' | 'always'

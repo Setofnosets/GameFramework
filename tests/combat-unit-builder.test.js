@@ -22,6 +22,7 @@ function boardFor(sheet, { items = [], enemy = {} } = {}) {
     const board = createEncounter({
         mode: 'traditional',
         seed: 'builder-test',
+        enforceTurns: false,
         skills: { ...registry, ...built.skills },
         units: [
             built.unit,

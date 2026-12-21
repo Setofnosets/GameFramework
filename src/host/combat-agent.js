@@ -156,7 +156,7 @@ export async function chooseAiTurnWithAgent({
     const summary = {
         round: board.round,
         mode: board.mode,
-        actor: { id: actor.id, name: actor.name, hp: actor.hp, x: actor.x, y: actor.y, range: actor.range, move: actor.move, skillIds: actor.skillIds },
+        actor: { id: actor.id, name: actor.name, hp: actor.hp, x: actor.x, y: actor.y, range: actor.range, move: actor.move, skillIds: actor.skillIds, turnLeft: actor.budget || null },
         units: board.units.filter(u => !u.defeated).map(u => ({
             id: u.id, name: u.name, side: u.side, hp: u.hp, maxHp: u.maxHp, x: u.x, y: u.y,
         })),
