@@ -79,7 +79,7 @@ export function openTabResetDialog({ runtime, tabs, from = 'defaults', onChanged
 
     const fromBlueprint = copying ? [] : [
         tabIds.includes('blueprints') && 'modules',
-        tabIds.some(id => id === 'blueprints' || id === 'rpgCombat') && 'dice strictness',
+        tabIds.includes('rpgCombat') && 'dice strictness',
         tabIds.includes('xray') && 'token budget',
     ].filter(Boolean);
 

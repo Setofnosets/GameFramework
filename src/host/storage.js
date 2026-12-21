@@ -33,7 +33,6 @@ function ensureSettingsRoot() {
             charConfigs: {},
             tabScopes: {}, // tabId -> 'global' | 'character'
             portableNpcLibrary: [],
-            customStoryPresets: {},
         };
     }
     const root = extension_settings[SETTINGS_KEY];

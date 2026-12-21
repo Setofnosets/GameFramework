@@ -138,6 +138,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     let activeCyoaSlots = null;
     let pendingDecisionDirectives = [];
     const initializingScriptIds = new Set();
+    const normalizeChatId = (id) => String(id || '').replace(/\.jsonl$/i, '').trim();
+    let activeChatId = normalizeChatId(getContext()?.chatId);
+    let previousChatId = '';
+    let previousCampaignBooks = [];
 
     const getCharKey = () => getActiveCharacterIdentity();
     const getConfig = () => getEffectiveConfig(getCharKey());
@@ -304,8 +308,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             // A class the Clerk wrote on a classless PC's sheet becomes their class, and a class the
             // Clerk gave in the class system is written on the sheet.
             try { reconcileClassWithSheet(); } catch (err) { console.warn('[GameFramework] Class seeding failed:', err); }
-            // Races: species the Clerk recorded become races; Draft races compile in the background.
+            // Race / species drafts
             raceDrafts.run();
+            // Optional automatic scene visual generation (manual | on_change | every_n)
+            if (cfgNow.visuals?.autoTrigger && cfgNow.visuals.autoTrigger !== 'manual') {
+                visuals.maybeAutoGenerateScene?.(turnCounter).catch(() => {});
+            }
         },
     });
     const decisions = createDecisionsController({
@@ -859,22 +867,30 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         // Phase 2.5: Batched Pre-Turn Decisions Pass (Lorebook O(1) expansion, Stage-1 folder routing, NPC Casting, CYOA, Combat Nudge)
         activeCyoaSlots = null;
         if (config.decisions?.enabled) {
-            const loreFolders = (config.modules?.lorebookAgent && config.lorebook?.taxonomyEnabled)
+            const loreStrategy = config.lorebook?.strategy || 'hybrid_expansion';
+            const loreZeroApi = loreStrategy === 'bm25_graph';
+            const wantPerEntryLore = !loreZeroApi && (
+                loreStrategy === 'legacy'
+                || loreStrategy === 'taxonomy'
+                || config.lorebook?.decisionsExpansionEnabled === false
+                || config.decisions?.tasks?.lorebookExpansion?.enabled === false
+            );
+            const loreFolders = (!loreZeroApi && config.modules?.lorebookAgent && config.lorebook?.taxonomyEnabled)
                 ? lorebook.getTaxonomyFolders()
                 : [];
             const decRes = await decisions.runPreTurnPass({
                 recentText,
                 userText,
                 activeScripts: getActiveScripts(),
-                loreEntries: lorebook.getAllEntries(),
+                loreEntries: loreZeroApi ? [] : lorebook.getAllEntries(),
                 loreFolders,
-                loreCandidateOverride: loreEval?.scored?.length ? loreEval.scored.map(r => r.entry) : null,
+                loreCandidateOverride: (wantPerEntryLore && loreEval?.scored?.length) ? loreEval.scored.map(r => r.entry) : null,
                 pinnedLoreIds: lorebook.getPinnedIds(),
                 keywordLoreIds: lorebook.getKeywordIds(),
                 combatBoardActive: Boolean(activeCombat || activeLewdCombat),
             });
             if (decRes?.ok && !decRes.skipped) {
-                if (config.modules?.lorebookAgent) {
+                if (config.modules?.lorebookAgent && !loreZeroApi) {
                     const expandedTerms = [
                         ...(decRes.expandedLoreEntities || []),
                         ...(decRes.expandedLoreConcepts || []),
@@ -893,7 +909,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                         });
                     }
                     // Optional Pass-2 Decisions ambiguity rerank (Proposal E)
-                    if (config.lorebook?.ambiguityRerankEnabled !== false && loreEval?.ambiguous && loreEval?.scored?.length >= 2) {
+                    if (loreStrategy !== 'legacy' && config.lorebook?.ambiguityRerankEnabled !== false && loreEval?.ambiguous && loreEval?.scored?.length >= 2) {
                         const rerankCap = Math.max(2, Math.min(12, Number(config.lorebook?.ambiguityRerankCap) || 10));
                         const rerankRes = await decisions.runLoreAmbiguityRerank({
                             candidates: loreEval.scored.slice(0, rerankCap),
@@ -1141,7 +1157,46 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             });
         }
 
-        eventSource.on(event_types.CHAT_CHANGED, () => {
+        const runCampaignLorebookCleanup = async (extraBooks = []) => {
+            const bookNames = [...new Set([
+                ...(Array.isArray(extraBooks) ? extraBooks : []),
+                ...(lorebook.getExistingCampaignBookNames?.() || []),
+            ].filter(n => /^GF_/i.test(String(n || ''))))];
+            previousCampaignBooks = [];
+            if (!bookNames.length) return { ok: true, deleted: [] };
+            const res = await lorebook.deleteCampaignBooks({ bookNames });
+            refreshAllUi();
+            return res;
+        };
+
+        const handleChatCreated = () => {
+            const cfg = getConfig();
+            if (cfg.enabled && cfg.lorebook?.cleanupOnNewChat === 'on_new_chat') {
+                runCampaignLorebookCleanup(previousCampaignBooks).catch(() => {});
+            }
+        };
+
+        const handleChatDeleted = (deletedName) => {
+            const cfg = getConfig();
+            const mode = cfg.lorebook?.cleanupOnNewChat || 'off';
+            if (!cfg.enabled || (mode !== 'on_chat_delete' && mode !== 'on_new_chat')) return;
+            const delId = normalizeChatId(deletedName);
+            if (!delId || (delId !== previousChatId && delId !== activeChatId)) return;
+            runCampaignLorebookCleanup(previousCampaignBooks).catch(() => {});
+        };
+
+        if (event_types.CHAT_CREATED) eventSource.on(event_types.CHAT_CREATED, handleChatCreated);
+        if (event_types.GROUP_CHAT_CREATED) eventSource.on(event_types.GROUP_CHAT_CREATED, handleChatCreated);
+        if (event_types.CHAT_DELETED) eventSource.on(event_types.CHAT_DELETED, handleChatDeleted);
+        if (event_types.GROUP_CHAT_DELETED) eventSource.on(event_types.GROUP_CHAT_DELETED, handleChatDeleted);
+
+        eventSource.on(event_types.CHAT_CHANGED, (chatIdArg) => {
+            const nextChatId = normalizeChatId(chatIdArg || getContext()?.chatId);
+            if (activeChatId && activeChatId !== nextChatId) {
+                previousChatId = activeChatId;
+                previousCampaignBooks = lorebook.getExistingCampaignBookNames?.() || [];
+            }
+            activeChatId = nextChatId;
             clerkArmedForChat = false;
             turnCounter = 0;
             replyTracker.reset();
@@ -1349,6 +1404,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 existing,
                 schema: getActiveSchema(),
                 lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
                 maxTokens: cfg.workers?.maxTokens || 3000,
             });
@@ -1359,6 +1415,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 registry: store.getState('skills'),
                 schema: getActiveSchema(),
                 lorebookFilter: cfg.classSystem?.lorebookFilter || [],
+                lorebooksEnabled: cfg.classSystem?.lorebooksEnabled !== false,
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
                 maxTokens: cfg.workers?.maxTokens || 3000,
             });

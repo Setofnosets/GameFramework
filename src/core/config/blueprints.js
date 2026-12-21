@@ -140,17 +140,27 @@ export const BLUEPRINTS = {
     },
 };
 
+export const DECISIONS_CONNECTION_KEYS = ['mode', 'endpointUrl', 'apiKey', 'model', 'fallbackProfileId', 'timeoutMs'];
+export const DECISIONS_POLICY_KEYS = ['enabled', 'tasks', 'customList'];
+
+export const TAB_SUBKEYS = {
+    workers: { decisions: DECISIONS_CONNECTION_KEYS },
+    decisions: { decisions: DECISIONS_POLICY_KEYS },
+};
+
 export const TAB_CONFIG_KEYS = {
-    blueprints: ['blueprintId', 'modules', 'diceStrictness'],
+    blueprints: ['blueprintId', 'modules'],
     workers: ['workers', 'decisions'],
-    trackers: ['world', 'bonds', 'notebook', 'customTrackers', 'chatter'],
+    decisions: ['decisions'],
+    trackers: ['world', 'bonds', 'notebook', 'customTrackers', 'chatter', 'worldProgression'],
     npcs: ['npcs'],
+    lorebook: ['lorebook'],
     writing: ['writingCraft'],
     cyoa: ['cyoa'],
-    xray: ['tokenBudget'],
-    rpgCombat: ['diceStrictness', 'rpg', 'classSystem', 'combat', 'lorebook', 'worldProgression'],
+    rpgCombat: ['diceStrictness', 'rpg', 'classSystem', 'combat'],
     scripts: ['scripts'],
     mapsVisuals: ['maps', 'visuals'],
+    xray: ['tokenBudget'],
     appearance: ['ui'],
 };
 
@@ -184,6 +194,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
                 cardParser: '',
                 castingDirector: '',
                 offscreenLife: '',
+                maps: '',
             },
         },
         decisions: createDefaultDecisionsConfig(),
@@ -205,7 +216,6 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         npcs: {
             injectionLimit: 3,
             maxStubs: 10,
-            sendPortraitsToAi: false,
             cardSections: { custom: [], overrides: {}, order: [] },
             casting: {
                 enabled: false,
@@ -230,7 +240,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         },
         rpg: {
             rulesetId: 'dnd_lite',
-            autoLevelUpPause: true,
+            autoPlayerCard: true,
             customSchemas: {},
         },
         classSystem: {
@@ -239,8 +249,9 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             sandboxBypass: false,
             floatingWidget: false,
             parseInlineAnnotations: false,
-            injectLorebooks: false,
+            lorebooksEnabled: true,
             lorebookFilter: [],
+            lorebookKeywords: false,
             masterySpeed: 1,
             trackCompanions: false,
             racesEnabled: false,
@@ -257,7 +268,6 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             lewdEnabled: false,
             lewdTriggerMode: 'competitions', // 'competitions' | 'always'
             lewdControlMode: 'auto', // 'auto' | 'player-all' | 'ai-others'
-            combatApiProfileId: '',
         },
         lorebook: mergeLorebookConfig(),
         worldProgression: {
@@ -271,7 +281,6 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         },
         maps: {
             evolutionIntervalHours: 12,
-            autoUpdate: false,
         },
         visuals: {
             autoTrigger: 'manual', // 'manual' | 'on_change' | 'every_n'
@@ -306,7 +315,6 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
                 difficulty: '',
                 friction: '',
                 explicitness: '',
-                notes: '',
             },
             styleId: 'none',
             customStyle: '',
@@ -323,7 +331,6 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         ui: {
             theme: 'obsidian',
             accentColor: '#7c8cff',
-            hudMode: 'float', // 'float' | 'dock-left' | 'dock-right'
             showHud: true,
             showPresentBar: true,
             showReplyPill: true,
@@ -354,7 +361,18 @@ export function resolveEffectiveConfig(globalConfig, charConfig = null, tabScope
         const scope = tabScopes[tabId] || 'global';
         if (scope !== 'character') continue;
         for (const k of keys) {
-            if (charConfig[k] !== undefined) {
+            if (charConfig[k] === undefined) continue;
+            const subkeys = TAB_SUBKEYS[tabId]?.[k];
+            if (Array.isArray(subkeys)) {
+                if (!base[k] || typeof base[k] !== 'object') base[k] = {};
+                if (charConfig[k] && typeof charConfig[k] === 'object') {
+                    for (const sk of subkeys) {
+                        if (charConfig[k][sk] !== undefined) {
+                            base[k][sk] = deepClone(charConfig[k][sk]);
+                        }
+                    }
+                }
+            } else {
                 base[k] = deepClone(charConfig[k]);
             }
         }

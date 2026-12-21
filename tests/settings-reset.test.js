@@ -77,8 +77,8 @@ describe('buildTabPatch', () => {
 
     it('drops settings that have no default', () => {
         const cfg = createDefaultConfig();
-        cfg.classSystem.lorebooksEnabled = false;
-        expect(buildTabPatch(cfg, createDefaultConfig(), ['rpgCombat']).classSystem).not.toHaveProperty('lorebooksEnabled');
+        cfg.classSystem.legacyFlag = true;
+        expect(buildTabPatch(cfg, createDefaultConfig(), ['rpgCombat']).classSystem).not.toHaveProperty('legacyFlag');
     });
 
     it('keeps the active ruleset unless switching is requested or its schema is deleted', () => {
@@ -133,7 +133,7 @@ describe('resetTabs', () => {
     it('undoes a full reset across mixed scopes', () => {
         setTabScope('rpgCombat', 'character', CHAR);
         updateScopedConfig('rpgCombat', CHAR, t => { t.diceStrictness = 'full'; t.combat.gridSize = 20; });
-        updateScopedConfig('blueprints', CHAR, t => { t.diceStrictness = 'dramatic'; t.modules.combat = true; });
+        updateScopedConfig('blueprints', CHAR, t => { t.modules.combat = true; });
         getSettingsRoot().portableNpcLibrary.push({ name: 'Mira' });
         const before = snapshot();
 
@@ -141,10 +141,82 @@ describe('resetTabs', () => {
         const root = getSettingsRoot();
         expect(root.globalConfig).toEqual(createDefaultConfig('lite_rp'));
         expect(root.charConfigs[CHAR].combat.gridSize).toBe(10);
+        expect(root.charConfigs[CHAR].diceStrictness).toBe('off');
         expect(root.portableNpcLibrary).toHaveLength(1);
 
         undo();
         expect(snapshot()).toEqual(before);
+    });
+
+    it('supports independent Option 1A scoping for workers vs decisions', () => {
+        // workers stays global; decisions is character-scoped
+        setTabScope('decisions', 'character', CHAR);
+        updateScopedConfig('workers', CHAR, t => {
+            t.decisions.endpointUrl = 'https://global.example/v1/decisions';
+            t.decisions.apiKey = 'sk-global';
+            t.decisions.model = 'global/model';
+        });
+        updateScopedConfig('decisions', CHAR, t => {
+            t.decisions.enabled = true;
+            t.decisions.endpointUrl = 'https://stale-char.example/v1/decisions';
+            t.decisions.apiKey = 'sk-stale-char';
+            t.decisions.customList = [{ id: 'oath', name: 'Oath', instructions: 'Broken?' }];
+        });
+
+        const eff = getEffectiveConfig(CHAR);
+        expect(eff.decisions.endpointUrl).toBe('https://global.example/v1/decisions');
+        expect(eff.decisions.apiKey).toBe('sk-global');
+        expect(eff.decisions.model).toBe('global/model');
+        expect(eff.decisions.enabled).toBe(true);
+        expect(eff.decisions.customList).toHaveLength(1);
+
+        // Reverse: workers character-scoped; decisions global
+        setTabScope('workers', 'character', CHAR);
+        setTabScope('decisions', 'global', CHAR);
+        updateScopedConfig('workers', CHAR, t => { t.decisions.model = 'char/model'; });
+        updateScopedConfig('decisions', CHAR, t => { t.decisions.enabled = false; });
+
+        const effRev = getEffectiveConfig(CHAR);
+        expect(effRev.decisions.model).toBe('char/model');
+        expect(effRev.decisions.enabled).toBe(false);
+    });
+
+    it('resets workers and decisions without clobbering each other, and preserves lorebook user content', () => {
+        updateScopedConfig('workers', CHAR, t => {
+            t.decisions.apiKey = 'sk-keep';
+            t.decisions.model = 'custom/model';
+            t.decisions.enabled = true;
+            t.decisions.customList = [{ id: 'w1', name: 'W1', instructions: 'Check' }];
+        });
+        updateScopedConfig('lorebook', CHAR, t => {
+            t.lorebook.campaignPrefix = 'MyCamp';
+            t.lorebook.managedBooks = ['BookA'];
+            t.lorebook.stickyTurns = 9;
+        });
+
+        resetTabs(['workers'], CHAR);
+        let eff = getEffectiveConfig(CHAR);
+        expect(eff.decisions.apiKey).toBe('sk-keep');
+        expect(eff.decisions.model).toBe('liquid/d1.2');
+        expect(eff.decisions.enabled).toBe(true);
+        expect(eff.decisions.customList).toHaveLength(1);
+
+        resetTabs(['decisions'], CHAR);
+        eff = getEffectiveConfig(CHAR);
+        expect(eff.decisions.apiKey).toBe('sk-keep');
+        expect(eff.decisions.enabled).toBe(false);
+        expect(eff.decisions.customList).toHaveLength(1);
+
+        resetTabs(['lorebook'], CHAR);
+        eff = getEffectiveConfig(CHAR);
+        expect(eff.lorebook.campaignPrefix).toBe('MyCamp');
+        expect(eff.lorebook.managedBooks).toEqual(['BookA']);
+        expect(eff.lorebook.stickyTurns).toBe(3);
+
+        resetTabs(['lorebook'], CHAR, { replaceContent: true });
+        eff = getEffectiveConfig(CHAR);
+        expect(eff.lorebook.campaignPrefix).toBe('');
+        expect(eff.lorebook.managedBooks).toEqual([]);
     });
 
     it('copies a tab from Global without changing Global', () => {

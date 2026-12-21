@@ -567,11 +567,19 @@ describe('Cartridge Redaction & Tab Reset Safety', () => {
         const defaults = createDefaultConfig('full_rpg');
         expect(listUserContent(cfg, defaults, ['workers'])).toEqual([
             'Decisions API key',
+        ]);
+        expect(listUserContent(cfg, defaults, ['decisions'])).toEqual([
             'custom decisions list (1)',
         ]);
-        const kept = buildTabPatch(cfg, defaults, ['workers']);
-        expect(kept.decisions.apiKey).toBe('secret-live-key');
-        expect(kept.decisions.customList).toHaveLength(1);
+        const keptWorkers = buildTabPatch(cfg, defaults, ['workers']);
+        expect(keptWorkers.decisions.apiKey).toBe('secret-live-key');
+        expect(keptWorkers.decisions.customList).toHaveLength(1);
+        expect(keptWorkers.decisions.enabled).toBe(true);
+
+        const keptDecisions = buildTabPatch(cfg, defaults, ['decisions']);
+        expect(keptDecisions.decisions.apiKey).toBe('secret-live-key');
+        expect(keptDecisions.decisions.customList).toHaveLength(1);
+        expect(keptDecisions.decisions.enabled).toBe(false);
     });
 });
 

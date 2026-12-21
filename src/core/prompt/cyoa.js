@@ -20,16 +20,20 @@ export const STARTER_CYOA_CONTEXT_SLOTS = [
 ];
 
 export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null) {
-    const slots = Array.isArray(activeSlotsOverride) && activeSlotsOverride.length
-        ? activeSlotsOverride
-        : (Array.isArray(cyoaConfig.slots) && cyoaConfig.slots.length
-            ? cyoaConfig.slots
-            : [
-                { type: 'NORMAL', label: 'Direct Action' },
-                { type: 'NORMAL', label: 'Dialogue / Social' },
-                { type: 'NARRATIVE', label: 'Cautious / Investigative' },
-                { type: 'NARRATIVE', label: 'Bold / Unexpected' },
-            ]);
+    let slots;
+    if (Array.isArray(activeSlotsOverride) && activeSlotsOverride.length) {
+        slots = activeSlotsOverride;
+    } else if (Array.isArray(cyoaConfig.slots) && cyoaConfig.slots.length) {
+        const pinned = cyoaConfig.slots.filter(s => s && s.mode !== 'decision' && s.pinned !== false);
+        slots = pinned.length ? pinned : cyoaConfig.slots;
+    } else {
+        slots = [
+            { type: 'NORMAL', label: 'Direct Action' },
+            { type: 'NORMAL', label: 'Dialogue / Social' },
+            { type: 'NARRATIVE', label: 'Cautious / Investigative' },
+            { type: 'NARRATIVE', label: 'Bold / Unexpected' },
+        ];
+    }
 
     const slotLines = slots.map((s, i) => {
         const tag = s.type === 'PREFIX' && s.prefix ? `Start with "${s.prefix}"` : s.label || s.type;

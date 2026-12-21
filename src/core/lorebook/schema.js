@@ -17,9 +17,9 @@ export const DEFAULT_LOREBOOK_CONFIG = Object.freeze({
     nativeCoexistence: 'supplement',
     anchorPlacement: 'static_tail',
     maxActivations: 12,
-    maxLoreTokens: 2400,
+    maxLoreTokens: 1200,
     runEveryTurns: 2,
-    mode: 'basic',
+    cleanupOnNewChat: 'off', // 'off' | 'on_chat_delete' | 'on_new_chat'
     campaignPrefix: '',
     managedBooks: [],
     includeDisabledInManaged: true,
@@ -28,6 +28,7 @@ export const DEFAULT_LOREBOOK_CONFIG = Object.freeze({
     graphDamping: 0.35,
     taxonomyEnabled: false,
     maxFoldersOpen: 3,
+    folderThreshold: 0.5,
     workingMemoryEnabled: true,
     stickyTurns: 3,
     activateThreshold: 0.60,
@@ -38,6 +39,41 @@ export const DEFAULT_LOREBOOK_CONFIG = Object.freeze({
     ambiguityRerankEnabled: true,
     ambiguityRerankCap: 10,
 });
+
+export const LOREBOOK_STRATEGY_PRESETS = Object.freeze({
+    hybrid_expansion: Object.freeze({
+        strategy: 'hybrid_expansion',
+        decisionsExpansionEnabled: true,
+        ambiguityRerankEnabled: true,
+        narratorToolsEnabled: false,
+    }),
+    bm25_graph: Object.freeze({
+        strategy: 'bm25_graph',
+        decisionsExpansionEnabled: false,
+        ambiguityRerankEnabled: false,
+        narratorToolsEnabled: false,
+    }),
+    full_stack: Object.freeze({
+        strategy: 'full_stack',
+        decisionsExpansionEnabled: true,
+        ambiguityRerankEnabled: true,
+        narratorToolsEnabled: true,
+    }),
+    legacy: Object.freeze({
+        strategy: 'legacy',
+        decisionsExpansionEnabled: false,
+        ambiguityRerankEnabled: false,
+        narratorToolsEnabled: false,
+    }),
+});
+
+export function applyLorebookStrategyPreset(loreCfg = {}, strategy = 'hybrid_expansion') {
+    const preset = LOREBOOK_STRATEGY_PRESETS[strategy] || LOREBOOK_STRATEGY_PRESETS.hybrid_expansion;
+    return {
+        ...mergeLorebookConfig(loreCfg),
+        ...preset,
+    };
+}
 
 /**
  * Normalizes a string list field (array or comma-separated string) into trimmed non-empty strings.

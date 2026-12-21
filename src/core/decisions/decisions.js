@@ -210,7 +210,6 @@ export function createDefaultDecisionsConfig() {
             cyoaTuning: {
                 enabled: true,
                 threshold: 0.55,
-                targetCount: 4,
                 instructions: 'Does this CYOA choice archetype fit the immediate dramatic situation and player opportunities?',
             },
             combatDetection: {
@@ -611,8 +610,8 @@ export function buildPreTurnDecisionQuestions({
     };
 
     // 1. Pre-Turn Semantic Lorebook Activation, O(1) Query Expansion & Folder Routing
-    if (enabledMods.lorebookAgent) {
-        const loreStrategy = config.lorebook?.strategy;
+    const loreStrategy = config.lorebook?.strategy;
+    if (enabledMods.lorebookAgent && loreStrategy !== 'bm25_graph') {
         const expansionExplicitlyOn = config.lorebook?.decisionsExpansionEnabled === true;
         const expansionEnabled = Boolean(
             tasks.lorebookExpansion?.enabled &&

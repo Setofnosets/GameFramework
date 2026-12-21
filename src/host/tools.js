@@ -277,7 +277,9 @@ export function syncNativeTools(runtime) {
     }
 
     // 5. Proposal D: Narrator On-Demand Lorebook Tools
-    if (cfg.modules?.lorebookAgent && cfg.lorebook?.narratorToolsEnabled && runtime.lorebook) {
+    const loreToolsOn = cfg.lorebook?.narratorToolsEnabled === true
+        || (cfg.lorebook?.narratorToolsEnabled === undefined && cfg.lorebook?.strategy === 'full_stack');
+    if (cfg.modules?.lorebookAgent && loreToolsOn && runtime.lorebook) {
         ToolManager.registerFunctionTool({
             name: 'SearchLorebook',
             displayName: 'Search Lorebook (GameFramework)',

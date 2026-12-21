@@ -13,6 +13,7 @@ import {
     saveWorldInfo,
     createNewWorldInfo,
     createWorldInfoEntry,
+    deleteWorldInfo,
     sendLlmRequest,
     saveMetadataDebounced,
     world_names,
@@ -114,6 +115,7 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
                 workingMemory: {},
                 aiSummaryCache: {},
                 lastTurnStats: null,
+                createdBooks: [],
             };
         }
         const lm = meta.gf_lore_state;
@@ -123,6 +125,7 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         if (!Array.isArray(lm.keywordIds)) lm.keywordIds = [];
         if (!Array.isArray(lm.toolPulledIds)) lm.toolPulledIds = [];
         if (!Array.isArray(lm.nativeActiveIds)) lm.nativeActiveIds = [];
+        if (!Array.isArray(lm.createdBooks)) lm.createdBooks = [];
         if (!lm.rollbackHistory) lm.rollbackHistory = {};
         if (!lm.workingMemory || typeof lm.workingMemory !== 'object') lm.workingMemory = {};
         if (!lm.aiSummaryCache || typeof lm.aiSummaryCache !== 'object') lm.aiSummaryCache = {};
@@ -187,12 +190,68 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         return taxonomy;
     }
 
+    function recordCreatedBook(bookName) {
+        if (!/^GF_/i.test(String(bookName || ''))) return;
+        const lm = getLoreMeta();
+        if (!lm) return;
+        if (!lm.createdBooks.includes(bookName)) {
+            lm.createdBooks.push(bookName);
+            saveMetadataDebounced();
+        }
+    }
+
+    function getExistingCampaignBookNames(customPrefix = null) {
+        const lm = getLoreMeta();
+        const candidates = [
+            ...getAllCampaignBookNames(customPrefix),
+            ...((lm?.createdBooks || []).filter(n => /^GF_/i.test(String(n || '')))),
+        ];
+        const unique = [...new Set(candidates.filter(Boolean))];
+        if (!Array.isArray(world_names)) return [];
+        const existing = new Set(world_names);
+        return unique.filter(name => existing.has(name));
+    }
+
+    async function deleteCampaignBooks({ customPrefix = null, bookNames = null } = {}) {
+        const rawTargets = Array.isArray(bookNames) && bookNames.length
+            ? bookNames.filter(n => /^GF_/i.test(String(n || '')))
+            : getExistingCampaignBookNames(customPrefix);
+        const uniqueTargets = [...new Set(rawTargets.filter(Boolean))];
+        if (!uniqueTargets.length) return { ok: true, deleted: [] };
+
+        const existingSet = Array.isArray(world_names) ? new Set(world_names) : null;
+        const targets = existingSet ? uniqueTargets.filter(n => existingSet.has(n)) : uniqueTargets;
+        if (!targets.length) return { ok: true, deleted: [] };
+
+        const deleted = [];
+        if (typeof deleteWorldInfo === 'function') {
+            for (const name of targets) {
+                try {
+                    const ok = await deleteWorldInfo(name);
+                    if (ok !== false) deleted.push(name);
+                } catch { /* ignore individual deletion failure */ }
+            }
+        }
+
+        const lm = getLoreMeta();
+        if (lm && deleted.length) {
+            const delSet = new Set(deleted);
+            lm.createdBooks = (lm.createdBooks || []).filter(n => !delSet.has(n));
+            saveMetadataDebounced();
+        }
+        resetCache();
+        await refreshIndex().catch(() => {});
+        onUpdated?.();
+        return { ok: true, deleted };
+    }
+
     async function ensureBook(bookName) {
         if (typeof loadWorldInfo !== 'function') return null;
         let data = await loadWorldInfo(bookName).catch(() => null);
         if (!data && typeof createNewWorldInfo === 'function') {
             await createNewWorldInfo(bookName, { interactive: false }).catch(() => {});
             data = await loadWorldInfo(bookName).catch(() => null);
+            if (data) recordCreatedBook(bookName);
         }
         return data;
     }
@@ -728,6 +787,7 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
             }
         }
         if (!data) return;
+        recordCreatedBook(overlayName);
         for (const n of notes) {
             const entry = createWorldInfoEntry(overlayName, data);
             if (!entry) continue;
@@ -915,5 +975,7 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         branchCampaignBooks,
         getCategoryBookName,
         getAllCampaignBookNames,
+        getExistingCampaignBookNames,
+        deleteCampaignBooks,
     };
 }

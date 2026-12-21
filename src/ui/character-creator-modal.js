@@ -674,8 +674,18 @@ export function openCartridgeModal(runtime = {}) {
         for (const g of applied.appliedGroups) {
             const slice = check.cartridge.payload[g];
             if (!slice) continue;
-            if (g === 'blueprints' || g === 'trackers' || g === 'writing' || g === 'rpgCombat') {
+            if (g === 'trackers' || g === 'writing') {
                 updateScopedConfig(g, charKey, t => { Object.assign(t, slice); });
+            } else if (g === 'blueprints' && slice && typeof slice === 'object') {
+                const { tokenBudget, diceStrictness, ...bpRest } = slice;
+                if (Object.keys(bpRest).length) updateScopedConfig('blueprints', charKey, t => { Object.assign(t, bpRest); });
+                if (tokenBudget !== undefined) updateScopedConfig('xray', charKey, t => { t.tokenBudget = tokenBudget; });
+                if (diceStrictness !== undefined) updateScopedConfig('rpgCombat', charKey, t => { t.diceStrictness = diceStrictness; });
+            } else if (g === 'rpgCombat' && slice && typeof slice === 'object') {
+                const { lorebook, worldProgression, ...rpgRest } = slice;
+                if (Object.keys(rpgRest).length) updateScopedConfig('rpgCombat', charKey, t => { Object.assign(t, rpgRest); });
+                if (lorebook !== undefined) updateScopedConfig('lorebook', charKey, t => { t.lorebook = { ...(t.lorebook || {}), ...lorebook }; });
+                if (worldProgression !== undefined) updateScopedConfig('trackers', charKey, t => { t.worldProgression = { ...(t.worldProgression || {}), ...worldProgression }; });
             } else if (g === 'scripts') {
                 updateScopedConfig('scripts', charKey, t => {
                     const incomingLib = Array.isArray(slice.library) ? slice.library : (Array.isArray(slice) ? slice : []);
@@ -690,14 +700,15 @@ export function openCartridgeModal(runtime = {}) {
                     t.scripts = { ...(t.scripts || {}), ...(Array.isArray(slice) ? {} : slice), library: merged };
                 });
             } else if (g === 'decisions' && slice && typeof slice === 'object' && !Array.isArray(slice)) {
-                updateScopedConfig('workers', charKey, t => {
+                updateScopedConfig('decisions', charKey, t => {
                     const prev = t.decisions && typeof t.decisions === 'object' ? t.decisions : {};
-                    t.decisions = {
-                        ...prev,
-                        ...slice,
-                        apiKey: slice.apiKey || prev.apiKey || '',
-                        tasks: { ...(prev.tasks || {}), ...(slice.tasks || {}) },
-                    };
+                    const next = { ...prev };
+                    if (slice.enabled !== undefined) next.enabled = slice.enabled;
+                    if (slice.tasks && typeof slice.tasks === 'object') {
+                        next.tasks = { ...(prev.tasks || {}), ...slice.tasks };
+                    }
+                    if (Array.isArray(slice.customList)) next.customList = slice.customList;
+                    t.decisions = next;
                 });
             } else if (g === 'classCodex') {
                 runtime.store?.recordUserEdit?.('classSystem', { delta: { hydrateCards: slice }, summary: 'Imported Class Codex from cartridge' });
