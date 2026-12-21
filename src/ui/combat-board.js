@@ -23,7 +23,9 @@ import {
     getSkillCost,
     deployUnit,
     finishDeployment,
+    isDowned,
 } from '../core/combat/combat-engine.js';
+import { defaultRow } from '../core/combat/rules.js';
 import {
     getReachableCells,
     getTargetableCells,
@@ -107,7 +109,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         }
 
         const livingAllies = board.units.filter(u => u.side === 'ally' && !u.defeated);
-        const activeAlly = board.turnStyle === 'initiative'
+        const activeAlly = board.turnStyle === 'initiative' && board.phase !== 'deployment'
             ? livingAllies.find(u => u.id === board.activeUnitId && !isAiControlled(board, u))
             : null;
         const pc = activeAlly || livingAllies.find(u => u.id === selectedAllyId) || livingAllies[0] || board.units[0];
@@ -122,7 +124,8 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         // Preview only: aim at the hovered unit/cell, else the nearest legal enemy (or self for support skills).
         const selSkill = selectedAction.skillId ? board.skills?.[selectedAction.skillId] : null;
         const role = selSkill ? getSkillTargetRole(selSkill) : 'hostile';
-        const hoverUnit = hoveredCell ? board.units.find(u => !u.defeated && u.x === hoveredCell.x && u.y === hoveredCell.y) : null;
+        const onBoard = (u) => !u.defeated || isDowned(u);
+        const hoverUnit = hoveredCell ? board.units.find(u => onBoard(u) && u.x === hoveredCell.x && u.y === hoveredCell.y) : null;
         const previewTarget = hoverUnit || (role === 'hostile' ? enemies[0] : pc);
         const prevObj = previewAction(board, pc.id, {
             ...selectedAction,
@@ -162,7 +165,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
 
         const deployBanner = board.phase === 'deployment'
             ? `<div class="gf-card gf-deploy-banner" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <span><strong>Deployment Phase</strong> — Click highlighted left-lane cells to position ${esc(pc.name)}.</span>
+                <span><strong>Deployment Phase</strong> — Click a highlighted cell to place ${esc(pc.name)}. Click another ally to place them next.</span>
                 <button type="button" class="gf-btn-xs gf-btn-primary gf-start-battle">Start Battle</button>
             </div>`
             : '';
@@ -185,10 +188,14 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             const t = targets.get(u.id);
             return t ? (t.legal ? `Legal target${t.hitPct != null ? ` · ${t.hitPct}% to hit` : ''}` : `Can't target: ${t.reason}`) : u.name;
         };
+        const tradOrder = (side) => board.units
+            .filter(u => u.side === side && !u.fled)
+            .sort((a, b) => (defaultRow(a) === 'front' ? 0 : 1) - (defaultRow(b) === 'front' ? 0 : 1));
         const tradCardBody = (u) => {
             const t = targets.get(u.id);
             const f = floaters.get(u.id);
-            return `<div class="gf-unit-card-head"><strong>${esc(u.name)}</strong>${u.defeated ? '<span class="gf-badge gf-badge-warn">Down</span>' : ''}${t?.legal && t.hitPct != null ? `<span class="gf-tok-hit">${t.hitPct}%</span>` : ''}${f ? `<span class="gf-floater ${f > 0 ? 'gf-floater-heal' : 'gf-floater-dmg'}">${f > 0 ? '+' : ''}${f}</span>` : ''}</div>
+            const st = u.dead ? 'Dead' : isDowned(u) ? (u.stable ? 'Stable' : 'Dying') : u.brokenReason === 'surrender' ? 'Surrendered' : u.defeated ? 'Down' : '';
+            return `<div class="gf-unit-card-head"><strong>${u.isBoss ? '♛ ' : ''}${esc(u.name)}</strong><span class="gf-badge">${defaultRow(u) === 'back' ? 'Back' : 'Front'}</span>${st ? `<span class="gf-badge gf-badge-warn">${st}</span>` : ''}${t?.legal && t.hitPct != null ? `<span class="gf-tok-hit">${t.hitPct}%</span>` : ''}${f ? `<span class="gf-floater ${f > 0 ? 'gf-floater-heal' : 'gf-floater-dmg'}">${f > 0 ? '+' : ''}${f}</span>` : ''}</div>
                 <div class="gf-kv"><span>HP</span><span>${Math.max(0, u.hp)}/${u.maxHp}</span></div>
                 ${barHtml(u.hp, u.maxHp, 'hp', { tier: hpTier(u) })}
                 ${u.maxWillpower ? `<div class="gf-kv"><span>Willpower</span><span>${u.willpower}/${u.maxWillpower}</span></div>${barHtml(u.willpower, u.maxWillpower, 'wp')}` : ''}
@@ -198,7 +205,12 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         let gridHtml = '';
         if (board.mode === 'tactical' && board.grid) {
             const { width, height, cells } = board.grid;
-            const unitByPos = new Map(board.units.filter(u => !u.defeated).map(u => [`${u.x},${u.y}`, u]));
+            // Fallen units stay on the board (dimmed); a standing unit drawn on the same cell wins.
+            const unitByPos = new Map();
+            for (const u of board.units.filter(x => !x.fled && x.defeated && !isDowned(x))) unitByPos.set(`${u.x},${u.y}`, u);
+            for (const u of board.units.filter(onBoard)) unitByPos.set(`${u.x},${u.y}`, u);
+            const teleSet = new Set((board.bossTelegraph?.cells || []).map(c => `${c.x},${c.y}`));
+            const zone = board.phase === 'deployment' ? (board.deploymentZone || { minX: 0, maxX: 2 }) : null;
             const rows = [];
             for (let y = 0; y < height; y++) {
                 for (let x = 0; x < width; x++) {
@@ -207,6 +219,8 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     const isAoe = aoeSet.has(key);
                     const isMove = moveSet.has(key);
                     const isAtk = atkSet.has(key);
+                    const isTele = teleSet.has(key);
+                    const isDeploy = zone && x >= zone.minX && x <= zone.maxX && cells[y][x] !== 'wall';
                     const terr = cells[y][x];
                     const classes = [
                         'gf-grid-cell',
@@ -214,6 +228,8 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                         isAoe ? 'gf-aoe-cell' : '',
                         isMove ? 'gf-move-cell' : '',
                         isAtk ? 'gf-atk-cell' : '',
+                        isTele ? 'gf-telegraph-cell' : '',
+                        isDeploy ? 'gf-deploy-cell' : '',
                     ].filter(Boolean).join(' ');
                     rows.push(`
                         <div class="${classes}" data-x="${x}" data-y="${y}">
@@ -233,7 +249,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                 <div class="gf-trad-arena">
                     <div class="gf-trad-col">
                         <div class="gf-section-label">Allies</div>
-                        ${board.units.filter(u => u.side === 'ally').map(u => `
+                        ${tradOrder('ally').map(u => `
                             <div class="gf-card gf-ally-card ${tradCardClasses(u)}" data-ally-id="${u.id}" title="${esc(tradTip(u))}">
                                 ${tradCardBody(u)}
                             </div>
@@ -241,7 +257,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                     </div>
                     <div class="gf-trad-col">
                         <div class="gf-section-label">Enemies</div>
-                        ${board.units.filter(u => u.side === 'enemy').map(u => `
+                        ${tradOrder('enemy').map(u => `
                             <div class="gf-card gf-enemy-card ${tradCardClasses(u)}" data-target-id="${u.id}" title="${esc(tradTip(u))}">
                                 ${tradCardBody(u)}
                             </div>
@@ -252,6 +268,8 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         }
 
         const noAction = !myTurn || !budget.action;
+        const stabilizeTargets = board.units.filter(u => u.side === pc.side && isDowned(u) && !u.stable
+            && (board.mode !== 'tactical' || Math.max(Math.abs(u.x - pc.x), Math.abs(u.y - pc.y)) <= 1));
         const formButtons = Object.entries(pc.formLoadouts || {}).map(([fid, lo]) => (
             `<button type="button" class="gf-btn-xs ${pc.activeFormId === fid ? 'gf-btn-primary' : ''}" data-form="${esc(fid)}" ${noAction || pc.activeFormId === fid ? 'disabled' : ''} title="${esc(`${lo.replaceSkills ? 'Full-Shift' : 'Additive Aspect'} · ${lo.duration?.mode === 'rounds' ? `${lo.duration.rounds} rounds` : lo.duration?.mode === 'combat' ? 'this fight only' : 'at will'}: ${(lo.skillNames || []).join(', ') || 'no form skills'}`)}"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${esc(lo.name)}</button>`
         )).join('') + (pc.activeFormId ? `<button type="button" class="gf-btn-xs" data-form="" ${noAction ? 'disabled' : ''}>Revert Form</button>` : '');
@@ -259,9 +277,11 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
         const errorHtml = lastError ? `<div class="gf-action-error" style="color:var(--gf-danger);">${esc(lastError)}</div>` : '';
         const previewHtml = prevObj.legal
             ? (prevObj.hitPct !== undefined
-                ? `Preview: ${prevObj.attacks}x Strike | Hit ${prevObj.hitPct}% (Crit ${prevObj.critPct}%) | Est Dmg ${prevObj.minDmg}–${prevObj.maxDmg} (avg ${prevObj.avgDmg})`
+                ? (prevObj.skillName
+                    ? `Preview: ${esc(prevObj.skillName)} | Hit ${prevObj.hitPct}%${prevObj.saveDc ? ` | ${prevObj.saveAbility.toUpperCase()} DC ${prevObj.saveDc}` : ''}${prevObj.maxDmg ? ` | Dmg ${prevObj.minDmg}–${prevObj.maxDmg}${prevObj.damageType ? ` ${esc(prevObj.damageType)}` : ''}` : ''}${prevObj.modeNote ? ` | ${esc(prevObj.modeNote)}` : ''}`
+                    : `Preview: ${prevObj.attacks}x Strike | Hit ${prevObj.hitPct}% (Crit ${prevObj.critPct}%) | Est Dmg ${prevObj.minDmg}–${prevObj.maxDmg} (avg ${prevObj.avgDmg})${prevObj.modeNote ? ` | ${esc(prevObj.modeNote)}` : ''}`)
                 : prevObj.skillName
-                    ? `Preview: ${esc(prevObj.skillName)}${prevObj.hitPct !== undefined ? ` | Hit ${prevObj.hitPct}%` : ''}${prevObj.saveDc ? ` | ${prevObj.saveAbility.toUpperCase()} DC ${prevObj.saveDc} (Fail ${prevObj.saveFailPct ?? '?'}%)` : ''}${prevObj.maxDmg ? ` | Dmg ${prevObj.minDmg}–${prevObj.maxDmg}` : ''}${prevObj.maxHeal ? ` | Heal ${prevObj.minHeal}–${prevObj.maxHeal}` : ''}`
+                    ? `Preview: ${esc(prevObj.skillName)}${prevObj.saveDc ? ` | ${prevObj.saveAbility.toUpperCase()} DC ${prevObj.saveDc} (Fail ${prevObj.saveFailPct ?? '?'}%)` : ''}${prevObj.maxDmg ? ` | Dmg ${prevObj.minDmg}–${prevObj.maxDmg}${prevObj.damageType ? ` ${esc(prevObj.damageType)}` : ''}` : ''}${prevObj.maxHeal ? ` | Heal ${prevObj.minHeal}–${prevObj.maxHeal}` : ''}`
                     : 'Ready')
             : `Blocked: ${esc(prevObj.reason)}`;
 
@@ -270,6 +290,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                 <div class="gf-modal-header">
                     <strong>${board.mode === 'tactical' ? 'Tactical Grid Combat' : 'Traditional Turn-Based Combat'} — Round ${board.round}</strong>
                     <div class="gf-header-right">
+                        <button type="button" class="gf-btn-xs gf-export-state" title="Download the full board state as JSON">Export State</button>
                         <button type="button" class="gf-btn-xs gf-toggle-ledger">Resource Ledger (${board.resourceLedger.spent.length})</button>
                         <button type="button" class="gf-btn-xs gf-finish-combat">${board.finished ? 'Commit & Close' : 'End / Flee'}</button>
                     </div>
@@ -310,7 +331,8 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                             }).join('')}
                             ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}" ${noAction ? 'disabled' : ''} title="${esc(it.description || it.name)}"><i class="fa-solid fa-flask" aria-hidden="true"></i> ${esc(it.name || 'Item')} <small>x${it.qty}</small></button>`).join('')}
                             ${formButtons}
-                            <button type="button" class="gf-btn-xs" data-act="defend" ${noAction ? 'disabled' : ''}>Defend</button>
+                            ${stabilizeTargets.map(d => `<button type="button" class="gf-btn-xs gf-stabilize-btn" data-stabilize="${esc(d.id)}" ${noAction ? 'disabled' : ''} title="DC 10 check to stop ${esc(d.name)}'s death saves">✚ Stabilize ${esc(d.name)}</button>`).join('')}
+                            <button type="button" class="gf-btn-xs" data-act="defend" ${noAction ? 'disabled' : ''} title="Attacks against you have disadvantage until your next turn.">Defend</button>
                             <button type="button" class="gf-btn-xs" data-act="wait" ${!myTurn ? 'disabled' : ''} title="End this character's turn.">Wait</button>
                             <button type="button" class="gf-btn-xs" data-act="flee" ${noAction ? 'disabled' : ''} title="Leave the battle. If every ally flees, the fight ends in a retreat.">Flee</button>
                             <button type="button" class="gf-btn-xs gf-obs-btn">${pc.observing ? '⚔ Join Fight' : '👁 Observe'}</button>
@@ -348,6 +370,18 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             inspectId = null;
             render();
         });
+
+        overlayEl.querySelector('.gf-export-state')?.addEventListener('click', () => {
+            const blob = new Blob([JSON.stringify(board, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `gf-combat-round${board.round}.json`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        });
+        overlayEl.querySelectorAll('[data-stabilize]').forEach(btn => btn.addEventListener('click', () => {
+            commit(executeAction(board, { actorId: pc.id, type: 'stabilize', targetId: btn.dataset.stabilize }));
+        }));
 
         overlayEl.querySelector('.gf-toggle-ledger').addEventListener('click', () => {
             showLedger = !showLedger;
@@ -447,10 +481,10 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                 }
             });
             cell.addEventListener('click', () => {
-                const clickedUnit = board.units.find(u => !u.defeated && u.x === x && u.y === y);
+                const clickedUnit = board.units.find(u => onBoard(u) && u.x === x && u.y === y);
                 const supportSkill = selectedAction.type === 'skill' && role !== 'hostile';
-                if (clickedUnit && clickedUnit.side === 'ally' && clickedUnit.id !== pc.id && !supportSkill
-                    && !isAiControlled(board, clickedUnit) && board.turnStyle !== 'initiative') {
+                if (clickedUnit && clickedUnit.side === 'ally' && clickedUnit.id !== pc.id && !supportSkill && !clickedUnit.defeated
+                    && !isAiControlled(board, clickedUnit) && (board.turnStyle !== 'initiative' || board.phase === 'deployment')) {
                     selectedAllyId = clickedUnit.id;
                     lastError = '';
                     render();
@@ -458,7 +492,9 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                 }
                 if (board.phase === 'deployment') {
                     const res = deployUnit(board, pc.id, x, y);
+                    lastError = res.ok ? '' : res.reason;
                     if (res.ok) runtime.setActiveCombat(res.board);
+                    else render();
                     return;
                 }
                 if ((selectedAction.type === 'attack' || selectedAction.type === 'multiattack') && (!clickedUnit || clickedUnit.side === pc.side)) {

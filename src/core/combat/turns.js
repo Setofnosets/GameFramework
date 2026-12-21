@@ -15,6 +15,8 @@ const ACTION_SLOT = {
     defend: 'action',
     dash: 'action',
     flee: 'action',
+    surrender: 'action',
+    stabilize: 'action',
     transform: 'action',
     revert_form: 'action',
     wait: 'none',

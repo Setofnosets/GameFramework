@@ -12,7 +12,9 @@ import {
     describeBudget,
     describeSkillUses,
     isAiControlled,
+    isDowned,
 } from '../core/combat/combat-engine.js';
+import { defaultRow } from '../core/combat/rules.js';
 
 export function esc(s) {
     return String(s ?? '')
@@ -22,7 +24,7 @@ export function esc(s) {
         .replace(/"/g, '&quot;');
 }
 
-const DEBUFF_RE = /stun|poison|prone|frighten|fear|burn|bleed|restrain|blind|charm|slow|paraly|grappl|weaken|curse|sleep|daze|deafen|surrender|exhaust|silence|taunt|marked|vulnerab/i;
+const DEBUFF_RE = /rout|dying|stun|poison|prone|frighten|fear|burn|bleed|restrain|blind|charm|slow|paraly|grappl|weaken|curse|sleep|daze|deafen|surrender|exhaust|silence|taunt|marked|vulnerab/i;
 const BUFF_RE = /defend|bless|haste|shield|ward|regen|inspir|rage|barkskin|invis|protect|guard|empower|aura/i;
 
 /** Classifies one status entry for display: label, rounds left, and whether it helps or hurts. */
@@ -31,7 +33,7 @@ export function describeStatus(s) {
     if (typeof s === 'string') {
         const label = s === 'defending' ? 'Defending' : s;
         const kind = DEBUFF_RE.test(s) ? 'debuff' : BUFF_RE.test(s) ? 'buff' : 'neutral';
-        return { label, rounds: null, kind, tip: s === 'defending' ? '+2 AC until your next turn' : label };
+        return { label, rounds: null, kind, tip: s === 'defending' ? 'Attacks against them have disadvantage until their next turn' : label };
     }
     const label = String(s.name || s.behavior || 'Effect');
     const parts = [];
@@ -88,6 +90,9 @@ export function tokenHtml(board, u, { selected = false, active = false, target =
     const classes = [
         'gf-token',
         `gf-side-${u.side}`,
+        u.isBoss ? 'gf-token-boss' : '',
+        isDowned(u) ? 'gf-token-downed' : '',
+        u.dead || (u.defeated && !isDowned(u)) ? 'gf-token-corpse' : '',
         selected ? 'gf-token-selected' : '',
         active ? 'gf-token-active' : '',
         target ? (target.legal ? 'gf-token-legal' : 'gf-token-illegal') : '',
@@ -95,7 +100,7 @@ export function tokenHtml(board, u, { selected = false, active = false, target =
         u.activeFormId ? 'gf-token-form' : '',
     ].filter(Boolean).join(' ');
     const tipLines = [
-        `${u.name} · ${u.hp}/${u.maxHp} HP`,
+        `${u.name} · ${Math.max(0, u.hp)}/${u.maxHp} HP${unitStateLabel(u) ? ` · ${unitStateLabel(u)}` : ''}`,
         u.maxWillpower ? `WP ${u.willpower}/${u.maxWillpower}` : '',
         statuses.length ? statuses.map(s => s.label).join(', ') : '',
         target ? (target.legal ? `Legal target${target.hitPct != null ? ` · ${target.hitPct}% to hit` : ''}` : `Can't target: ${target.reason}`) : '',
@@ -104,13 +109,44 @@ export function tokenHtml(board, u, { selected = false, active = false, target =
         ? `<span class="gf-floater ${floater > 0 ? 'gf-floater-heal' : 'gf-floater-dmg'}">${floater > 0 ? '+' : ''}${floater}</span>`
         : '';
     return `<span class="${classes}" data-unit-id="${esc(u.id)}" title="${esc(tipLines)}">
-        <span class="gf-tok-name">${esc(String(u.name || '?').slice(0, 3))}</span>
+        <span class="gf-tok-name">${u.isBoss ? '♛' : ''}${esc(String(u.name || '?').slice(0, 3))}${u.dead ? ' ✝' : ''}</span>
+        ${isDowned(u) ? deathSavePipsHtml(u) : ''}
         ${barHtml(u.hp, u.maxHp, 'hp', { tier: hpTier(u), label: `${u.name} HP` })}
         ${u.maxWillpower ? barHtml(u.willpower, u.maxWillpower, 'wp', { label: `${u.name} willpower` }) : ''}
         ${dots ? `<span class="gf-tok-dots">${dots}</span>` : ''}
         ${target?.legal && target.hitPct != null ? `<span class="gf-tok-hit">${target.hitPct}%</span>` : ''}
         ${floatHtml}
     </span>`;
+}
+
+/** Short state word for a unit that is out of the fight or close to it. */
+export function unitStateLabel(u) {
+    if (!u) return '';
+    if (u.dead) return 'Dead';
+    if (isDowned(u)) return u.stable ? 'Stable' : 'Dying';
+    if (u.fled) return 'Fled';
+    if (u.brokenReason === 'surrender') return 'Surrendered';
+    if (u.defeated) return u.side === 'enemy' ? 'Defeated' : 'Down';
+    if (u.observing) return 'Observing';
+    return '';
+}
+
+/** Death save track: three success pips and three failure pips. */
+export function deathSavePipsHtml(u) {
+    const ds = u?.deathSaves || { successes: 0, failures: 0 };
+    if (u?.stable) return '<span class="gf-ds-pips" title="Stable">stable</span>';
+    const pip = (n, i, cls) => `<i class="gf-ds-pip ${i < n ? cls : ''}"></i>`;
+    return `<span class="gf-ds-pips" title="Death saves: ${ds.successes} success, ${ds.failures} fail">${[0, 1, 2].map(i => pip(ds.successes, i, 'gf-ds-ok')).join('')}<span class="gf-ds-sep"></span>${[0, 1, 2].map(i => pip(Math.min(3, ds.failures), i, 'gf-ds-fail')).join('')}</span>`;
+}
+
+function traitChipsHtml(u) {
+    const parts = [
+        ...(u.immunities || []).map(t => ['Immune', t, 'buff']),
+        ...(u.resistances || []).map(t => ['Resists', t, 'neutral']),
+        ...(u.vulnerabilities || []).map(t => ['Weak to', t, 'debuff']),
+    ];
+    if (!parts.length) return '';
+    return `<div class="gf-status-row">${parts.map(([k, t, kind]) => `<span class="gf-status gf-status-${kind}" title="${esc(`${k} ${t} damage`)}">${esc(k)} ${esc(t)}</span>`).join('')}</div>`;
 }
 
 function slotSummary(unit) {
@@ -133,8 +169,9 @@ export function unitCardHtml(board, u, { heading = '', pinned = false } = {}) {
     try { ac = getEffectiveAc(board, u); } catch { /* fall back to base AC */ }
     const skills = (u.skillIds || []).map(id => board.skills?.[id]).filter(Boolean);
     const items = (u.items || []).filter(it => it && it.qty > 0);
-    const control = u.side === 'enemy' ? 'Enemy' : isAiControlled(board, u) ? 'Ally (AI)' : 'Ally';
-    const state = u.defeated ? (u.fled ? 'Fled' : 'Down') : u.observing ? 'Observing' : '';
+    const control = u.side === 'enemy' ? `Enemy${u.tier && u.tier !== 'soldier' ? ` · ${u.tier}` : ''}` : isAiControlled(board, u) ? 'Ally (AI)' : 'Ally';
+    const state = unitStateLabel(u);
+    const passives = (u.passives || []).map(p => (typeof p === 'string' ? (board.skills?.[p]?.name || p) : (p?.name || ''))).filter(Boolean);
     return `<div class="gf-card gf-unit-card gf-unit-card-${esc(u.side)}" data-card-unit="${esc(u.id)}">
         <div class="gf-unit-card-head">
             ${heading ? `<span class="gf-section-label">${esc(heading)}</span>` : ''}
@@ -150,8 +187,12 @@ export function unitCardHtml(board, u, { heading = '', pinned = false } = {}) {
             <span title="Armor class, including cover and effects">AC ${ac}${ac !== u.ac ? ` <small>(${u.ac} base)</small>` : ''}</span>
             ${board.mode === 'tactical' ? `<span title="Squares per turn">Move ${u.move}</span><span title="Weapon reach in squares">Reach ${u.range}</span>` : ''}
             <span title="Attacks per Strike">${u.attacksPerRound || 1}× APR</span>
-            ${u.damage ? `<span title="Weapon damage">${esc(u.damage)}</span>` : ''}
+            ${u.damage ? `<span title="Weapon damage">${esc(u.damage)}${u.damageType ? ` ${esc(u.damageType)}` : ''}</span>` : ''}
+            ${board.mode === 'traditional' ? `<span title="Front row can be hit in melee; the back row is screened while a front-row ally stands">${defaultRow(u) === 'back' ? 'Back row' : 'Front row'}</span>` : ''}
+            ${u.maxLegendaryResistances ? `<span title="Legendary resistance: turns a failed save into a success">Legendary ${'◆'.repeat(Math.max(0, u.legendaryResistances))}${'◇'.repeat(Math.max(0, u.maxLegendaryResistances - u.legendaryResistances))}</span>` : ''}
         </div>
+        ${isDowned(u) ? `<div class="gf-unit-budget">Death saves ${deathSavePipsHtml(u)}</div>` : ''}
+        ${traitChipsHtml(u)}
         ${!u.defeated && u.budget ? `<div class="gf-unit-budget">${esc(describeBudget(u))}</div>` : ''}
         ${formLine ? `<div class="gf-unit-form"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${formLine}</div>` : ''}
         ${statusChipsHtml(u, { max: 12 })}
@@ -160,6 +201,7 @@ export function unitCardHtml(board, u, { heading = '', pinned = false } = {}) {
             const uses = describeSkillUses(u, s, s.id);
             return `<span class="gf-unit-skill" title="${esc(s.description || s.effectSummary || s.name)}">${esc(s.name)}${uses ? ` <small>${esc(uses)}</small>` : ''}</span>`;
         }).join('')}</div>` : ''}
+        ${passives.length ? `<div class="gf-unit-skills" title="Passives work on their own">${passives.map(n => `<span class="gf-unit-skill gf-unit-passive">${esc(n)}</span>`).join('')}</div>` : ''}
         ${items.length ? `<div class="gf-unit-skills">${items.map(it => `<span class="gf-unit-skill">${esc(it.name)} <small>x${it.qty}</small></span>`).join('')}</div>` : ''}
     </div>`;
 }
@@ -175,14 +217,15 @@ export function turnRailHtml(board, { selectedId = null, inspectId = null } = {}
             'gf-rail-chip',
             `gf-rail-${u.side}`,
             active ? 'gf-rail-active' : '',
-            u.defeated ? 'gf-rail-down' : '',
+            u.defeated && !isDowned(u) ? 'gf-rail-down' : '',
+            isDowned(u) ? 'gf-rail-dying' : '',
             u.turnDone && !u.defeated ? 'gf-rail-done' : '',
             u.id === selectedId ? 'gf-rail-selected' : '',
             u.id === inspectId ? 'gf-rail-inspect' : '',
         ].filter(Boolean).join(' ');
         const statuses = listStatuses(u);
         return `<button type="button" class="${classes}" data-inspect-id="${esc(u.id)}" title="${esc(`${u.name} · ${Math.max(0, u.hp)}/${u.maxHp} HP${statuses.length ? ` · ${statuses.map(s => s.label).join(', ')}` : ''}${u.defeated ? ' · down' : u.turnDone ? ' · done this round' : ''}`)}">
-            ${extra}<span class="gf-rail-name">${esc(u.name)}</span>
+            ${extra}<span class="gf-rail-name">${u.isBoss ? '♛ ' : ''}${esc(u.name)}${unitStateLabel(u) && unitStateLabel(u) !== 'Observing' ? ` <small>${esc(unitStateLabel(u))}</small>` : ''}</span>
             ${barHtml(u.hp, u.maxHp, 'hp', { tier: hpTier(u) })}
             ${statuses.length ? `<span class="gf-tok-dots">${statuses.slice(0, 3).map(s => `<i class="gf-tok-dot gf-status-${s.kind}"></i>`).join('')}</span>` : ''}
         </button>`;
@@ -227,7 +270,7 @@ export function computeTargetHighlights(board, actor, action = {}) {
         return out;
     }
     for (const u of board.units || []) {
-        if (u.defeated || u.id === actor.id && role === 'hostile') continue;
+        if ((u.defeated && !(role === 'friendly' && isDowned(u))) || (u.id === actor.id && role === 'hostile')) continue;
         const wantsEnemy = role === 'hostile';
         if (wantsEnemy ? u.side === actor.side : u.side !== actor.side) continue;
         const res = previewAction(board, actor.id, { ...action, targetId: u.id, targetCell: { x: u.x, y: u.y } });

@@ -421,6 +421,21 @@ button[class*="gf-"] > i.fa-solid, .gf-launcher button > i.fa-solid { pointer-ev
 .gf-rail-down { opacity: 0.35; text-decoration: line-through; }
 .gf-rail-selected { outline: 1px solid #fff; }
 .gf-rail-inspect { outline: 1px dashed var(--gf-accent); }
+
+/* Combat phase 4: downed allies, corpses, bosses, telegraphs, deployment */
+.gf-token-boss { border-color: var(--gf-warn); }
+.gf-token-downed { background: #475569; animation: gf-dying 1.6s ease-in-out infinite; }
+.gf-token-corpse { opacity: 0.35; filter: grayscale(1); }
+@keyframes gf-dying { 50% { box-shadow: 0 0 0 2px var(--gf-danger); } }
+.gf-ds-pips { display: inline-flex; gap: 2px; align-items: center; justify-content: center; font-size: 9px; }
+.gf-ds-pip { width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.6); display: inline-block; }
+.gf-ds-pip.gf-ds-ok { background: var(--gf-good); border-color: var(--gf-good); }
+.gf-ds-pip.gf-ds-fail { background: var(--gf-danger); border-color: var(--gf-danger); }
+.gf-ds-sep { width: 3px; }
+.gf-rail-dying { border-color: var(--gf-danger); }
+.gf-telegraph-cell { box-shadow: inset 0 0 0 2px var(--gf-danger); background: repeating-linear-gradient(45deg, rgba(248,113,113,0.28) 0 5px, transparent 5px 10px); }
+.gf-deploy-cell { box-shadow: inset 0 0 0 2px var(--gf-good); background: rgba(52, 211, 153, 0.14); }
+.gf-unit-passive { font-style: italic; }
 .gf-action-preview { background: var(--gf-surface); border: 1px solid var(--gf-border); padding: 6px 10px; border-radius: var(--gf-radius-md); font-size: var(--gf-fs-md); color: var(--gf-good); }
 .gf-combat-toolbar { display: flex; flex-wrap: wrap; gap: 5px; }
 .gf-combat-log { font-size: var(--gf-fs-sm); color: var(--gf-muted); display: flex; flex-direction: column; gap: 3px; max-height: 280px; overflow-y: auto; }

@@ -90,7 +90,8 @@ import {
 import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-importer.js';
 import { draftScriptWithAi } from './script-wizard.js';
 import { filterActiveScripts, parseCommandInvocation } from '../core/scripting/script-schema.js';
-import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
+import { createEncounter, finalizeEncounter, PACING_PRESETS } from '../core/combat/combat-engine.js';
+import { buildEnemyRoster, describeRoster } from '../core/combat/roster.js';
 import { buildCombatUnitFromSheet, collectSubjectForms } from '../core/combat/unit-builder.js';
 import { STARTER_SKILLS } from '../core/rulesets/skill-registry.js';
 import { createLewdEncounter, canTriggerLewdTool } from '../core/combat/lewd-combat.js';
@@ -600,7 +601,30 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return composed.xray;
     }
 
-    function startCombat({ mode, enemyNames = ['Bandit'], terrainTheme = null } = {}) {
+    /**
+     * Opens the combat board. With the encounter architect on (and no Narration-tracked fight to
+     * reuse), the roster is generated from the scene first, so this returns a Promise in that case.
+     */
+    function startCombat(opts = {}) {
+        const cfg = getConfig();
+        const narrated = store.getState('narratedCombat');
+        const hasTracked = Boolean(narrated?.active && (narrated.enemies || []).some(e => (e.state || 'fighting') === 'fighting'));
+        if (cfg.combat?.architect && !hasTracked && !opts.architected && typeof runtimeApi?.architectEncounter === 'function') {
+            const mode = opts.mode || cfg.combat?.style || 'tactical';
+            return runtimeApi.architectEncounter({ mode, partySummary: describePartyForArchitect() })
+                .catch(() => null)
+                .then(architected => startCombatNow({ ...opts, architected: architected || { source: 'none' } }));
+        }
+        return startCombatNow(opts);
+    }
+
+    function describePartyForArchitect() {
+        const rpg = store.getState('rpgSheet');
+        const units = [rpg?.pc, ...Object.values(rpg?.party || {})].filter(Boolean);
+        return units.map(u => `${u.name || 'Ally'} (level ${u.level || 1}${u.className ? ` ${u.className}` : ''}, ${u.maxHp || u.hp || '?'} HP)`).join('; ');
+    }
+
+    function startCombatNow({ mode, enemyNames = ['Bandit'], terrainTheme = null, architected = null, ambush = null } = {}) {
         const cfg = getConfig();
         const rpg = store.getState('rpgSheet');
         const skills = store.getState('skills')?.skills;
@@ -624,21 +648,39 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             : {});
         const companionFor = (member) => Object.values(cs?.companions || {})
             .find(c => String(c?.name || '').toLowerCase().trim() === String(member?.name || '').toLowerCase().trim());
+        // Enemies: the Narration tracker's record of this fight, else the architect's roster, else stat blocks from the names.
+        const pacing = PACING_PRESETS[cfg.combat?.pacing] ? cfg.combat.pacing : 'standard';
+        const partyLevels = [rpg?.pc, ...Object.values(rpg?.party || {})].filter(Boolean).map(u => Number(u.level) || 1);
+        const partyLevel = partyLevels.length ? Math.round(partyLevels.reduce((a, b) => a + b, 0) / partyLevels.length) : 1;
+        const roster = buildEnemyRoster({
+            enemyNames,
+            narrated: store.getState('narratedCombat'),
+            architected,
+            partyLevel,
+            partySize: Math.max(1, partyLevels.length),
+            pacing,
+        });
         const units = [
             fromSheet(rpg?.pc, { id: 'pc', fallbackName: name1 || 'Hero', equipment: equip, inventoryItems: economy?.items || [], ...formsFor(cs) }),
             ...Object.entries(rpg?.party || {}).map(([key, m]) => fromSheet(m, { id: key, fallbackName: 'Ally', ...formsFor(companionFor(m)) })),
-            ...enemyNames.map((n, i) => ({ id: `enemy_${i}`, name: n, side: 'enemy', control: 'ai', hp: 22, maxHp: 22, willpower: 15, maxWillpower: 15, ac: 12, atkBonus: 3, damage: '1d6+2' })),
+            ...roster.enemies.map(e => fromSheet(e, { id: e.id, side: 'enemy', control: 'ai', fallbackName: e.name })),
         ];
+        const boardMode = mode || cfg.combat?.style || 'tactical';
         activeCombat = createEncounter({
-            mode: mode || cfg.combat?.style || 'tactical',
+            mode: boardMode,
             gridSize: cfg.combat?.gridSize || 10,
-            terrainTheme: terrainTheme || cfg.combat?.terrainTheme || 'dungeon',
+            terrainTheme: terrainTheme || roster.terrainTheme || cfg.combat?.terrainTheme || 'dungeon',
             units,
             seed: `gf_${Date.now()}`,
             skills: boardSkills,
             forms,
             turnStyle: cfg.combat?.turnStyle === 'initiative' ? 'initiative' : 'phased',
+            pacing,
+            deployment: boardMode === 'tactical' && cfg.combat?.deployment !== false,
+            surprise: ambush === 'party' ? 'enemy' : ambush === 'enemy' ? 'ally' : null,
         });
+        activeCombat.rosterSource = roster.source;
+        activeCombat.log.push(`Enemies (${roster.source === 'narrated' ? 'from the narrated fight' : roster.source === 'architect' ? 'from the encounter architect' : 'from their names'}): ${describeRoster(roster.enemies)}.`);
         // Sheet abilities the registry did not know yet become inferred entries the Skill Codex can compile later.
         if (unresolved.size && store.getState('skills')) {
             const inferred = [...unresolved].map(n => boardSkills[Object.keys(boardSkills).find(id => boardSkills[id]?.name === n)]).filter(Boolean);
@@ -829,6 +871,15 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 summary: `Combat class mastery (${outcome.outcome})`,
             });
             syncClassToRpgSheet();
+        }
+        // A fight that escalated from Narration hands its result back to the tracker.
+        const narratedNow = store.getState('narratedCombat');
+        if (activeCombat.rosterSource === 'narrated' && narratedNow?.active) {
+            const o = outcome.outcome;
+            store.recordUserEdit('narratedCombat', {
+                delta: { end: { outcome: ['victory', 'defeat', 'fled'].includes(o) ? o : o === 'surrender' ? 'defeat' : 'other', summary: `Resolved on the combat board after ${outcome.rounds} round(s)` } },
+                summary: `Narrated fight resolved on the board (${o})`,
+            });
         }
         pendingCombatOutcome = outcome;
         activeCombat = null;

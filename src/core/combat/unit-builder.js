@@ -306,6 +306,20 @@ export function collectSubjectForms(subject = {}, registryForms = {}) {
 /**
  * Builds a combat unit (createEncounter input) from a sheet unit.
  */
+/** Optional board fields an enemy stat block (or a sheet) may carry: reach, speed, damage traits, boss data. */
+const COMBAT_EXTRA_KEYS = ['range', 'move', 'init', 'damageType', 'weaponName', 'resistances', 'immunities', 'vulnerabilities',
+    'fearless', 'isBoss', 'legendaryResistances', 'tier', 'leader', 'row', 'morale', 'bossPhase', 'telegraph'];
+
+function pickCombatExtras(sheetUnit = {}) {
+    const out = {};
+    for (const k of COMBAT_EXTRA_KEYS) {
+        const v = sheetUnit[k];
+        if (v === undefined || v === null || v === '') continue;
+        out[k] = typeof v === 'object' ? deepClone(v) : v;
+    }
+    return out;
+}
+
 export function buildCombatUnitFromSheet(sheetUnit = {}, {
     id,
     side = 'ally',
@@ -382,6 +396,7 @@ export function buildCombatUnitFromSheet(sheetUnit = {}, {
             spellSlots: deepClone(sheetUnit.spellSlots || {}),
             statuses: deepClone(sheetUnit.statuses || []),
             items,
+            ...pickCombatExtras(sheetUnit),
         },
         skills: loadout.skills,
         unresolved: loadout.unresolved,

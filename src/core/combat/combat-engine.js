@@ -36,7 +36,29 @@ import {
     whyCannotAct,
 } from './turns.js';
 
+import {
+    getPacingRules,
+    getAttackMode,
+    rollD20,
+    hitChancePct,
+    describeMode,
+    inferDamageType,
+    getSkillDamageType,
+    normalizeDamageTraits,
+    applyDamageTraits,
+    knockDown,
+    reviveUnit,
+    isDowned,
+    rollDeathSavesForRound,
+    stabilizeCheck,
+    evaluateMorale,
+    isRouted,
+    defaultRow,
+    rowBlockReason,
+} from './rules.js';
+
 export { isAiControlled, isUnitsTurn, describeBudget, takesTurns } from './turns.js';
+export { isDowned, isRouted, getPacingRules, PACING_PRESETS } from './rules.js';
 
 function nextRng(board) {
     const rng = createSeededRng(board.rngState);
@@ -136,6 +158,21 @@ function normalizeUnit(u, idx, gridSize) {
         init: Number(u.init ?? u.initiative ?? 0),
         isBoss: Boolean(u.isBoss),
         legendaryResistances: Math.max(0, Number(u.legendaryResistances || 0)),
+        maxLegendaryResistances: Math.max(0, Number(u.maxLegendaryResistances ?? u.legendaryResistances ?? 0)),
+        tier: u.tier ? String(u.tier) : (u.isBoss ? 'boss' : ''),
+        leader: Boolean(u.leader),
+        fearless: Boolean(u.fearless),
+        morale: Number(u.morale || 0),
+        damageType: String(u.damageType || '').toLowerCase(),
+        ...normalizeDamageTraits(u),
+        row: defaultRow(u),
+        surprised: Boolean(u.surprised),
+        bossPhase: u.bossPhase ? deepClone(u.bossPhase) : null,
+        telegraph: u.telegraph === false ? false : (u.telegraph ? deepClone(u.telegraph) : null),
+        downed: false,
+        dead: false,
+        stable: false,
+        deathSaves: null,
         defeated: false,
         brokenReason: null,
         observing: Boolean(u.observing),
@@ -159,6 +196,10 @@ export function createEncounter({
     engagementState = 'ACTIVE',
     turnStyle = 'phased',
     enforceTurns = true,
+    pacing = 'standard',
+    rules = null,
+    deployment = false,
+    surprise = null,
 } = {}) {
     const size = Math.min(20, Math.max(6, Number(gridSize) || 10));
     const normUnits = units.map((u, i) => normalizeUnit(u, i, size));
@@ -215,6 +256,8 @@ export function createEncounter({
         enforceTurns: Boolean(enforceTurns),
         activeSide: 'ally',
         classSkillUses: 0,
+        rules: getPacingRules(pacing, rules),
+        morale: { startCount: normUnits.filter(u => u.side === 'enemy').length, leaderFell: false, halfLost: false },
         log: [`Encounter started (${mode}, Round 1).`],
         finished: false,
         outcome: null,
@@ -229,6 +272,16 @@ export function createEncounter({
         rolled.sort((a, b) => b.roll - a.roll);
         board.initiativeOrder = rolled;
         board.activeUnitId = rolled[0]?.unitId || null;
+    }
+
+    if (surprise === 'ally' || surprise === 'enemy') {
+        for (const u of board.units) if (u.side === surprise) u.surprised = true;
+        board.log.push(surprise === 'enemy' ? 'Ambush! The enemy is caught off guard and loses its first turn.' : 'Ambushed! The party is caught off guard and loses its first turn.');
+    }
+    if (deployment && board.mode === 'tactical') {
+        board.phase = 'deployment';
+        board.deploymentZone = { minX: 0, maxX: Math.min(2, (board.grid?.width || 10) - 1) };
+        board.log.push('Deployment: position your allies in the highlighted lane, then start the battle.');
     }
 
     for (const u of board.units) {
@@ -250,8 +303,7 @@ function getStatusStatTotals(unit) {
     let damageBonus = 0;
     let damageReduction = 0;
     for (const s of unit?.statuses || []) {
-        if (s === 'defending') acBonus += 2;
-        else if (s && typeof s === 'object') {
+        if (s && typeof s === 'object') {
             acBonus += Number(s.acBonus || 0);
             attackBonus += Number(s.attackBonus || 0);
             damageBonus += Number(s.damageBonus || 0);
@@ -422,6 +474,8 @@ function checkDefeatAndWillpower(board, unit, wpOutcome = 'flee', attacker = nul
             unit.hp = prevent.setHp || 1;
             if (prevent.markFlag) unit[prevent.markFlag] = true;
             board.log.push(`${unit.name} triggered ${prevent.note}!`);
+        } else if (unit.side === 'ally' && board.rules?.deathSaves && !unit.summoned) {
+            knockDown(board, unit, Math.max(0, -unit.hp));
         } else {
             unit.hp = 0;
             unit.defeated = true;
@@ -585,11 +639,14 @@ export function previewAction(board, actorId, action = {}) {
             if (dist > actor.range) return { legal: false, reason: `Out of range (${dist} > ${actor.range})` };
             if (!hasLineOfSight(board.grid, actor, target)) return { legal: false, reason: 'No line of sight' };
         }
+        const rowBlock = rowBlockReason(board, actor, target, actor.range);
+        if (rowBlock) return { legal: false, reason: rowBlock };
 
         const effAc = getEffectiveAc(board, target);
-        const atkBonus = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor);
+        const atkBonus = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor) + getStatusStatTotals(actor).attackBonus;
         const needed = Math.max(2, Math.min(20, effAc - atkBonus));
-        const hitPct = Math.round(((21 - needed) / 20) * 100);
+        const rollMode = getAttackMode(board, actor, target, { ranged: actor.range > 1 });
+        const hitPct = hitChancePct(needed, rollMode.mode);
         const dmg = estimateFormulaStats(actor.damage);
         const count = action.type === 'multiattack' ? actor.attacksPerRound : 1;
 
@@ -603,6 +660,8 @@ export function previewAction(board, actorId, action = {}) {
             avgDmg: Number((dmg.avg * count).toFixed(1)),
             maxDmg: dmg.max * count,
             effectiveAc: effAc,
+            rollMode: rollMode.mode,
+            modeNote: describeMode(rollMode),
             affectedUnitIds: [target.id],
         };
     }
@@ -620,7 +679,10 @@ export function previewAction(board, actorId, action = {}) {
         const origin = { x: actor.x, y: actor.y };
         const role = getSkillTargetRole(skill);
         const range = getSkillRange(skill, actor);
-        const explicitTarget = action.targetId ? board.units.find(u => u.id === action.targetId && !u.defeated) : null;
+        // A dying ally can still be healed, so friendly skills may target downed units.
+        const explicitTarget = action.targetId
+            ? board.units.find(u => u.id === action.targetId && (!u.defeated || (role === 'friendly' && isDowned(u))))
+            : null;
         const targetCell = action.targetCell || (explicitTarget ? { x: explicitTarget.x, y: explicitTarget.y } : origin);
 
         let affectedCells = [];
@@ -662,6 +724,11 @@ export function previewAction(board, actorId, action = {}) {
                 if (dist > range) return { legal: false, reason: `Out of range (${dist} > ${range})` };
                 if (!hasLineOfSight(board.grid, actor, t)) return { legal: false, reason: 'No line of sight' };
             }
+            if (role === 'hostile') {
+                const rowBlock = rowBlockReason(board, actor, t, range);
+                if (rowBlock) return { legal: false, reason: rowBlock };
+            }
+            if (isDowned(t) && !skill.heal) return { legal: false, reason: `${t.name} is down; only healing helps now` };
             affectedUnits = [t];
         }
         if (role === 'hostile' && skill.area && board.mode === 'tactical' && !affectedUnits.length) {
@@ -681,17 +748,22 @@ export function previewAction(board, actorId, action = {}) {
         }
 
         let skillHitPct = null;
+        let skillMode = null;
         if (usesAttackRoll(skill) && affectedUnits[0]) {
             const effAc = getEffectiveAc(board, affectedUnits[0]);
-            const atk = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor) + Number(skill.atkBonus || skill.mechanics?.attackBonus || 0);
+            const atk = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor) + getStatusStatTotals(actor).attackBonus + Number(skill.atkBonus || skill.mechanics?.attackBonus || 0);
             const needed = Math.max(2, Math.min(20, effAc - atk));
-            skillHitPct = Math.round(((21 - needed) / 20) * 100);
+            skillMode = getAttackMode(board, actor, affectedUnits[0], { ranged: range > 1 });
+            skillHitPct = hitChancePct(needed, skillMode.mode);
         }
 
         return {
             legal: true,
             skillName: skill.name,
             hitPct: skillHitPct ?? undefined,
+            rollMode: skillMode?.mode || null,
+            modeNote: skillMode ? describeMode(skillMode) : '',
+            damageType: skill.damage ? getSkillDamageType(skill) : '',
             targetRole: role,
             saveDc: skill.save ? (skill.save.dc || actor.spellDc) : null,
             saveAbility: skill.save?.ability || null,
@@ -741,11 +813,48 @@ export function executeAction(prevBoard, action = {}) {
         if (action.type === 'dash') budget.move += Math.max(0, Number(actor.move || 0));
         if (action.type === 'flee' || actor.fled || actor.defeated) actor.turnDone = true;
     }
-    if (action.type === 'flee' && !res.board.finished) return { ...endTurn(res.board, action.actorId), ok: true };
+    if ((action.type === 'flee' || action.type === 'surrender') && !res.board.finished) return { ...endTurn(res.board, action.actorId), ok: true };
     return res;
 }
 
+/** Runs one action without turn checks, then the follow-ups it may trigger (boss phases, morale, end of fight). */
 function executeActionUnchecked(prevBoard, action = {}) {
+    const res = executeActionCore(prevBoard, action);
+    if (res.ok && !res.board.finished) {
+        afterResolution(res.board, nextRng(res.board));
+        checkEncounterEnd(res.board);
+    }
+    return res;
+}
+
+/** Things that happen as a result of damage: a boss entering its bloodied phase, and enemy morale. */
+function afterResolution(board, rng) {
+    for (const u of board.units) {
+        if (u.isBoss && !u.defeated && !u._bloodiedTriggered && u.hp <= Math.floor(u.maxHp / 2)) applyBloodiedPhase(board, u);
+    }
+    evaluateMorale(board, rng);
+}
+
+function applyBloodiedPhase(board, boss) {
+    const cfg = boss.bossPhase || {};
+    boss._bloodiedTriggered = true;
+    const atk = Number(cfg.atkBonus ?? 2);
+    if (atk) {
+        boss.atkBonus += atk;
+        boss.iterativeBonuses = boss.iterativeBonuses.map(b => b + atk);
+    }
+    if (cfg.acBonus) boss.ac += Number(cfg.acBonus);
+    if (cfg.heal) boss.hp = Math.min(boss.maxHp, boss.hp + Number(cfg.heal));
+    const extra = cfg.extraAttack ?? (Number(boss.level || 1) >= 5);
+    if (extra) {
+        boss.attacksPerRound += 1;
+        boss.iterativeBonuses = [...boss.iterativeBonuses, boss.iterativeBonuses[boss.iterativeBonuses.length - 1] ?? boss.atkBonus];
+    }
+    boss.statuses.push({ name: cfg.name || 'Bloodied Fury', attackBonus: 0, rounds: 99 });
+    board.log.push(`[BOSS PHASE] ${boss.name} is bloodied and enters ${cfg.name || 'a furious second phase'}: +${atk} to hit${extra ? ', one more attack' : ''}!`);
+}
+
+function executeActionCore(prevBoard, action = {}) {
     const board = deepClone(prevBoard);
     if (board.finished) return { board, ok: false, reason: 'Encounter already finished' };
 
@@ -795,6 +904,11 @@ function executeActionUnchecked(prevBoard, action = {}) {
     }
 
     if (action.type === 'attack' || action.type === 'multiattack') {
+        // A single aimed target that can't be hit at all is rejected, so the action is not wasted.
+        if (!(Array.isArray(action.targets) && action.targets.length)) {
+            const pv = previewAction(board, actor.id, action);
+            if (!pv.legal) return { board, ok: false, reason: pv.reason };
+        }
         const maxHits = action.type === 'multiattack' ? actor.attacksPerRound : 1;
         const targetList = Array.isArray(action.targets) && action.targets.length
             ? action.targets.slice(0, maxHits)
@@ -809,12 +923,19 @@ function executeActionUnchecked(prevBoard, action = {}) {
                     continue;
                 }
             }
+            const rowBlock = rowBlockReason(board, actor, target, actor.range);
+            if (rowBlock) {
+                board.log.push(`${actor.name}'s strike #${i + 1} can't reach: ${rowBlock}.`);
+                continue;
+            }
 
             const actorStatusMod = getStatusStatTotals(actor);
             const targetStatusMod = getStatusStatTotals(target);
             const bonus = (actor.iterativeBonuses[i] ?? actor.atkBonus) + getTerrainAtkBonus(board, actor) + actorStatusMod.attackBonus;
             const effAc = getEffectiveAc(board, target);
-            const d20 = rng.nextInt(1, 20);
+            const mode = getAttackMode(board, actor, target, { ranged: actor.range > 1 });
+            const { d20, rolls } = rollD20(rng, mode.mode);
+            const modeTag = mode.mode === 'normal' ? '' : ` [${mode.mode === 'adv' ? 'ADV' : 'DIS'} ${rolls.join('/')}]`;
             const total = d20 + bonus;
             const isCrit = d20 === 20;
             const hit = isCrit || (d20 !== 1 && total >= effAc);
@@ -833,13 +954,16 @@ function executeActionUnchecked(prevBoard, action = {}) {
                 if (targetStatusMod.damageReduction > 0) {
                     dmg = Math.max(0, dmg - targetStatusMod.damageReduction);
                 }
+                const dmgType = actor.damageType || inferDamageType(actor.weaponName || '', '');
+                const traited = applyDamageTraits(target, dmg, dmgType);
+                dmg = traited.dmg;
                 target.hp -= dmg;
-                board.log.push(`${actor.name} strike #${i + 1} (${d20}+${bonus}=${total} vs AC ${effAc}) ${isCrit ? 'CRIT ' : ''}hit ${target.name} for ${dmg} dmg!`);
+                board.log.push(`${actor.name} strike #${i + 1} (${d20}+${bonus}=${total} vs AC ${effAc})${modeTag} ${isCrit ? 'CRIT ' : ''}hit ${target.name} for ${dmg}${dmgType ? ` ${dmgType}` : ''} dmg${traited.tag ? ` (${traited.tag})` : ''}!`);
                 triggerCompiledPassives(board, 'hit', actor, { target }, rng);
                 triggerCompiledPassives(board, 'damaged', target, { target: actor }, rng);
                 checkDefeatAndWillpower(board, target, 'flee', actor);
             } else {
-                board.log.push(`${actor.name} strike #${i + 1} (${d20}+${bonus}=${total} vs AC ${effAc}) missed ${target.name}.`);
+                board.log.push(`${actor.name} strike #${i + 1} (${d20}+${bonus}=${total} vs AC ${effAc})${modeTag} missed ${target.name}.`);
             }
         }
         actor.actedThisRound = true;
@@ -925,6 +1049,11 @@ function executeActionUnchecked(prevBoard, action = {}) {
         for (const t of (hasDirectEffect ? targets : [])) {
             if (skill.heal) {
                 const h = Math.max(1, rollFormula(skill.heal, rng).total);
+                if (isDowned(t)) {
+                    board.log.push(`${actor.name} cast ${skill.name} on ${t.name} (+${h} HP).`);
+                    reviveUnit(board, t, h);
+                    continue;
+                }
                 t.hp = Math.min(t.maxHp, t.hp + h);
                 board.log.push(`${actor.name} cast ${skill.name} on ${t.name} (+${h} HP).`);
                 continue;
@@ -935,15 +1064,17 @@ function executeActionUnchecked(prevBoard, action = {}) {
                 const bonus = actor.iterativeBonuses[0] + getTerrainAtkBonus(board, actor)
                     + getStatusStatTotals(actor).attackBonus + Number(skill.atkBonus || skill.mechanics?.attackBonus || 0);
                 const effAc = getEffectiveAc(board, t);
-                const d20 = rng.nextInt(1, 20);
+                const mode = getAttackMode(board, actor, t, { ranged: getSkillRange(skill, actor) > 1 });
+                const { d20, rolls } = rollD20(rng, mode.mode);
+                const modeTag = mode.mode === 'normal' ? '' : ` [${mode.mode === 'adv' ? 'ADV' : 'DIS'} ${rolls.join('/')}]`;
                 const hit = d20 === 20 || (d20 !== 1 && d20 + bonus >= effAc);
                 triggerCompiledPassives(board, 'attacked', t, { target: actor }, rng);
                 if (!hit) {
-                    board.log.push(`${actor.name}'s ${skill.name} (${d20}+${bonus}=${d20 + bonus} vs AC ${effAc}) missed ${t.name}.`);
+                    board.log.push(`${actor.name}'s ${skill.name} (${d20}+${bonus}=${d20 + bonus} vs AC ${effAc})${modeTag} missed ${t.name}.`);
                     continue;
                 }
                 if (d20 === 20) critMult = 2;
-                board.log.push(`${actor.name}'s ${skill.name} (${d20}+${bonus}=${d20 + bonus} vs AC ${effAc}) ${critMult > 1 ? 'CRIT ' : ''}hit ${t.name}.`);
+                board.log.push(`${actor.name}'s ${skill.name} (${d20}+${bonus}=${d20 + bonus} vs AC ${effAc})${modeTag} ${critMult > 1 ? 'CRIT ' : ''}hit ${t.name}.`);
             }
 
             let saved = false;
@@ -964,9 +1095,13 @@ function executeActionUnchecked(prevBoard, action = {}) {
                 if (reduction > 0) dmg = Math.max(0, dmg - reduction);
                 if (saved && skill.save?.halfOnSave) dmg = Math.floor(dmg / 2);
                 else if (saved && !skill.save?.halfOnSave) dmg = 0;
+                const dmgType = getSkillDamageType(skill);
+                const traited = applyDamageTraits(t, dmg, dmgType);
+                dmg = traited.dmg;
+                if (traited.tag === 'immune') board.log.push(`${t.name} is immune to ${dmgType}.`);
                 if (dmg > 0) {
                     t.hp -= dmg;
-                    board.log.push(`${skill.name} dealt ${dmg} dmg to ${t.name}.`);
+                    board.log.push(`${skill.name} dealt ${dmg}${dmgType ? ` ${dmgType}` : ''} dmg to ${t.name}${traited.tag ? ` (${traited.tag})` : ''}.`);
                     triggerCompiledPassives(board, 'damaged', t, { target: actor }, rng);
                 }
             }
@@ -998,11 +1133,16 @@ function executeActionUnchecked(prevBoard, action = {}) {
         const item = owned || action.item;
         if (!item) return { board, ok: false, reason: 'No item specified' };
         if (owned) owned.qty -= 1;
-        const target = board.units.find(u => u.id === (action.targetId || actor.id) && !u.defeated) || actor;
+        const target = board.units.find(u => u.id === (action.targetId || actor.id) && (!u.defeated || isDowned(u))) || actor;
+        if (board.mode === 'tactical' && target.id !== actor.id && chebyshevDistance(actor, target) > 1) {
+            if (owned) owned.qty += 1;
+            return { board, ok: false, reason: `${target.name} is too far away to hand them an item` };
+        }
         if (item.heal) {
             const h = Math.max(1, rollFormula(String(item.heal), rng).total);
-            target.hp = Math.min(target.maxHp, target.hp + h);
             board.log.push(`${actor.name} used ${item.name} on ${target.name} (+${h} HP).`);
+            if (isDowned(target)) reviveUnit(board, target, h);
+            else target.hp = Math.min(target.maxHp, target.hp + h);
         }
         if (item.willpowerHeal) {
             const w = Math.max(1, rollFormula(String(item.willpowerHeal), rng).total);
@@ -1028,10 +1168,30 @@ function executeActionUnchecked(prevBoard, action = {}) {
         return { board, ok: true };
     }
 
+    if (action.type === 'stabilize') {
+        const target = board.units.find(u => u.id === action.targetId);
+        if (!target || !isDowned(target)) return { board, ok: false, reason: 'Stabilize needs a downed ally' };
+        if (target.side !== actor.side) return { board, ok: false, reason: 'Stabilize targets allies' };
+        if (target.stable) return { board, ok: false, reason: `${target.name} is already stable` };
+        if (board.mode === 'tactical' && chebyshevDistance(actor, target) > 1) return { board, ok: false, reason: `Move next to ${target.name} first` };
+        stabilizeCheck(board, actor, target, rng);
+        actor.actedThisRound = true;
+        return { board, ok: true };
+    }
+
+    if (action.type === 'surrender') {
+        actor.defeated = true;
+        actor.brokenReason = 'surrender';
+        if (!actor.statuses.includes('Surrendered')) actor.statuses.push('Surrendered');
+        board.log.push(`${actor.name} throws down their weapons and surrenders.`);
+        checkEncounterEnd(board);
+        return { board, ok: true };
+    }
+
     if (action.type === 'defend') {
         if (!actor.statuses.includes('defending')) actor.statuses.push('defending');
         actor.actedThisRound = true;
-        board.log.push(`${actor.name} took a defensive stance (+2 AC).`);
+        board.log.push(`${actor.name} took a defensive stance (attacks against them have disadvantage).`);
         return { board, ok: true };
     }
 
@@ -1052,6 +1212,14 @@ export function chooseLocalAiAction(board, unitId) {
     const canMove = board.mode === 'tactical' && board.grid && (!enforce || budget.move > 0);
     if (hasBehavior(actor, 'charmed')) return canAct ? { actorId: actor.id, type: 'defend' } : null;
 
+    // A routed unit gives up if cornered, otherwise runs.
+    if (isRouted(actor)) {
+        if (!canAct) return null;
+        const cornered = board.mode === 'tactical'
+            && board.units.some(u => !u.defeated && u.side !== actor.side && chebyshevDistance(actor, u) <= 1);
+        return { actorId: actor.id, type: cornered ? 'surrender' : 'flee' };
+    }
+
     const isChaotic = hasBehavior(actor, 'confused') || hasBehavior(actor, 'berserk');
     const foes = (isChaotic
         ? board.units.filter(u => !u.defeated && !u.observing && u.id !== actor.id)
@@ -1059,6 +1227,19 @@ export function chooseLocalAiAction(board, unitId) {
         .sort((a, b) => chebyshevDistance(actor, a) - chebyshevDistance(actor, b));
     if (!foes.length) return null;
     const target = foes[0];
+
+    // Step out of a boss's telegraphed area first, ending as close to the target as possible.
+    const tele = board.bossTelegraph;
+    if (canMove && tele?.cells?.length && tele.bossId !== actor.id) {
+        const boss = board.units.find(u => u.id === tele.bossId);
+        const danger = new Set(tele.cells.map(c => `${c.x},${c.y}`));
+        if (boss && boss.side !== actor.side && danger.has(`${actor.x},${actor.y}`)) {
+            const safe = getReachableCells(board, actor)
+                .filter(c => !danger.has(`${c.x},${c.y}`))
+                .sort((a, b) => chebyshevDistance(a, target) - chebyshevDistance(b, target) || a.cost - b.cost)[0];
+            if (safe) return { actorId: actor.id, type: 'move', targetCell: { x: safe.x, y: safe.y } };
+        }
+    }
 
     if (hasBehavior(actor, 'frightened') && board.mode === 'tactical' && board.grid) {
         if (canMove) {
@@ -1072,19 +1253,25 @@ export function chooseLocalAiAction(board, unitId) {
     }
 
     if (canAct) {
-        const allies = board.units.filter(u => !u.defeated && u.side === actor.side);
+        const allies = board.units.filter(u => (!u.defeated || isDowned(u)) && u.side === actor.side);
         const usable = (actor.skillIds || [])
             .map(id => ({ id, skill: board.skills?.[id] }))
             .filter(({ skill }) => skill && !skill.mechanics?.passive);
-        // 1. Heal a badly hurt ally.
-        const hurt = allies.filter(u => u.hp < u.maxHp * 0.5).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-        if (hurt) {
+        // 1. Heal a dying ally first, then a badly hurt one.
+        const hurtList = allies
+            .filter(u => isDowned(u) || u.hp < u.maxHp * 0.5)
+            .sort((a, b) => (isDowned(b) - isDowned(a)) || (a.hp / a.maxHp - b.hp / b.maxHp));
+        for (const hurt of hurtList) {
             for (const { id, skill } of usable) {
                 if (!skill.heal || getSkillTargetRole(skill) !== 'friendly') continue;
                 const act = { actorId: actor.id, type: 'skill', skillId: id, targetId: hurt.id, targetCell: { x: hurt.x, y: hurt.y } };
                 if (previewAction(board, actor.id, act).legal) return act;
             }
         }
+        // 1b. No heal: stabilize a dying ally within reach.
+        const dying = allies.find(u => isDowned(u) && !u.stable
+            && (board.mode !== 'tactical' || chebyshevDistance(actor, u) <= 1));
+        if (dying) return { actorId: actor.id, type: 'stabilize', targetId: dying.id };
         // 2. Best damaging skill that is legal right now.
         let best = null;
         for (const { id, skill } of usable) {
@@ -1239,11 +1426,25 @@ function beginUnitTurn(board, u, getRng = lazyRng(board), { upkeep = true } = {}
     u.turnDone = false;
     u.budget = freshBudget(u);
     // A unit's first turn has no upkeep, so nobody takes hazard or status damage before acting once.
-    if (upkeep && u._hadTurn) tickUnitUpkeep(board, u, getRng);
+    if (upkeep && u._hadTurn) {
+        tickUnitUpkeep(board, u, getRng);
+        afterResolution(board, getRng());
+    }
     u._hadTurn = true;
     if (!takesTurns(u)) {
         u.turnDone = true;
         return;
+    }
+    if (u.surprised) {
+        u.surprised = false;
+        u.turnDone = true;
+        board.log.push(`${u.name} is surprised and loses their first turn.`);
+        return;
+    }
+    if (u.isBoss && u.telegraph !== false && board.mode) {
+        if (board.bossTelegraph?.bossId === u.id) resolveBossTelegraph(board, u, getRng());
+        else if (!board.bossTelegraph && board.round >= 2 && (board.round - 2) % 3 === 0) declareTelegraphFor(board, u);
+        if (u.defeated) return;
     }
     if (hasBehavior(u, 'stunned')) {
         board.log.push(`${u.name} is stunned and loses their turn.`);
@@ -1262,8 +1463,72 @@ function beginSide(board, side, opts = {}) {
 
 function startNewRound(board) {
     board.round += 1;
-    board.bossTelegraph = null;
     board.log.push(`--- Round ${board.round} ---`);
+    if (board.units.some(u => isDowned(u) && !u.stable)) rollDeathSavesForRound(board, nextRng(board));
+}
+
+/** The boss marks an area it will hit at the start of its next turn, so the party can get clear. */
+function declareTelegraphFor(board, boss) {
+    const foes = board.units.filter(u => !u.defeated && u.side !== boss.side);
+    if (!foes.length) return;
+    const cfg = boss.telegraph || {};
+    const name = String(cfg.name || 'Devastating Strike');
+    const damage = String(cfg.damage || `${2 + Math.floor(Number(boss.level || 1) / 4)}d8`);
+    const save = { ability: 'ref', dc: Number(cfg.dc || boss.spellDc || 13), halfOnSave: true };
+    let cells = [];
+    let targetCell = null;
+    if (board.mode === 'tactical' && board.grid) {
+        // Aim where the most foes stand within one cell of each other.
+        let best = null;
+        for (const f of foes) {
+            const area = getAoeCells({ shape: 'burst', origin: f, target: f, radius: 1, grid: board.grid, requireLos: false });
+            const keys = new Set(area.map(c => `${c.x},${c.y}`));
+            const hits = foes.filter(o => keys.has(`${o.x},${o.y}`)).length;
+            if (!best || hits > best.hits) best = { hits, area, cell: { x: f.x, y: f.y } };
+        }
+        cells = best.area;
+        targetCell = best.cell;
+    }
+    board.bossTelegraph = {
+        bossId: boss.id,
+        bossName: boss.name,
+        name,
+        area: board.mode === 'tactical' ? { shape: 'burst', radius: 1 } : null,
+        targetCell,
+        cells,
+        damage,
+        save,
+        warning: board.mode === 'tactical'
+            ? `${boss.name} winds up ${name}! Get out of the marked area before its next turn.`
+            : `${boss.name} winds up ${name}! It will hit the whole front line on its next turn. Defend or move to the back row.`,
+        round: board.round,
+    };
+    board.log.push(`[TELEGRAPH] ${board.bossTelegraph.warning}`);
+}
+
+function resolveBossTelegraph(board, boss, rng) {
+    const t = board.bossTelegraph;
+    board.bossTelegraph = null;
+    if (!t) return;
+    const keys = new Set((t.cells || []).map(c => `${c.x},${c.y}`));
+    const victims = board.units.filter(u => !u.defeated && u.side !== boss.side && (
+        board.mode === 'tactical' ? keys.has(`${u.x},${u.y}`) : defaultRow(u) === 'front'
+    ));
+    board.log.push(`${boss.name} unleashes ${t.name}!${victims.length ? '' : ' It hits nothing.'}`);
+    const type = inferDamageType(t.name, '');
+    for (const v of victims) {
+        const mod = v.saves?.[t.save.ability] || 0;
+        const sr = rng.nextInt(1, 20);
+        const defending = (v.statuses || []).includes('defending');
+        const saved = sr + mod + (defending ? 2 : 0) >= t.save.dc;
+        let dmg = Math.max(1, rollFormula(t.damage, rng).total);
+        if (saved) dmg = Math.floor(dmg / 2);
+        const traited = applyDamageTraits(v, dmg, type);
+        v.hp -= traited.dmg;
+        board.log.push(`${v.name} ${saved ? 'dodges partly' : 'is caught'} (${sr}+${mod}${defending ? '+2' : ''} vs DC ${t.save.dc}) and takes ${traited.dmg} dmg${traited.tag ? ` (${traited.tag})` : ''}.`);
+        checkDefeatAndWillpower(board, v, 'flee', boss);
+    }
+    checkEncounterEnd(board);
 }
 
 function startFirstTurns(board) {
@@ -1356,7 +1621,6 @@ export function getPendingAiUnitIds(board) {
 export function advanceRound(prevBoard) {
     const board = deepClone(prevBoard);
     board.round += 1;
-    board.bossTelegraph = null;
     const getRng = lazyRng(board);
     for (const u of board.units) {
         tickUnitUpkeep(board, u, getRng);
@@ -1434,12 +1698,16 @@ export function finalizeEncounter(board, outcomeOverride = null) {
             tier: u.tier || (u.isBoss || u.bossMeta ? 'boss' : 'soldier'),
             isBoss: Boolean(u.isBoss || u.bossMeta),
             defeated: Boolean(u.defeated),
+            fled: Boolean(u.fled),
+            surrendered: u.brokenReason === 'surrender',
         })),
         resolvedEnemyNames,
         resourceLedger: deepClone(board.resourceLedger),
         unitsFinal: board.units.map(u => {
-            const statuses = [...u.statuses];
-            if (u.hp <= 0 && outcome === 'defeat' && !statuses.includes('Defeated')) {
+            const statuses = u.statuses.filter(s => s !== 'defending' && s !== 'Routed');
+            if (u.dead) statuses.push('Dead');
+            else if (u.downed) statuses.push(u.stable ? 'Unconscious (stable)' : 'Dying');
+            else if (u.hp <= 0 && outcome === 'defeat' && !statuses.includes('Defeated')) {
                 statuses.push('Defeated');
             }
             return {
@@ -1460,6 +1728,9 @@ export function finalizeEncounter(board, outcomeOverride = null) {
                 statuses,
                 defeated: u.defeated,
                 fled: Boolean(u.fled),
+                downed: Boolean(u.downed),
+                stable: Boolean(u.stable),
+                dead: Boolean(u.dead),
                 activeFormId: u.activeFormId || null,
                 startFormId: u.startFormId || null,
                 persistentFormId: u.persistentFormId || null,

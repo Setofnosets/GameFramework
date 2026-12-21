@@ -52,7 +52,7 @@ describe('tokens and unit card', () => {
     });
 
     it('shows vitals, effective AC, budget, statuses and skills on the card', () => {
-        const b = board([hero({ skillIds: ['power_strike'], statuses: ['defending'] }), orc()]);
+        const b = board([hero({ skillIds: ['power_strike'], statuses: ['defending', { name: 'Shield', acBonus: 2, rounds: 2 }] }), orc()]);
         const pc = b.units.find(u => u.id === 'pc');
         const html = unitCardHtml(b, pc, { heading: 'Acting' });
         expect(html).toMatch(/30\/30/);
