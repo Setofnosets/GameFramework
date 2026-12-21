@@ -397,6 +397,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     ${cfg.modules?.economy ? '<label class="gf-toggle-row"><input id="gf-cc-opt-eco" type="checkbox" checked /><span>Add starting gear to Inventory / Economy</span></label>' : ''}
                     <label class="gf-toggle-row"><input id="gf-cc-opt-lib" type="checkbox" /><span>Save finished character to Global Character Library</span></label>
                     <label class="gf-toggle-row"><input id="gf-cc-opt-persona" type="checkbox" /><span>Sync &amp; Lock SillyTavern Persona (name-only; preserves description if built from Persona)</span></label>
+                    ${draft.sourceType === 'st_card' ? `<label class="gf-toggle-row" title="Makes an empty SillyTavern persona named after this character and selects it. If a persona with that name already exists, it is selected and its description is kept. Default comes from Settings > RPG, Classes &amp; Combat."><input id="gf-cc-opt-card-persona" type="checkbox" ${cfg.rpg?.autoPersonaFromCard ? 'checked' : ''} /><span>Create &amp; select an empty SillyTavern Persona with this name</span></label>` : ''}
                 </div>
                 <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:8px;">
                     ${fillButtonHtml()}
@@ -523,6 +524,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 saveToLibrary: Boolean(body.querySelector('#gf-cc-opt-lib')?.checked),
                 syncStPersona: Boolean(body.querySelector('#gf-cc-opt-persona')?.checked),
                 preservePersonaDesc: Boolean(finalDraft.fromStPersona),
+                createCardPersona: finalDraft.sourceType === 'st_card' && Boolean(body.querySelector('#gf-cc-opt-card-persona')?.checked),
             });
             runtime.onUpdated?.();
             close();

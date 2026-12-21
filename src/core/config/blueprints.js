@@ -241,6 +241,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         rpg: {
             rulesetId: 'dnd_lite',
             autoPlayerCard: true,
+            autoPersonaFromCard: false,
             customSchemas: {},
         },
         classSystem: {

@@ -1377,6 +1377,10 @@ export function createSettingsModalController(runtime) {
                     <input id="gf-auto-pcard" type="checkbox" ${cfg.rpg?.autoPlayerCard !== false ? 'checked' : ''} />
                     <span>Automatic narrative player card when the RPG Sheet is off</span>
                 </label>
+                <label class="gf-toggle-row" title="When the Character Creator builds your character from a SillyTavern character card, also create an empty persona with the character's name and select it. You can still untick it per character in the creator.">
+                    <input id="gf-auto-card-persona" type="checkbox" ${cfg.rpg?.autoPersonaFromCard ? 'checked' : ''} />
+                    <span>Character Creator: create &amp; select an empty persona when using a character card</span>
+                </label>
                 <div class="gf-chips">
                     <button type="button" id="gf-open-rb" class="gf-btn gf-btn-primary"><i class="fa-solid fa-gear" aria-hidden="true"></i> Customize Stat Sheet & Ruleset</button>
                     <button type="button" id="gf-open-codex-s" class="gf-btn"><i class="fa-solid fa-scroll" aria-hidden="true"></i> Open Class Codex</button>
@@ -1447,6 +1451,7 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
             body.querySelector('#gf-lewd-ctrl')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdControlMode: e.target.value }; }));
             body.querySelector('#gf-auto-pcard')?.addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), autoPlayerCard: e.target.checked }; }));
+            body.querySelector('#gf-auto-card-persona')?.addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), autoPersonaFromCard: e.target.checked }; }));
             body.querySelector('#gf-cs-lorebooks')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), lorebooksEnabled: e.target.checked }; }));
             body.querySelectorAll('.gf-cs-lore-pick').forEach(cb => cb.addEventListener('change', () => {
                 const picked = [...body.querySelectorAll('.gf-cs-lore-pick:checked')].map(x => x.value);
