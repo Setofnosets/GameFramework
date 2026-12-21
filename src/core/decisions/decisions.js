@@ -25,6 +25,13 @@ export const BUILT_IN_DECISIONS = {
         phase: 'pre_turn',
         type: 'noul',
     },
+    lorebookExpansion: {
+        id: 'lorebookExpansion',
+        label: 'Pre-Turn Semantic Lorebook Query Expansion',
+        description: 'Extracts implied entities and setting concepts in O(1) questions so local BM25/graph retrieval stays fast regardless of lorebook size.',
+        phase: 'pre_turn',
+        type: 'multi_extract_text',
+    },
     lorebookChronicleGate: {
         id: 'lorebookChronicleGate',
         label: 'Lorebook Chronicle Gate',
@@ -189,6 +196,11 @@ export function createDefaultDecisionsConfig() {
                 threshold: 0.6,
                 maxCandidates: 24,
                 instructions: 'Is this lorebook entry directly relevant to the current scene, location, active cast, or player action?',
+            },
+            lorebookExpansion: {
+                enabled: true,
+                entityInstructions: 'List specific people, locations, factions, items, species, or proper nouns directly relevant to or implied by the upcoming turn.',
+                conceptInstructions: 'List 3-6 setting concepts, laws, magic rules, cultural norms, or background lore topics the narrator needs for this turn, even if not explicitly named.',
             },
             lorebookChronicleGate: {
                 enabled: true,
@@ -572,6 +584,8 @@ export function buildPreTurnDecisionQuestions({
     config = {},
     state = {},
     loreEntries = [],
+    loreFolders = [],
+    loreCandidateOverride = null,
     pinnedLoreIds = [],
     keywordLoreIds = [],
     npcCandidates = [],
@@ -588,6 +602,7 @@ export function buildPreTurnDecisionQuestions({
     const questions = {};
     const meta = {
         loreMap: {},
+        loreFolderMap: {},
         castMap: {},
         cyoaMap: {},
         customMap: {},
@@ -595,24 +610,77 @@ export function buildPreTurnDecisionQuestions({
         freeNpcSlots: Math.max(0, Number(freeNpcSlots) || 0),
     };
 
-    // 1. Pre-Turn Semantic Lorebook Activation
-    if (enabledMods.lorebookAgent && tasks.lorebookActivation.enabled && loreEntries.length) {
-        const candidates = selectLoreCandidates({
-            allEntries: loreEntries,
-            pinnedIds: pinnedLoreIds,
-            keywordIds: keywordLoreIds,
-            recentText,
-            userText,
-            maxCandidates: tasks.lorebookActivation.maxCandidates,
-        });
-        candidates.forEach((entry, i) => {
-            const qKey = `lore__${i}`;
-            meta.loreMap[qKey] = entry.id;
-            questions[qKey] = {
-                type: 'noul',
-                instructions: `${tasks.lorebookActivation.instructions}\nEntry: "${entry.title}" (Keys: ${(entry.keys || []).slice(0, 6).join(', ') || 'none'})\nSummary: ${String(entry.content || '').slice(0, 260)}`,
+    // 1. Pre-Turn Semantic Lorebook Activation, O(1) Query Expansion & Folder Routing
+    if (enabledMods.lorebookAgent) {
+        const loreStrategy = config.lorebook?.strategy;
+        const expansionExplicitlyOn = config.lorebook?.decisionsExpansionEnabled === true;
+        const expansionEnabled = Boolean(
+            tasks.lorebookExpansion?.enabled &&
+            config.lorebook?.decisionsExpansionEnabled !== false
+        );
+
+        // 1a. Proposal E: O(1) semantic query expansion regardless of lorebook size
+        if (expansionEnabled) {
+            questions.lore__entities = {
+                type: 'multi_extract_text',
+                instructions: tasks.lorebookExpansion.entityInstructions,
             };
-        });
+            questions.lore__concepts = {
+                type: 'multi_extract_text',
+                instructions: tasks.lorebookExpansion.conceptInstructions,
+            };
+        }
+
+        // 1b. Proposal B: Stage-1 coarse folder routing
+        if (Array.isArray(loreFolders) && loreFolders.length && config.lorebook?.taxonomyEnabled) {
+            const folderInstr = 'Is this lorebook folder likely to contain background entries relevant to the current scene, location, active cast, or player action?';
+            loreFolders.forEach((folder, i) => {
+                if (!folder?.id) return;
+                const qKey = `lore_folder__${i}`;
+                meta.loreFolderMap[qKey] = folder.id;
+                const keysHint = Array.isArray(folder.topKeys) && folder.topKeys.length
+                    ? ` (Keywords: ${folder.topKeys.slice(0, 8).join(', ')})`
+                    : '';
+                const desc = folder.description ? `\n${String(folder.description).slice(0, 220)}` : '';
+                questions[qKey] = {
+                    type: 'noul',
+                    instructions: `${folderInstr}\nFolder: "${folder.label || folder.id}"${keysHint}${desc}`,
+                };
+            });
+        }
+
+        // 1c. Per-entry noul scoring (override candidates, legacy/taxonomy mode, or expansion disabled)
+        const hasOverride = Array.isArray(loreCandidateOverride);
+        const shouldEmitLoreScoring = Boolean(
+            tasks.lorebookActivation.enabled && (
+                hasOverride
+                || !expansionEnabled
+                || loreStrategy === 'legacy'
+                || loreStrategy === 'taxonomy'
+                || (!loreStrategy && !expansionExplicitlyOn)
+            )
+        );
+        if (shouldEmitLoreScoring && (hasOverride ? loreCandidateOverride.length : loreEntries.length)) {
+            const candidates = hasOverride
+                ? loreCandidateOverride
+                : selectLoreCandidates({
+                    allEntries: loreEntries,
+                    pinnedIds: pinnedLoreIds,
+                    keywordIds: keywordLoreIds,
+                    recentText,
+                    userText,
+                    maxCandidates: tasks.lorebookActivation.maxCandidates,
+                });
+            candidates.forEach((entry, i) => {
+                if (!entry?.id) return;
+                const qKey = `lore__${i}`;
+                meta.loreMap[qKey] = entry.id;
+                questions[qKey] = {
+                    type: 'noul',
+                    instructions: `${tasks.lorebookActivation.instructions}\nEntry: "${entry.title}" (Keys: ${(entry.keys || []).slice(0, 6).join(', ') || 'none'})\nSummary: ${String(entry.content || '').slice(0, 260)}`,
+                };
+            });
+        }
     }
 
     // 2. Instant NPC Casting Director
@@ -737,7 +805,7 @@ export function applyPreTurnDecisionAnswers({ answers = {}, config = {}, meta = 
     const dCfg = mergeDecisionsConfig(config.decisions);
     const tasks = dCfg.tasks;
 
-    // 1. Lorebook activations
+    // 1. Lorebook activations, O(1) expansion terms & Stage-1 folder routing
     const loreHits = [];
     for (const [qKey, entryId] of Object.entries(meta.loreMap || {})) {
         const ans = answers[qKey];
@@ -747,6 +815,38 @@ export function applyPreTurnDecisionAnswers({ answers = {}, config = {}, meta = 
     }
     loreHits.sort((a, b) => b.score - a.score);
     const activatedLoreIds = loreHits.map(x => x.id);
+
+    const extractTerms = (ans) => {
+        if (!ans || ans.type === 'refusal' || ans.refused) return [];
+        const raw = Array.isArray(ans.value)
+            ? ans.value
+            : (typeof ans.value === 'string' && ans.value.trim() ? ans.value.split(',') : []);
+        const seen = new Set();
+        const out = [];
+        for (const item of raw) {
+            const cleaned = String(item || '').trim();
+            if (!cleaned) continue;
+            const norm = cleaned.toLowerCase();
+            if (seen.has(norm)) continue;
+            seen.add(norm);
+            out.push(cleaned);
+        }
+        return out;
+    };
+    const expandedLoreEntities = extractTerms(answers.lore__entities);
+    const expandedLoreConcepts = extractTerms(answers.lore__concepts);
+
+    const folderHits = [];
+    const folderThreshold = config.lorebook?.folderThreshold ?? 0.5;
+    const maxFoldersOpen = Math.max(1, Number(config.lorebook?.maxFoldersOpen) || 3);
+    for (const [qKey, folderId] of Object.entries(meta.loreFolderMap || {})) {
+        const ans = answers[qKey];
+        if (ans?.type === 'noul' && ans.noul >= folderThreshold) {
+            folderHits.push({ id: folderId, score: ans.noul });
+        }
+    }
+    folderHits.sort((a, b) => b.score - a.score);
+    const openedLoreFolderIds = folderHits.slice(0, maxFoldersOpen).map(x => x.id);
 
     // 2. NPC casting picks
     const castHits = [];
@@ -855,6 +955,9 @@ export function applyPreTurnDecisionAnswers({ answers = {}, config = {}, meta = 
 
     return {
         activatedLoreIds,
+        expandedLoreEntities,
+        expandedLoreConcepts,
+        openedLoreFolderIds,
         selectedCastNpcKeys,
         selectedCyoaSlots,
         combatPreTurnNudge,
@@ -862,6 +965,76 @@ export function applyPreTurnDecisionAnswers({ answers = {}, config = {}, meta = 
         trackerMutations,
         hostDecisions,
     };
+}
+
+// ── Proposal E Pass-2: Optional Tight Ambiguity Rerank ─────────────────────
+
+export function buildLoreAmbiguityRerankQuestions({
+    candidates = [],
+    state = {},
+    recentText = '',
+    userText = '',
+    config = {},
+} = {}) {
+    const dCfg = mergeDecisionsConfig(config.decisions);
+    const baseInstr = dCfg.tasks?.lorebookActivation?.instructions
+        || 'Is this lorebook entry directly relevant to the current scene, location, active cast, or player action?';
+    const cap = Math.max(1, Math.min(12, Number(config.lorebook?.ambiguityRerankCap) || 10));
+
+    const questions = {};
+    const meta = { rerankMap: {} };
+    let emitted = 0;
+
+    for (const raw of Array.isArray(candidates) ? candidates : []) {
+        if (emitted >= cap) break;
+        const entry = raw?.entry && typeof raw.entry === 'object' ? raw.entry : raw;
+        if (!entry?.id) continue;
+        const qKey = `rerank__${emitted}`;
+        meta.rerankMap[qKey] = entry.id;
+        const keysHint = Array.isArray(entry.keys) && entry.keys.length
+            ? entry.keys.slice(0, 6).join(', ')
+            : 'none';
+        questions[qKey] = {
+            type: 'noul',
+            instructions: `${baseInstr}\nEntry: "${entry.title || entry.id}" (Keys: ${keysHint})\nSummary: ${String(entry.content || '').slice(0, 320)}`,
+        };
+        emitted += 1;
+    }
+
+    const world = state?.world || {};
+    const presentCast = Object.values(world.cast || {})
+        .filter(c => c && (c.presence === 'present' || c.presence === 'remote'))
+        .map(c => c.name);
+
+    const requestState = {
+        location: world.location || '',
+        time: world.time || '',
+        arcPhase: world.arcPhase || '',
+        presentCast,
+        recentExchange: String(recentText || '').slice(-1400),
+        latestUserInput: String(userText || '').slice(0, 800),
+    };
+
+    return { state: requestState, questions, meta };
+}
+
+export function applyLoreAmbiguityRerankAnswers({
+    answers = {},
+    meta = {},
+    threshold = 0.6,
+} = {}) {
+    const scores = {};
+    const ranked = [];
+    for (const [qKey, entryId] of Object.entries(meta.rerankMap || {})) {
+        const ans = answers[qKey];
+        if (!ans || ans.type !== 'noul') continue;
+        const score = clamp01(ans.noul, 0);
+        scores[entryId] = score;
+        ranked.push({ id: entryId, score });
+    }
+    ranked.sort((a, b) => b.score - a.score);
+    const selectedIds = ranked.filter(x => x.score >= threshold).map(x => x.id);
+    return { selectedIds, scores, ranked };
 }
 
 export const CLERK_GATE_MODULES = [

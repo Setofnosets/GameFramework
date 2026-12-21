@@ -18,6 +18,8 @@ const MANAGED_TOOLS = [
     'StartTraditionalCombat',
     'StartLewdCombat',
     'CreateAreaMap',
+    'SearchLorebook',
+    'ReadLoreEntry',
 ];
 let registeredScriptTools = [];
 
@@ -271,6 +273,93 @@ export function syncNativeTools(runtime) {
                 });
                 return `Mapped ${site.name} (${Object.keys(site.areas).length} areas).`;
             },
+        });
+    }
+
+    // 5. Proposal D: Narrator On-Demand Lorebook Tools
+    if (cfg.modules?.lorebookAgent && cfg.lorebook?.narratorToolsEnabled && runtime.lorebook) {
+        ToolManager.registerFunctionTool({
+            name: 'SearchLorebook',
+            displayName: 'Search Lorebook (GameFramework)',
+            description: 'Search the active campaign lorebooks for people, places, factions, items, rules, or world lore not currently shown in full.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    query: { type: 'string', description: 'Keywords, entity names, or setting concepts to look up' },
+                    category: { type: 'string', description: 'Optional category or folder name to narrow the search' },
+                    limit: { type: 'number', description: 'Maximum results to return (1-8, default 5)' },
+                },
+                required: ['query'],
+            },
+            action: async (args) => {
+                const query = String(args?.query || '').trim();
+                const category = args?.category ? String(args.category).trim() : '';
+                const limit = Math.min(8, Math.max(1, Math.floor(Number(args?.limit) || 5)));
+                const raw = await runtime.lorebook.searchLocal?.(query, { category, limit });
+                if (typeof raw === 'string') return raw;
+                const hits = Array.isArray(raw) ? raw : [];
+                if (!hits.length) return `No matching lorebook entries found for "${query}".`;
+
+                const normalized = hits.map(item => {
+                    const entry = item?.entry && typeof item.entry === 'object' ? item.entry : item;
+                    const id = String(entry?.id || item?.id || '');
+                    const title = String(entry?.title || item?.title || id || 'Untitled');
+                    const content = String(entry?.content || item?.content || '');
+                    const previewRaw = item?.preview || item?.summary || item?.card || entry?.preview || entry?.summary || content.replace(/\s+/g, ' ').trim();
+                    const preview = String(previewRaw || '').slice(0, 160);
+                    const exact = item?.exact !== undefined ? Boolean(item.exact) : (item?.matchType === 'exact');
+                    const explicitNonExact = item?.exact === false;
+                    return { id, title, content, preview, exact, explicitNonExact };
+                });
+
+                const returnFull = normalized.length <= 2 && normalized.every(h => h.content && !h.explicitNonExact);
+                if (returnFull) {
+                    return normalized.map(h => `### ${h.title} [${h.id}]\n${h.content}`).join('\n\n');
+                }
+                return normalized
+                    .map(h => `- [${h.id}] ${h.title}: ${h.preview}${h.preview.length >= 160 ? '…' : ''}`)
+                    .join('\n');
+            },
+            formatMessage: (args) => `📚 Searching lorebook for "${args?.query || ''}"...`,
+        });
+
+        ToolManager.registerFunctionTool({
+            name: 'ReadLoreEntry',
+            displayName: 'Read Lore Entry (GameFramework)',
+            description: 'Read the full canonical text of specific lorebook entry IDs and pin them into active working memory for subsequent turns.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    ids: {
+                        type: 'array',
+                        items: { type: 'string' },
+                        description: 'Lorebook entry IDs returned by SearchLorebook or <Lore_Index>',
+                    },
+                },
+                required: ['ids'],
+            },
+            action: async (args) => {
+                const rawIds = Array.isArray(args?.ids)
+                    ? args.ids
+                    : (typeof args?.ids === 'string' && args.ids.trim() ? args.ids.split(',') : []);
+                const ids = [...new Set(rawIds.map(s => String(s || '').trim()).filter(Boolean))];
+                if (!ids.length) return 'Error: Provide at least one lorebook entry ID.';
+
+                const raw = await runtime.lorebook.readAndPinEntries?.(ids);
+                if (typeof raw === 'string') return raw;
+                const entries = Array.isArray(raw) ? raw : [];
+                if (!entries.length) return `No lorebook entries found for ID(s): ${ids.join(', ')}.`;
+
+                const formatted = entries.map(item => {
+                    const entry = item?.entry && typeof item.entry === 'object' ? item.entry : item;
+                    const id = String(entry?.id || item?.id || '');
+                    const title = String(entry?.title || item?.title || id || 'Untitled');
+                    const content = String(entry?.content || item?.content || '');
+                    return `### ${title} [${id}]\n${content}`;
+                }).join('\n\n');
+                return `${formatted}\n\n[Pinned ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} to active lore memory.]`;
+            },
+            formatMessage: (args) => `📖 Reading ${Array.isArray(args?.ids) ? args.ids.length : 1} lorebook entr${Array.isArray(args?.ids) && args.ids.length === 1 ? 'y' : 'ies'}...`,
         });
     }
 }

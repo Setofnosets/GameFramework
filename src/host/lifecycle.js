@@ -268,12 +268,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             }
         }
 
-        // Post-Turn Lorebook Chronicle Gate
+        // Post-Turn Lorebook Chronicle Gate (decoupled from pre-turn activation)
         if (config.modules?.lorebookAgent && config.decisions?.tasks?.lorebookChronicleGate?.enabled) {
             if (post.shouldRunChronicleAgent === true) {
-                lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+                lorebook.runChroniclePass(getRecentText(4)).catch(() => {});
             } else if (post.shouldRunChronicleAgent === null && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
-                lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+                lorebook.runChroniclePass(getRecentText(4)).catch(() => {});
             }
         }
 
@@ -579,6 +579,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             recentText: getRecentText(4),
             userName: name1 || getContext()?.name1 || 'User',
             activeLoreEntries: lorebook.getActiveEntries(),
+            lorePromptZones: lorebook.getPromptZones(),
             combatBoardActive: Boolean(activeCombat || activeLewdCombat),
             pendingCombatOutcome,
             activeScripts: getActiveScripts(),
@@ -838,27 +839,76 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 }
             }
         }
+        const liveChat = getContext()?.chat || [];
+        const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+        const recentMessages = liveChat.slice(-6);
+        const recentText = getRecentText(4);
+        const fullState = store.getAllState();
+
+        // Pre-pass Lorebook indexing & baseline evaluation (Proposals A/B/C)
+        let loreEval = null;
         if (config.modules?.lorebookAgent) {
-            await lorebook.scanKeywords(getRecentText(4));
+            loreEval = await lorebook.evaluateTurn({
+                state: fullState,
+                recentMessages,
+                userText,
+                turn: turnCounter,
+            });
         }
 
-        // Phase 2.5: Batched Pre-Turn Decisions Pass (Lorebook, NPC Casting, CYOA, Combat Nudge, Custom/Script Watchers)
+        // Phase 2.5: Batched Pre-Turn Decisions Pass (Lorebook O(1) expansion, Stage-1 folder routing, NPC Casting, CYOA, Combat Nudge)
         activeCyoaSlots = null;
         if (config.decisions?.enabled) {
-            const liveChat = getContext()?.chat || [];
-            const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+            const loreFolders = (config.modules?.lorebookAgent && config.lorebook?.taxonomyEnabled)
+                ? lorebook.getTaxonomyFolders()
+                : [];
             const decRes = await decisions.runPreTurnPass({
-                recentText: getRecentText(4),
+                recentText,
                 userText,
                 activeScripts: getActiveScripts(),
                 loreEntries: lorebook.getAllEntries(),
+                loreFolders,
+                loreCandidateOverride: loreEval?.scored?.length ? loreEval.scored.map(r => r.entry) : null,
                 pinnedLoreIds: lorebook.getPinnedIds(),
                 keywordLoreIds: lorebook.getKeywordIds(),
                 combatBoardActive: Boolean(activeCombat || activeLewdCombat),
             });
             if (decRes?.ok && !decRes.skipped) {
-                if (config.modules?.lorebookAgent && config.decisions?.tasks?.lorebookActivation?.enabled) {
-                    lorebook.setDecisionActiveIds(decRes.activatedLoreIds || []);
+                if (config.modules?.lorebookAgent) {
+                    const expandedTerms = [
+                        ...(decRes.expandedLoreEntities || []),
+                        ...(decRes.expandedLoreConcepts || []),
+                    ];
+                    const openedFolderIds = decRes.openedLoreFolderIds || [];
+                    const activatedLoreIds = decRes.activatedLoreIds || [];
+                    if (expandedTerms.length || openedFolderIds.length || activatedLoreIds.length) {
+                        loreEval = await lorebook.evaluateTurn({
+                            state: fullState,
+                            recentMessages,
+                            userText,
+                            expandedTerms,
+                            openedFolderIds,
+                            decisionIds: activatedLoreIds,
+                            turn: turnCounter,
+                        });
+                    }
+                    // Optional Pass-2 Decisions ambiguity rerank (Proposal E)
+                    if (config.lorebook?.ambiguityRerankEnabled !== false && loreEval?.ambiguous && loreEval?.scored?.length >= 2) {
+                        const rerankCap = Math.max(2, Math.min(12, Number(config.lorebook?.ambiguityRerankCap) || 10));
+                        const rerankRes = await decisions.runLoreAmbiguityRerank({
+                            candidates: loreEval.scored.slice(0, rerankCap),
+                            recentText,
+                            userText,
+                        }).catch(() => null);
+                        if (rerankRes?.ok && !rerankRes.skipped && rerankRes.selectedIds?.length) {
+                            await lorebook.applyRerankResults(rerankRes.selectedIds, {
+                                state: fullState,
+                                recentMessages,
+                                userText,
+                                turn: turnCounter,
+                            });
+                        }
+                    }
                 }
                 if (config.modules?.npcs && config.decisions?.tasks?.npcCasting?.enabled && Array.isArray(decRes.selectedCastNpcKeys) && decRes.selectedCastNpcKeys.length) {
                     const world = store.getState('world') || {};
@@ -932,6 +982,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             recentText: getRecentText(4),
             userName: name1 || getContext()?.name1 || 'User',
             activeLoreEntries: lorebook.getActiveEntries(),
+            lorePromptZones: lorebook.getPromptZones(),
             combatBoardActive: Boolean(activeCombat || activeLewdCombat),
             pendingCombatOutcome,
             activeScripts: getActiveScripts(),
@@ -1023,7 +1074,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             turnCounter += 1;
             const decChronicleGate = Boolean(config.decisions?.enabled && config.decisions?.tasks?.lorebookChronicleGate?.enabled);
             if (!decChronicleGate && config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
-                lorebook.runAgentPass(getRecentText(4)).catch(() => {});
+                lorebook.runChroniclePass(getRecentText(4)).catch(() => {});
             }
         }
     }
@@ -1083,12 +1134,20 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             });
         }
 
+        if (event_types.WORLD_INFO_ACTIVATED) {
+            eventSource.on(event_types.WORLD_INFO_ACTIVATED, (arg) => {
+                if (!getConfig().enabled) return;
+                lorebook.recordNativeWorldInfoActivated(arg);
+            });
+        }
+
         eventSource.on(event_types.CHAT_CHANGED, () => {
             clerkArmedForChat = false;
             turnCounter = 0;
             replyTracker.reset();
             initializingScriptIds.clear();
             clerk.stopAll('Chat switched');
+            lorebook.resetCache();
             decisions.resetSessionState();
             decisions.setBranchHistory(loadChatRuntimeSlot('decisionBranchHistory', []));
             invalidateChatCommitGuards();

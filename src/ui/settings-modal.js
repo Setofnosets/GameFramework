@@ -1030,8 +1030,54 @@ export function createSettingsModalController(runtime) {
                 </div>
                 <div class="gf-form-grid">
                     <div class="gf-form-row"><label>Lorebook Max Activations</label><input id="gf-lore-max" type="number" class="gf-input" min="2" max="30" value="${cfg.lorebook?.maxActivations ?? 12}" /></div>
+                    <div class="gf-form-row"><label>Max Lore Tokens</label><input id="gf-lore-tokens" type="number" class="gf-input" min="200" max="12000" step="100" value="${cfg.lorebook?.maxLoreTokens ?? 2400}" /></div>
+                </div>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Lorebook Strategy</label>
+                        <select id="gf-lore-strategy" class="gf-input">
+                            ${[
+                                ['hybrid_expansion', 'Lean Semantic Hybrid — A+C+E (Recommended)'],
+                                ['bm25_graph', 'Local BM25 + Working Memory — A+C (Zero-API)'],
+                                ['full_stack', 'Full Stack + Narrator Tools'],
+                                ['legacy', 'Legacy Keyword + Agent'],
+                            ].map(([v, l]) => `<option value="${v}" ${(cfg.lorebook?.strategy || 'hybrid_expansion') === v ? 'selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Native ST World Info Coexistence</label>
+                        <select id="gf-lore-coex" class="gf-input">
+                            ${[
+                                ['supplement', 'Supplement & Dedupe Native WI (Recommended)'],
+                                ['gf_managed', 'GF-Managed Primary'],
+                                ['independent', 'Independent'],
+                            ].map(([v, l]) => `<option value="${v}" ${(cfg.lorebook?.nativeCoexistence || 'supplement') === v ? 'selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Scene Anchor Placement</label>
+                        <select id="gf-lore-anchor" class="gf-input">
+                            <option value="static_tail" ${(cfg.lorebook?.anchorPlacement || 'static_tail') === 'static_tail' ? 'selected' : ''}>Static Zone Tail (Prompt-Cache Friendly)</option>
+                            <option value="dynamic" ${cfg.lorebook?.anchorPlacement === 'dynamic' ? 'selected' : ''}>Dynamic Zone</option>
+                        </select>
+                    </div>
                     <div class="gf-form-row"><label>World Progression Interval (hrs)</label><input id="gf-wp-hrs" type="number" class="gf-input" min="1" max="168" value="${cfg.worldProgression?.intervalHours ?? 24}" /></div>
                 </div>
+                <label class="gf-check"><input id="gf-lore-tools" type="checkbox" ${cfg.lorebook?.narratorToolsEnabled ? 'checked' : ''} /> <span>Narrator Lookup Tools (SearchLorebook / ReadLoreEntry)</span></label>
+                <details class="gf-card">
+                    <summary class="gf-card-title" style="cursor:pointer;">Advanced Lorebook Tuning</summary>
+                    <div style="margin-top:8px;">
+                        <label class="gf-check"><input id="gf-lore-exp" type="checkbox" ${cfg.lorebook?.decisionsExpansionEnabled !== false ? 'checked' : ''} /> <span>Decisions O(1) Query Expansion (Proposal E)</span></label>
+                        <label class="gf-check"><input id="gf-lore-rerank" type="checkbox" ${cfg.lorebook?.ambiguityRerankEnabled !== false ? 'checked' : ''} /> <span>Pass-2 Ambiguity Rerank (Proposal E)</span></label>
+                        <label class="gf-check"><input id="gf-lore-tax" type="checkbox" ${cfg.lorebook?.taxonomyEnabled ? 'checked' : ''} /> <span>Hierarchical 2-Stage Taxonomy (Experimental / Tight-Budget)</span></label>
+                        <div class="gf-form-grid" style="margin-top:6px;">
+                            <div class="gf-form-row"><label>Sticky Turns</label><input id="gf-lore-sticky" type="number" class="gf-input" min="1" max="12" value="${cfg.lorebook?.stickyTurns ?? 3}" /></div>
+                            <div class="gf-form-row"><label>Max Index Stubs</label><input id="gf-lore-stubs" type="number" class="gf-input" min="0" max="30" value="${cfg.lorebook?.maxStubs ?? 10}" /></div>
+                        </div>
+                    </div>
+                </details>
             `;
             body.querySelector('#gf-dice-strict').addEventListener('change', e => mutate('rpgCombat', t => { t.diceStrictness = e.target.value; }));
             body.querySelector('#gf-ruleset-sel').addEventListener('change', async e => {
@@ -1047,6 +1093,16 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
             body.querySelector('#gf-auto-pcard')?.addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), autoPlayerCard: e.target.checked }; }));
             body.querySelector('#gf-lore-max').addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxActivations: Number(e.target.value) || 12 }; }));
+            body.querySelector('#gf-lore-tokens')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxLoreTokens: Number(e.target.value) || 2400 }; }));
+            body.querySelector('#gf-lore-strategy')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), strategy: e.target.value }; }));
+            body.querySelector('#gf-lore-coex')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), nativeCoexistence: e.target.value }; }));
+            body.querySelector('#gf-lore-anchor')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), anchorPlacement: e.target.value }; }));
+            body.querySelector('#gf-lore-tools')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), narratorToolsEnabled: e.target.checked }; }));
+            body.querySelector('#gf-lore-exp')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), decisionsExpansionEnabled: e.target.checked }; }));
+            body.querySelector('#gf-lore-rerank')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), ambiguityRerankEnabled: e.target.checked }; }));
+            body.querySelector('#gf-lore-tax')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), taxonomyEnabled: e.target.checked }; }));
+            body.querySelector('#gf-lore-sticky')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), stickyTurns: Math.max(1, Number(e.target.value) || 3) }; }));
+            body.querySelector('#gf-lore-stubs')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxStubs: Math.max(0, Number(e.target.value) || 0) }; }));
             body.querySelector('#gf-wp-hrs').addEventListener('change', e => mutate('rpgCombat', t => { t.worldProgression = { ...(t.worldProgression || {}), intervalHours: Number(e.target.value) || 24 }; }));
             body.querySelector('#gf-open-rb').addEventListener('click', () => {
                 openRulesetBuilder({

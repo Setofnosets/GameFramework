@@ -5,6 +5,7 @@
 
 import { deepClone } from '../store/json-patch.js';
 import { createDefaultDecisionsConfig } from '../decisions/decisions.js';
+import { mergeLorebookConfig } from '../lorebook/schema.js';
 
 export const MODULE_CATALOG = {
     world: { id: 'world', label: 'World State & Outfits', phase: 1, category: 'trackers', defaultEnabled: true },
@@ -258,12 +259,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             lewdControlMode: 'auto', // 'auto' | 'player-all' | 'ai-others'
             combatApiProfileId: '',
         },
-        lorebook: {
-            maxActivations: 12,
-            runEveryTurns: 2,
-            mode: 'basic',
-            campaignPrefix: '',
-        },
+        lorebook: mergeLorebookConfig(),
         worldProgression: {
             intervalHours: 24,
             autoRun: true,

@@ -1,0 +1,709 @@
+{
+  "version": "1.0",
+  "description": "Ground-truth 28-scenario evaluation suite across Savarra (484 entries, flat/ungrouped) and Aethelis (32 entries, prefixed) for comparing GameFramework lorebook activation strategies.",
+  "datasets": {
+    "savarra": {
+      "label": "Savarra (484 entries, flat, 0 groups, 5 constants)",
+      "path": "C:/Users/locua/OneDrive/Escritorio/KI/extensions/clean_ST/SillyTavern/data/default-user/worlds/savarra.json",
+      "bookName": "Savarra"
+    },
+    "aethelis": {
+      "label": "Aethelis (32 entries, prefixed)",
+      "path": "examples/aethelis.lorebook.json",
+      "bookName": "Aethelis"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "EXACT-01",
+      "category": "exact_entity",
+      "dataset": "savarra",
+      "title": "Exact mention: Octavia & The Colosseum",
+      "userText": "I step onto the sunlit sand of The Colosseum and squint toward the royal box where Octavia watches in her black plate armor.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Trumpets echo off the impossibly tall stone tiers as the crowd roars for the afternoon bout." }
+      ],
+      "state": {
+        "world": { "location": "Khor'minos — The Colosseum", "cast": [{ "name": "Octavia", "presence": "present" }] }
+      },
+      "nativeActiveIds": ["Savarra::67", "Savarra::206"],
+      "expectedIds": ["Savarra::67", "Savarra::206"],
+      "acceptableBonusIds": ["Savarra::268", "Savarra::220", "Savarra::417", "Savarra::157"],
+      "distractorIds": ["Savarra::457", "Savarra::433", "Savarra::217"],
+      "mockDecisionsExpansion": {
+        "entities": ["Octavia", "The Colosseum", "Khor'minos"],
+        "concepts": ["gladiator bouts", "Minotaur royalty", "arena spectacle"]
+      }
+    },
+    {
+      "id": "EXACT-02",
+      "category": "exact_entity",
+      "dataset": "savarra",
+      "title": "Exact mention past legacy slice(0,80): Ogrish & Ogrish's Smithy",
+      "userText": "I duck beneath the thatched awning of Ogrish's Smithy and wipe the snow from my cloak as Ogrish lifts his hammer from the anvil.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Sparks shower across the cold flagstones near Hawkethorne's northern gate." }
+      ],
+      "state": {
+        "world": { "location": "Hawkethorne — Ogrish's Smithy", "cast": [{ "name": "Ogrish", "presence": "present" }] }
+      },
+      "nativeActiveIds": ["Savarra::201", "Savarra::440"],
+      "expectedIds": ["Savarra::201", "Savarra::440"],
+      "acceptableBonusIds": ["Savarra::471", "Savarra::288", "Savarra::46"],
+      "distractorIds": ["Savarra::74", "Savarra::439", "Savarra::454"],
+      "mockDecisionsExpansion": {
+        "entities": ["Ogrish", "Ogrish's Smithy", "Hawkethorne"],
+        "concepts": ["blacksmithing", "orc craftsman", "weapon repair"]
+      }
+    },
+    {
+      "id": "EXACT-03",
+      "category": "exact_entity",
+      "dataset": "savarra",
+      "title": "Exact mention past legacy slice(0,80): Atugia Varcang (Dullahan)",
+      "userText": "Atugia Varcang adjusts the grip on her heavy steel blade, the faint pale glow around her shoulders betraying her Dullahan nature.",
+      "recentMessages": [
+        { "role": "assistant", "content": "A chill mist curls across the roadside stones as the rider dismounts." }
+      ],
+      "state": {
+        "world": { "location": "Old Forest Road", "cast": [{ "name": "Atugia Varcang", "aliases": ["Tui"], "presence": "present" }] }
+      },
+      "nativeActiveIds": ["Savarra::394"],
+      "expectedIds": ["Savarra::394"],
+      "acceptableBonusIds": ["Savarra::56", "Savarra::205"],
+      "distractorIds": ["Savarra::206", "Savarra::33", "Savarra::140"],
+      "mockDecisionsExpansion": {
+        "entities": ["Atugia Varcang", "Tui", "Dullahan"],
+        "concepts": ["headless knight", "companion quest", "Nightmemory"]
+      }
+    },
+    {
+      "id": "EXACT-04",
+      "category": "exact_entity",
+      "dataset": "aethelis",
+      "title": "Exact mention (Aethelis): Yukari & Velvet Guild Token",
+      "userText": "I slide the Velvet Guild Token across the lacquered counter of The Crimson Camellia and bow politely to Yukari.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Paper lanterns glow softly through cherry-blossom branches along the Lantern Quarter." }
+      ],
+      "state": {
+        "world": { "location": "Kurohana — The Crimson Camellia", "cast": [{ "name": "Yukari", "presence": "present" }] }
+      },
+      "nativeActiveIds": ["Aethelis::29", "Aethelis::19", "Aethelis::4"],
+      "expectedIds": ["Aethelis::29", "Aethelis::19", "Aethelis::4"],
+      "acceptableBonusIds": ["Aethelis::0"],
+      "distractorIds": ["Aethelis::3", "Aethelis::6", "Aethelis::28"],
+      "mockDecisionsExpansion": {
+        "entities": ["Yukari", "The Crimson Camellia", "Velvet Guild Token", "Kurohana"],
+        "concepts": ["courtesan etiquette", "Lantern Quarter", "guild charter"]
+      }
+    },
+
+    {
+      "id": "STATE-01",
+      "category": "state_implied",
+      "dataset": "savarra",
+      "title": "State-only: Inside Frost Hound Tavern with Garth",
+      "userText": "I lean against the worn timber counter and ask for a hot mug and whatever rumor rode down from the northern road today.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Firelight flickers over scarred wooden tables as wind rattles the heavy front door." }
+      ],
+      "state": {
+        "world": {
+          "location": "Hawkethorne — The Frost Hound Tavern",
+          "cast": [
+            { "name": "Garth", "role": "innkeeper", "presence": "present" },
+            { "name": "Gwyneth", "aliases": ["Gwyn"], "presence": "remote" }
+          ]
+        },
+        "rpgSheet": { "quests": [{ "title": "Shades of the Past", "status": "active" }] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::119", "Savarra::329", "Savarra::471"],
+      "acceptableBonusIds": ["Savarra::312", "Savarra::327", "Savarra::155", "Savarra::454"],
+      "distractorIds": ["Savarra::217", "Savarra::439", "Savarra::63"],
+      "mockDecisionsExpansion": {
+        "entities": ["The Frost Hound Tavern", "Garth", "Hawkethorne", "Gwyneth"],
+        "concepts": ["Frontier tavern rumors", "innkeeper backstory", "Shades of the Past"]
+      }
+    },
+    {
+      "id": "STATE-02",
+      "category": "state_implied",
+      "dataset": "savarra",
+      "title": "State-only: Marefolk Village & Harboring a Fugitive quest",
+      "userText": "I crouch beside the crackling fire pit and lower my voice. 'How long can she stay hidden behind the tents before the patrols notice?'",
+      "recentMessages": [
+        { "role": "assistant", "content": "The smell of dried grass and woodsmoke fills the evening camp past the ford." }
+      ],
+      "state": {
+        "world": {
+          "location": "Marefolk Village",
+          "cast": [
+            { "name": "Atani Asani", "role": "chieftain", "presence": "present" },
+            { "name": "Zuzaan", "role": "blacksmith", "presence": "present" }
+          ]
+        },
+        "rpgSheet": { "quests": [{ "title": "Harboring a Fugitive", "status": "active" }] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::448", "Savarra::396", "Savarra::302"],
+      "acceptableBonusIds": ["Savarra::74", "Savarra::425", "Savarra::243", "Savarra::463", "Savarra::470"],
+      "distractorIds": ["Savarra::201", "Savarra::440", "Savarra::67"],
+      "mockDecisionsExpansion": {
+        "entities": ["Marefolk Village", "Atani Asani", "Harboring a Fugitive", "Ahmri"],
+        "concepts": ["equine clan leadership", "sheltering a runaway princess", "Harvest Valley politics"]
+      }
+    },
+    {
+      "id": "STATE-03",
+      "category": "state_implied",
+      "dataset": "savarra",
+      "title": "State-only: Castle Hawkstone & Baroness Carmen Reverra",
+      "userText": "I lay the wax-sealed dispatch across her oak desk and wait silently for her eyes to flicker up from the ledger.",
+      "recentMessages": [
+        { "role": "assistant", "content": "A cold draft slips beneath the tapestries of the high stone study." }
+      ],
+      "state": {
+        "world": {
+          "location": "Castle Hawkstone",
+          "cast": [{ "name": "Baroness Carmen Reverra", "presence": "present" }]
+        },
+        "factions": [{ "name": "Marked Merk Mercenaries", "standing": "tense" }]
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::433", "Savarra::390", "Savarra::232"],
+      "acceptableBonusIds": ["Savarra::45", "Savarra::471", "Savarra::430"],
+      "distractorIds": ["Savarra::442", "Savarra::451", "Savarra::206"],
+      "mockDecisionsExpansion": {
+        "entities": ["Castle Hawkstone", "Baroness Carmen Reverra", "Marked Merk Mercenaries"],
+        "concepts": ["local baronial authority", "mercenary contract tension", "Frost Marches nobility"]
+      }
+    },
+    {
+      "id": "STATE-04",
+      "category": "state_implied",
+      "dataset": "savarra",
+      "title": "State-only: King's Gate checkpoint & Captain Fenraus",
+      "userText": "I raise my open palms and present the small leather coin pouch to the towering armored officer blocking the mountain arch.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Two halberds clack together in warning beneath the carved bull-head lintel." }
+      ],
+      "state": {
+        "world": {
+          "location": "Khor'minos — King's Gate",
+          "cast": [
+            { "name": "Captain Fenraus", "presence": "present" },
+            { "name": "Mino Guards", "presence": "present" }
+          ]
+        },
+        "economy": { "currency": "Electrum Hawks", "balance": 45 }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::225", "Savarra::378", "Savarra::268"],
+      "acceptableBonusIds": ["Savarra::358", "Savarra::220", "Savarra::437"],
+      "distractorIds": ["Savarra::471", "Savarra::450", "Savarra::217"],
+      "mockDecisionsExpansion": {
+        "entities": ["Mino Guards", "Captain Fenraus", "Khor'minos", "King's Gate"],
+        "concepts": ["Chargers garrison", "restricted city entry", "toll payment"]
+      }
+    },
+
+    {
+      "id": "XREF-01",
+      "category": "cross_ref_1hop",
+      "dataset": "savarra",
+      "title": "1-hop: Alchemist's Shop -> Ivris -> Ogrish & Hawkethorne",
+      "userText": "I step into the Alchemist's Shop, careful not to knock over any labeled glass vials along the narrow cedar shelf.",
+      "recentMessages": [
+        { "role": "assistant", "content": "A warm scent of crushed dried herbs and pine resin hangs in the air." }
+      ],
+      "state": {
+        "world": { "location": "Alchemist's Shop", "cast": [] }
+      },
+      "nativeActiveIds": ["Savarra::424"],
+      "expectedIds": ["Savarra::288", "Savarra::201", "Savarra::471"],
+      "acceptableBonusIds": ["Savarra::424", "Savarra::460", "Savarra::46", "Savarra::78", "Savarra::58"],
+      "distractorIds": ["Savarra::438", "Savarra::184", "Savarra::217"],
+      "mockDecisionsExpansion": {
+        "entities": ["Alchemist's Shop", "Ivris", "Ogrish", "Hawkethorne"],
+        "concepts": ["transformative elixirs", "blind elf proprietor", "local smithy connection"]
+      }
+    },
+    {
+      "id": "XREF-02",
+      "category": "cross_ref_1hop",
+      "dataset": "savarra",
+      "title": "1-hop: Nash -> Khor'minos & underworld wares",
+      "userText": "I lean closer to Nash's rickety counter and ask what questionable wares he dragged back from the dark trade routes this week.",
+      "recentMessages": [
+        { "role": "assistant", "content": "The grinning merchant rubs his paws together and taps a row of dusty corked jars." }
+      ],
+      "state": {
+        "world": { "location": "Outskirts Shack", "cast": [{ "name": "Nash", "presence": "present" }] }
+      },
+      "nativeActiveIds": ["Savarra::217"],
+      "expectedIds": ["Savarra::268", "Savarra::386", "Savarra::398"],
+      "acceptableBonusIds": ["Savarra::217", "Savarra::99", "Savarra::128", "Savarra::353"],
+      "distractorIds": ["Savarra::424", "Savarra::438", "Savarra::471"],
+      "mockDecisionsExpansion": {
+        "entities": ["Nash", "Khor'minos", "Blackened Herb", "Ashen Leaf"],
+        "concepts": ["corrupted transformative stock", "900% markup scam", "outskirts black market"]
+      }
+    },
+    {
+      "id": "XREF-03",
+      "category": "cross_ref_1hop",
+      "dataset": "savarra",
+      "title": "1-hop: Temple of Mallach -> Mallach, Jassira & Abandoned Temple",
+      "userText": "I push open the gilded curtains of the Temple of Mallach, hoping to find quiet sanctuary from the biting mountain wind.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Warm incense and low stringed music spill out over freshly polished marble tiles." }
+      ],
+      "state": {
+        "world": { "location": "Temple of Mallach", "cast": [] }
+      },
+      "nativeActiveIds": ["Savarra::444"],
+      "expectedIds": ["Savarra::241", "Savarra::281", "Savarra::426"],
+      "acceptableBonusIds": ["Savarra::444", "Savarra::166", "Savarra::168", "Savarra::471"],
+      "distractorIds": ["Savarra::430", "Savarra::457", "Savarra::97"],
+      "mockDecisionsExpansion": {
+        "entities": ["Temple of Mallach", "Mallach", "Jassira", "Abandoned Temple"],
+        "concepts": ["renovated sanctuary", "passion deity clergy", "hospitality customs"]
+      }
+    },
+    {
+      "id": "XREF-04",
+      "category": "cross_ref_1hop",
+      "dataset": "savarra",
+      "title": "1-hop: Ranna's Emporium -> Ranna, Minoblood Wine & Khor'minos",
+      "userText": "I step inside Ranna's Emporium and browse the glass cabinets lined with dark green bottles and neatly bundled remedies.",
+      "recentMessages": [
+        { "role": "assistant", "content": "A tiny brass chime jingles overhead as footsteps patter behind the apothecary desk." }
+      ],
+      "state": {
+        "world": { "location": "Ranna's Emporium", "cast": [] }
+      },
+      "nativeActiveIds": ["Savarra::438"],
+      "expectedIds": ["Savarra::184", "Savarra::219", "Savarra::268"],
+      "acceptableBonusIds": ["Savarra::438", "Savarra::7", "Savarra::288"],
+      "distractorIds": ["Savarra::424", "Savarra::460", "Savarra::471"],
+      "mockDecisionsExpansion": {
+        "entities": ["Ranna's Emporium", "Ranna", "Minoblood Wine", "Bovum Sherry", "Khor'minos"],
+        "concepts": ["Taeleer pharmacist", "potions and remedies", "transformative drinks"]
+      }
+    },
+
+    {
+      "id": "ZERO-01",
+      "category": "zero_overlap",
+      "dataset": "savarra",
+      "title": "Zero-overlap: Fortification assault & bronze-age military doctrine",
+      "userText": "Our scouts measure the towering stone ramparts fitted without mortar and debate whether ladders, rams, or a long blockade could crack such an old stronghold using bronze-shod infantry.",
+      "recentMessages": [
+        { "role": "assistant", "content": "The commander unrolls a worn parchment sketch of the outer curtain rampart and shakes her head." }
+      ],
+      "state": {
+        "world": { "location": "Northern Frontier Ridge", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::148", "Savarra::399", "Savarra::402"],
+      "acceptableBonusIds": ["Savarra::121", "Savarra::268"],
+      "distractorIds": ["Savarra::433", "Savarra::450", "Savarra::50"],
+      "mockDecisionsExpansion": {
+        "entities": ["Belharan Empire", "Khor'minos"],
+        "concepts": ["siege warfare", "fortifications", "bronze armor", "military tactics", "post-Godswar legions"]
+      }
+    },
+    {
+      "id": "ZERO-02",
+      "category": "zero_overlap",
+      "dataset": "savarra",
+      "title": "Zero-overlap: Losing empathy to fiendish ecstasy & dark crystal bindings",
+      "userText": "The captured scholar whispers that extreme bliss can rip away a mortal's conscience and compassion, leaving a selfish horned fiend behind—and that glowing purple shards can trap that spark inside iron.",
+      "recentMessages": [
+        { "role": "assistant", "content": "A faint violet crystal pulses ominously atop the scorched slate table." }
+      ],
+      "state": {
+        "world": { "location": "Ruined Shrine Cellar", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::141", "Savarra::20"],
+      "acceptableBonusIds": ["Savarra::244", "Savarra::354", "Savarra::272"],
+      "distractorIds": ["Savarra::241", "Savarra::134", "Savarra::179"],
+      "mockDecisionsExpansion": {
+        "entities": ["Demons", "Lethicite", "Mareth"],
+        "concepts": ["soul loss", "empathy and corruption", "demon transformation", "enchanting with shards"]
+      }
+    },
+    {
+      "id": "ZERO-03",
+      "category": "zero_overlap",
+      "dataset": "savarra",
+      "title": "Zero-overlap: Instantaneous stone-gate transit network",
+      "userText": "Instead of trudging through mud for three weeks, I touch the carved spiral monolith and ask whether this ruined portal circuit still snaps travelers across half the continent in a single heartbeat.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Frost glitters along the ancient rune-ring standing silently at the crossroads." }
+      ],
+      "state": {
+        "world": { "location": "Crossroads Monolith", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::443"],
+      "acceptableBonusIds": ["Savarra::121", "Savarra::431", "Savarra::471"],
+      "distractorIds": ["Savarra::426", "Savarra::444", "Savarra::430"],
+      "mockDecisionsExpansion": {
+        "entities": ["Ways Between", "Waystone", "Waystone Charm"],
+        "concepts": ["fast travel network", "instant teleportation", "ancient transport magic"]
+      }
+    },
+    {
+      "id": "ZERO-04",
+      "category": "zero_overlap",
+      "dataset": "savarra",
+      "title": "Zero-overlap: Fallen-empire gold-silver alloy coinage",
+      "userText": "The caravan factor weighs my shiny pale-gold discs on a brass balance scale, checking their purity against the old fallen kingdom's mint stamp before quoting a fair price for winter boots.",
+      "recentMessages": [
+        { "role": "assistant", "content": "He squints through a thick lens at the tiny feathered emblem etched into the metal face." }
+      ],
+      "state": {
+        "world": { "location": "Mountain Road Camp", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::358", "Savarra::121"],
+      "acceptableBonusIds": ["Savarra::117", "Savarra::268"],
+      "distractorIds": ["Savarra::217", "Savarra::460", "Savarra::424"],
+      "mockDecisionsExpansion": {
+        "entities": ["Belharan Empire", "Electrum Coins"],
+        "concepts": ["currency of Savarra", "electrum hawk standard", "gold-silver alloy coinage", "trade purity"]
+      }
+    },
+    {
+      "id": "ZERO-05",
+      "category": "zero_overlap",
+      "dataset": "savarra",
+      "title": "Zero-overlap: Formalized draconic glyph arcana & academic schools",
+      "userText": "I flip open the brittle parchment scroll, tracing the clawed script that ancient scaled titans taught early kings so hedge-shamans could codify their wild arts into four disciplined academies.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Dust motes drift over rows of tightly inked sigils and margin annotations." }
+      ],
+      "state": {
+        "world": { "location": "Dusty Archive Chamber", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::134", "Savarra::349"],
+      "acceptableBonusIds": ["Savarra::213", "Savarra::121"],
+      "distractorIds": ["Savarra::141", "Savarra::179", "Savarra::443"],
+      "mockDecisionsExpansion": {
+        "entities": ["College of Estelore", "Dragons", "Nareva"],
+        "concepts": ["Spells & Magic", "Grand Schools of Magic", "dragonclaw script", "scholarly arcane tradition"]
+      }
+    },
+
+    {
+      "id": "STAB-01",
+      "category": "multi_turn_stability",
+      "dataset": "savarra",
+      "title": "5-turn steady scene: Frost Hound Tavern conversation",
+      "state": {
+        "world": {
+          "location": "Hawkethorne — The Frost Hound Tavern",
+          "cast": [
+            { "name": "Garth", "presence": "present" },
+            { "name": "Garret", "presence": "present" }
+          ]
+        }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::119", "Savarra::329", "Savarra::327", "Savarra::471"],
+      "acceptableBonusIds": ["Savarra::312", "Savarra::155", "Savarra::180", "Savarra::454"],
+      "distractorIds": ["Savarra::217", "Savarra::67", "Savarra::448"],
+      "mockDecisionsExpansion": {
+        "entities": ["The Frost Hound Tavern", "Garth", "Garret", "Hawkethorne"],
+        "concepts": ["tavern hearth conversation", "lupine family ties", "frontier news"]
+      },
+      "turns": [
+        {
+          "userText": "I kick snow off my boots inside The Frost Hound Tavern and wave at Garth behind the bar.",
+          "recentMessages": []
+        },
+        {
+          "userText": "I take a seat near the hearth and take a slow sip of the spiced ale.",
+          "recentMessages": [{ "role": "assistant", "content": "The innkeeper slides a steaming clay mug across the scarred bar." }]
+        },
+        {
+          "userText": "Garret grins from the corner table, flexing his forearm as he challenges me to an arm-wrestling match.",
+          "recentMessages": [{ "role": "assistant", "content": "Warm laughter ripples from the patrons gathered near the wolf-head sign." }]
+        },
+        {
+          "userText": "I laugh and shake my head, asking instead whether any traders brought timber news from the north road.",
+          "recentMessages": [{ "role": "assistant", "content": "He scoffs good-naturedly and leans back, nearly creaking the wooden stool." }]
+        },
+        {
+          "userText": "I finish my mug, leave a few coins on the tabletop, and stretch before heading upstairs for the night.",
+          "recentMessages": [{ "role": "assistant", "content": "Outside, wind brushes softly against the sloping second-story shutters." }]
+        }
+      ]
+    },
+    {
+      "id": "STAB-02",
+      "category": "multi_turn_stability",
+      "dataset": "savarra",
+      "title": "5-turn steady scene: Khor'minos Colosseum briefing with Octavia",
+      "state": {
+        "world": {
+          "location": "Khor'minos — The Colosseum",
+          "cast": [{ "name": "Octavia", "presence": "present" }]
+        }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::67", "Savarra::206", "Savarra::268"],
+      "acceptableBonusIds": ["Savarra::220", "Savarra::417", "Savarra::358"],
+      "distractorIds": ["Savarra::471", "Savarra::119", "Savarra::448"],
+      "mockDecisionsExpansion": {
+        "entities": ["The Colosseum", "Octavia", "Khor'minos"],
+        "concepts": ["gladiator bouts", "Black Knight princess", "spectator arena schedule"]
+      },
+      "turns": [
+        {
+          "userText": "I join Octavia along the upper gallery of The Colosseum in Khor'minos as workers rake fresh sand below.",
+          "recentMessages": []
+        },
+        {
+          "userText": "I point toward the wooden floodgates and ask how often they fill the floor for mock ship skirmishes.",
+          "recentMessages": [{ "role": "assistant", "content": "Her silver eyes narrow slightly beneath her white horns." }]
+        },
+        {
+          "userText": "Do the spectators favor heavy bronze shields or quick spear work in the midday bracket?",
+          "recentMessages": [{ "role": "assistant", "content": "From the tunnel below, iron chains rattle as a contestant adjusts his straps." }]
+        },
+        {
+          "userText": "I watch the crowd cheer a sudden disarm and jot a quick note about the footwork inside my journal.",
+          "recentMessages": [{ "role": "assistant", "content": "Tens of thousands of voices swell in a thunderous drumbeat across the stone bowl." }]
+        },
+        {
+          "userText": "I offer her a polite nod and ask if the evening chariot heats draw a rowdier crowd.",
+          "recentMessages": [{ "role": "assistant", "content": "The tall armored warrior folds her gauntleted arms across her chestplate." }]
+        }
+      ]
+    },
+    {
+      "id": "STAB-03",
+      "category": "multi_turn_stability",
+      "dataset": "savarra",
+      "title": "5-turn steady scene: Harvest Valley — Marefolk Village diplomacy",
+      "state": {
+        "world": {
+          "location": "Harvest Valley — Marefolk Village",
+          "cast": [
+            { "name": "Atani Asani", "presence": "present" },
+            { "name": "Zuzaan", "presence": "present" }
+          ]
+        },
+        "rpgSheet": { "quests": [{ "title": "Harboring a Fugitive", "status": "active" }] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": ["Savarra::448", "Savarra::396", "Savarra::302"],
+      "acceptableBonusIds": ["Savarra::74", "Savarra::463", "Savarra::470", "Savarra::243", "Savarra::425"],
+      "distractorIds": ["Savarra::201", "Savarra::67", "Savarra::433"],
+      "mockDecisionsExpansion": {
+        "entities": ["Marefolk Village", "Atani Asani", "Zuzaan", "Harvest Valley", "Harboring a Fugitive"],
+        "concepts": ["clan negotiations", "runaway refuge", "repurposed stone yurts"]
+      },
+      "turns": [
+        {
+          "userText": "I approach the main yurt in Marefolk Village where Atani Asani stands beside the brazier.",
+          "recentMessages": []
+        },
+        {
+          "userText": "I ask whether the western scouts noticed any riders crossing the river at dawn.",
+          "recentMessages": [{ "role": "assistant", "content": "The chieftain listens carefully with her ears angled forward." }]
+        },
+        {
+          "userText": "Zuzaan wipes soot from her hands and inspects the cracked buckle on my traveling satchel.",
+          "recentMessages": [{ "role": "assistant", "content": "Heat radiates from the smith's makeshift anvil beside the old stone archway." }]
+        },
+        {
+          "userText": "I look up at the gray clouds gathering over the valley and double-check our quiet signal for nightfall.",
+          "recentMessages": [{ "role": "assistant", "content": "A light drizzle begins tapping softly against the stretched hide roofs." }]
+        },
+        {
+          "userText": "I promise to return before dusk once I confirm the crossroads stay clear.",
+          "recentMessages": [{ "role": "assistant", "content": "Both leaders exchange a brief, measured glance as the fire pops softly." }]
+        }
+      ]
+    },
+
+    {
+      "id": "NOISE-01",
+      "category": "noisy_generic",
+      "dataset": "savarra",
+      "title": "Noisy substring collisions: important/simple/nightmare/snowy/main/mail",
+      "userText": "It's important to keep a simple, disciplined pace when a nightmare storm rolls across the snowy ridge—otherwise the main trail washes out before our mail arrives.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Heavy gusts rattle the canvas awning and scatter dry pine needles across the planks." }
+      ],
+      "state": {
+        "world": { "location": "Unnamed Mountain Trail", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": [],
+      "acceptableBonusIds": [],
+      "distractorIds": ["Savarra::57", "Savarra::284", "Savarra::17", "Savarra::243", "Savarra::33", "Savarra::140", "Savarra::30"],
+      "mockDecisionsExpansion": {
+        "entities": [],
+        "concepts": ["winter weather travel hazard", "trail supply delay"]
+      }
+    },
+    {
+      "id": "NOISE-02",
+      "category": "noisy_generic",
+      "dataset": "savarra",
+      "title": "Noisy common-noun keys: rose/river/baker/grapes/queen/milk",
+      "userText": "She picked a pale rose beside the river, handed the baker a handful of sweet grapes, and joked that she felt like the queen of a tiny milk-and-honey cottage.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Afternoon sunlight warms the quiet meadow outside the unnamed hamlet." }
+      ],
+      "state": {
+        "world": { "location": "Countryside Meadow", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": [],
+      "acceptableBonusIds": [],
+      "distractorIds": ["Savarra::170", "Savarra::63", "Savarra::48", "Savarra::412", "Savarra::260", "Savarra::465"],
+      "mockDecisionsExpansion": {
+        "entities": [],
+        "concepts": ["lighthearted picnic scene", "rural cottage banter"]
+      }
+    },
+    {
+      "id": "NOISE-03",
+      "category": "noisy_generic",
+      "dataset": "savarra",
+      "title": "Noisy generic/substring keys: castle/combat/zone/odor/gym",
+      "userText": "We passed a crumbling watchtower shaped almost like a castle, crossed a quiet combat zone, and caught an odd odor drifting up from the cellar while stretching as if finishing a gym drill.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Nothing stirs along the dusty gravel track except a pair of distant crows." }
+      ],
+      "state": {
+        "world": { "location": "Empty Old Road", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": [],
+      "acceptableBonusIds": [],
+      "distractorIds": ["Savarra::433", "Savarra::50", "Savarra::75", "Savarra::52", "Savarra::439"],
+      "mockDecisionsExpansion": {
+        "entities": [],
+        "concepts": ["scouting empty road ruins", "environmental atmosphere"]
+      }
+    },
+    {
+      "id": "NOISE-04",
+      "category": "noisy_generic",
+      "dataset": "savarra",
+      "title": "Noisy generic words: world/setting/temple/battle/smithy",
+      "userText": "This whole world feels quieter once the sunset settles; better to set camp by the cracked courtyard of an old temple than pick a battle inside some cold ruined smithy.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Long shadows stretch over dry grass and weathered flagstones." }
+      ],
+      "state": {
+        "world": { "location": "Abandoned Roadside Courtyard", "cast": [] }
+      },
+      "nativeActiveIds": [],
+      "expectedIds": [],
+      "acceptableBonusIds": [],
+      "distractorIds": ["Savarra::457", "Savarra::440", "Savarra::50"],
+      "mockDecisionsExpansion": {
+        "entities": [],
+        "concepts": ["evening camp selection", "cautious travel habits"]
+      }
+    },
+
+    {
+      "id": "COEX-01",
+      "category": "native_coexistence",
+      "dataset": "savarra",
+      "title": "Coexistence: Native WI has Hawkethorne+Tavern+Garth; supplement Garret & quests",
+      "userText": "Sitting with Garth inside The Frost Hound Tavern in Hawkethorne, I ask about his loud twin son Garret and that old medallion rumor he keeps muttering about.",
+      "recentMessages": [
+        { "role": "assistant", "content": "The grizzled innkeeper wipes a pewter mug dry and sighs quietly." }
+      ],
+      "state": {
+        "world": { "location": "Hawkethorne — The Frost Hound Tavern", "cast": [{ "name": "Garth", "presence": "present" }] },
+        "rpgSheet": { "quests": [{ "title": "Shades of the Past", "status": "available" }] }
+      },
+      "nativeActiveIds": ["Savarra::471", "Savarra::119", "Savarra::329"],
+      "expectedIds": ["Savarra::327", "Savarra::155"],
+      "acceptableBonusIds": ["Savarra::180", "Savarra::312", "Savarra::454"],
+      "distractorIds": ["Savarra::217", "Savarra::67", "Savarra::448"],
+      "mockDecisionsExpansion": {
+        "entities": ["Garret", "Shades of the Past", "Right of Conquest", "Gwyneth"],
+        "concepts": ["Garth family history", "Jarl's Medallion quest"]
+      }
+    },
+    {
+      "id": "COEX-02",
+      "category": "native_coexistence",
+      "dataset": "savarra",
+      "title": "Coexistence: Native WI has Khor'minos+Minotaurs+Colosseum; supplement Octavia & Currency",
+      "userText": "Beneath the stone arches of The Colosseum in Khor'minos, I ask the Minotaur ticket-taker how many electrum hawks buy a good view of the Black Knight princess's next bout.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Spectators jostle past wooden stalls hawking skewers and cool drinks." }
+      ],
+      "state": {
+        "world": { "location": "Khor'minos — The Colosseum", "cast": [] },
+        "economy": { "currency": "Electrum Hawks", "balance": 120 }
+      },
+      "nativeActiveIds": ["Savarra::268", "Savarra::220", "Savarra::67"],
+      "expectedIds": ["Savarra::206", "Savarra::358"],
+      "acceptableBonusIds": ["Savarra::417", "Savarra::121"],
+      "distractorIds": ["Savarra::471", "Savarra::217", "Savarra::119"],
+      "mockDecisionsExpansion": {
+        "entities": ["Octavia", "Currency of Savarra", "Belharan Standard"],
+        "concepts": ["arena ticket prices", "Electrum coin denominations", "firstborn princess"]
+      }
+    },
+    {
+      "id": "COEX-03",
+      "category": "native_coexistence",
+      "dataset": "savarra",
+      "title": "Coexistence: Native WI has Alchemist+Ivris+Hawkethorne; supplement Ogrish, Smithy & Wyld Wine",
+      "userText": "Inside the Alchemist's Shop in Hawkethorne, I ask Ivris if her husband brought back a bottle of that amber elven vintage after closing his forge early.",
+      "recentMessages": [
+        { "role": "assistant", "content": "The blind elf smiles faintly as she measures crushed petals into a mortar." }
+      ],
+      "state": {
+        "world": { "location": "Hawkethorne — Alchemist's Shop", "cast": [{ "name": "Ivris", "presence": "present" }] }
+      },
+      "nativeActiveIds": ["Savarra::424", "Savarra::288", "Savarra::471"],
+      "expectedIds": ["Savarra::201", "Savarra::440", "Savarra::78"],
+      "acceptableBonusIds": ["Savarra::460", "Savarra::46"],
+      "distractorIds": ["Savarra::438", "Savarra::184", "Savarra::219"],
+      "mockDecisionsExpansion": {
+        "entities": ["Ogrish", "Ogrish's Smithy", "Wyld Wine"],
+        "concepts": ["orc blacksmith marriage", "elven transformative vintage"]
+      }
+    },
+    {
+      "id": "COEX-04",
+      "category": "native_coexistence",
+      "dataset": "aethelis",
+      "title": "Coexistence (Aethelis): Native WI has Valenreach+World; supplement Elixir, Waystone & Vaelora",
+      "userText": "At the edge of Cresthaven in Valenreach, I stow a healing vial in my pack and lay my palm against the glowing travel monolith dedicated to the goddess of change.",
+      "recentMessages": [
+        { "role": "assistant", "content": "Afternoon light sparkles across the white-stone arches of the guild district." }
+      ],
+      "state": {
+        "world": { "location": "Valenreach — Cresthaven", "cast": [] }
+      },
+      "nativeActiveIds": ["Aethelis::2", "Aethelis::0"],
+      "expectedIds": ["Aethelis::21", "Aethelis::20", "Aethelis::1"],
+      "acceptableBonusIds": ["Aethelis::19"],
+      "distractorIds": ["Aethelis::3", "Aethelis::4", "Aethelis::6"],
+      "mockDecisionsExpansion": {
+        "entities": ["Elixir of Vitality", "Goddess's Waystone", "Vaelora"],
+        "concepts": ["healing potion", "fast-travel shrine", "reincarnation deity"]
+      }
+    }
+  ]
+}
