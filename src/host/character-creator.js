@@ -24,7 +24,7 @@ import { isProgressionActive } from '../core/rulesets/progression.js';
 import { buildTrackerSeedDelta, readTrackersFromReply, trackerPromptBits, withInferredTrackers } from '../modules/character-trackers.js';
 
 /** JSON-template tail + guidance line for card sections ({ ids, template, guide, types } from aiSectionSpec). */
-function sectionPromptBits(spec) {
+export function sectionPromptBits(spec) {
     if (!spec?.ids?.length) return { tail: '', line: '' };
     return {
         tail: `, ${spec.template}`,
@@ -33,7 +33,7 @@ function sectionPromptBits(spec) {
 }
 
 /** Reads card sections from an AI reply, keeping `prev` values the reply leaves out. */
-function readSections(u, spec, prev = {}) {
+export function readSections(u, spec, prev = {}) {
     const out = { ...(prev || {}) };
     for (const id of spec?.ids || []) {
         const v = u?.[id] ?? u?.sections?.[id];

@@ -12,7 +12,10 @@ import { normalizeRichEntry } from '../modules/rpg-sheet.js';
 import { tipAttr } from './tooltip.js';
 import { openSaveToLibraryDialog } from './character-library-modal.js';
 import { extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
-import { getContext } from '../host/st.js';
+import { getContext, listCharacterCards, listSillyTavernPersonas } from '../host/st.js';
+import { listLibraryCharacters } from '../host/character-library.js';
+import { gatherStoryContext } from '../host/story-context.js';
+import { generateNarrativeCard, applyNarrativeFields, readCardFile } from '../host/narrative-card-generator.js';
 
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -44,6 +47,7 @@ function unitCardHtml(runtime, unit, key, userName) {
             <div class="gf-card-title">
                 <span>${esc(name)}${identity ? ` <span class="gf-badge">${identity}</span>` : ''}</span>
                 <div class="gf-chips" style="margin:0;">
+                    <button type="button" class="gf-btn-xs gf-pcard-gen" data-k="${esc(key)}" title="Write this card with AI, from a character card, or both"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Generate</button>
                     <button type="button" class="gf-btn-xs gf-pcard-edit" data-k="${esc(key)}"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
                     <button type="button" class="gf-btn-xs gf-pcard-save" data-k="${esc(key)}" title="Save to Global Character Library"><i class="fa-solid fa-book" aria-hidden="true"></i> Save</button>
                 </div>
@@ -59,7 +63,7 @@ function unitCardHtml(runtime, unit, key, userName) {
                 return `<span class="gf-chip gf-has-tip" ${tip}>${esc(r.name)}</span>`;
             }).join('')}</div>` : ''}
             ${!sections && !pools.length && !(unit.statuses || []).length && !unit.appearance && !unit.personality && !unit.bio
-                ? '<div class="gf-muted-sm">Empty card. Add goals, likes, fears or a meter with Edit; once it has content it is sent to the narrator and kept up to date by the Clerk.</div>'
+                ? '<div class="gf-muted-sm">Empty card. Use Generate to write it with AI or from a character card, or fill it in with Edit. Once it has content it is sent to the narrator and kept up to date by the Clerk.</div>'
                 : ''}
         </div>`;
 }
@@ -75,6 +79,7 @@ export function renderPlayerCardTab(runtime, container) {
         ${party.length ? `<div class="gf-section-label">Companions (${party.length})</div>${party.map(([k, m]) => unitCardHtml(runtime, m, k, '')).join('')}` : ''}
     `;
     container.querySelectorAll('.gf-pcard-edit').forEach(b => b.addEventListener('click', () => openPlayerCardEditor(runtime, b.dataset.k)));
+    container.querySelectorAll('.gf-pcard-gen').forEach(b => b.addEventListener('click', () => openPlayerCardEditor(runtime, b.dataset.k, { generate: true })));
     container.querySelectorAll('.gf-pcard-save').forEach(b => b.addEventListener('click', () => {
         const unit = b.dataset.k === 'pc' ? rpg.pc : rpg.party?.[b.dataset.k];
         if (unit) openSaveToLibraryDialog(runtime, extractCharacterFromSheetUnit(unit, { includeBuildSnapshot: false }), { hasBuildSnapshot: false });
@@ -82,8 +87,64 @@ export function renderPlayerCardTab(runtime, container) {
     return container;
 }
 
+const GEN_SOURCES = [
+    ['none', 'No character: AI writes a new one'],
+    ['st_card', 'SillyTavern character card'],
+    ['library', 'Character Library'],
+    ['st_persona', 'SillyTavern persona'],
+    ['file', 'Card file (.png / .json)'],
+];
+
+/** The "Generate" panel of the card editor. `gen` is its state, `items` the pickable characters. */
+function generatePanelHtml(gen, items) {
+    const picks = gen.type !== 'none' && gen.type !== 'file';
+    const hasSource = gen.type !== 'none';
+    const aiOn = gen.useAi || !hasSource;
+    const dis = gen.busy ? 'disabled' : '';
+    return `
+        <details class="gf-card pce-gen" ${gen.open ? 'open' : ''}>
+            <summary style="cursor:pointer;"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> <strong>Generate this card</strong></summary>
+            <div class="gf-form-row" style="margin-top:8px;">
+                <label for="pce-gen-type">Start from</label>
+                <select id="pce-gen-type" class="gf-input" ${dis}>${GEN_SOURCES.map(([id, label]) => `<option value="${id}" ${gen.type === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+            </div>
+            ${picks ? `
+                <div class="gf-form-row">
+                    <label for="pce-gen-pick">Character</label>
+                    ${gen.search || items.length > 12 ? `<input id="pce-gen-search" type="search" class="gf-input" autocomplete="off" placeholder="Type to narrow the list" aria-label="Search characters" value="${esc(gen.search)}" ${dis} />` : ''}
+                    <select id="pce-gen-pick" class="gf-input" ${dis}>${generateOptionsHtml(gen, items)}</select>
+                </div>` : ''}
+            ${gen.type === 'file' ? `
+                <div class="gf-form-inline" style="align-items:center;">
+                    <input id="pce-gen-file" type="file" accept=".json,.png,application/json,image/png" style="display:none;" />
+                    <button type="button" id="pce-gen-file-btn" class="gf-btn-xs" ${dis}><i class="fa-solid fa-upload" aria-hidden="true"></i> Choose file</button>
+                    <span class="gf-muted-sm">${gen.fileCard ? esc(gen.fileCard.name || gen.fileCard.data?.name || 'Card loaded') : 'No file chosen.'}</span>
+                </div>` : ''}
+            ${hasSource ? `<label class="gf-toggle-row" title="Off: a free local parse that copies the text as it is. Long text stays on the card but is cut short in the prompt."><input id="pce-gen-ai" type="checkbox" ${gen.useAi ? 'checked' : ''} ${dis} /><span>Use AI to sort and shorten it to card length</span></label>` : ''}
+            ${hasSource && aiOn ? `<label class="gf-toggle-row"><input id="pce-gen-fit" type="checkbox" ${gen.fitStory ? 'checked' : ''} ${dis} /><span>Fit the character into the current story</span></label>` : ''}
+            ${aiOn ? `
+                <div class="gf-form-row">
+                    <label for="pce-gen-concept">${hasSource ? 'Changes or directions (optional)' : 'Describe the character (optional)'}</label>
+                    <textarea id="pce-gen-concept" class="gf-input" rows="2" placeholder="${hasSource ? 'e.g. Ten years older, and she lost the ship.' : 'e.g. A disgraced court physician hiding from her old patron. Blank: AI reads the story and decides.'}" ${dis}>${esc(gen.concept)}</textarea>
+                </div>` : ''}
+            <label class="gf-toggle-row"><input id="pce-gen-keep" type="checkbox" ${gen.keepFilled ? 'checked' : ''} ${dis} /><span>Keep what is already filled in</span></label>
+            <div class="gf-chips">
+                <button type="button" id="pce-gen-go" class="gf-btn gf-btn-primary" ${dis}>${gen.busy ? 'Working…' : (aiOn ? 'Generate' : 'Copy from character')}</button>
+                ${gen.undo && !gen.busy ? '<button type="button" id="pce-gen-undo" class="gf-btn">Undo</button>' : ''}
+            </div>
+            <div class="gf-muted-sm" role="status">${esc(gen.status)}</div>
+        </details>`;
+}
+
+function generateOptionsHtml(gen, items) {
+    const q = gen.search.trim().toLowerCase();
+    const list = q ? items.filter(i => i.label.toLowerCase().includes(q)) : items;
+    if (!list.length) return `<option value="">${items.length ? 'No match' : 'None found'}</option>`;
+    return `<option value="">Choose…</option>${list.map(i => `<option value="${esc(i.id)}" ${i.id === gen.pick ? 'selected' : ''}>${esc(i.label)}</option>`).join('')}`;
+}
+
 /** Small modal editor for the narrative card (identity, sections, statuses, meters, vital renames). */
-export function openPlayerCardEditor(runtime, key = 'pc') {
+export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } = {}) {
     document.getElementById('gf-pcard-editor')?.remove();
     const rpg = runtime.store.getState('rpgSheet') || {};
     const source = key === 'pc' ? rpg.pc : rpg.party?.[key];
@@ -93,7 +154,89 @@ export function openPlayerCardEditor(runtime, key = 'pc') {
     backdrop.id = 'gf-pcard-editor';
     backdrop.className = 'gf-modal-backdrop';
 
+    const gen = {
+        open: generate, type: 'none', pick: '', search: '', fileCard: null, concept: '',
+        useAi: true, fitStory: false, keepFilled: true, busy: false, status: '', undo: null,
+    };
+    let personas = [];
+    let abort = null;
+    const close = () => { abort?.abort(); backdrop.remove(); };
+    listSillyTavernPersonas().then(list => {
+        personas = list || [];
+        if (gen.type === 'st_persona' && backdrop.isConnected) { sync(); render(); }
+    }).catch(() => {});
+
+    /** Characters of the chosen source type: { id, label, data }. */
+    const genItems = () => {
+        if (gen.type === 'st_card') return listCharacterCards().map((c, i) => ({ id: c.avatar || `#${i}`, label: c.name, data: c }));
+        if (gen.type === 'library') return listLibraryCharacters().map(c => ({ id: c.id, label: [c.name, c.species].filter(Boolean).join(', '), data: c }));
+        if (gen.type === 'st_persona') return personas.map(p => ({ id: p.avatarId, label: `${p.name || p.avatarId}${p.isActive ? ' (active)' : ''}`, data: p }));
+        return [];
+    };
+
+    const runGenerate = async () => {
+        if (gen.busy) return;
+        sync();
+        let source = null;
+        if (gen.type === 'file') source = gen.fileCard ? { type: 'st_card', data: gen.fileCard } : null;
+        else if (gen.type !== 'none') {
+            const item = genItems().find(i => i.id === gen.pick);
+            source = item ? { type: gen.type, data: item.data } : null;
+        }
+        if (gen.type !== 'none' && !source) {
+            gen.status = gen.type === 'file' ? 'Choose a card file first.' : 'Choose a character first.';
+            render();
+            return;
+        }
+        const useAi = gen.useAi || !source;
+        const opts = { keepFilled: gen.keepFilled, newCharacter: Boolean(source) };
+        gen.busy = true;
+        gen.status = useAi ? 'Writing the card…' : 'Reading the character…';
+        render();
+        abort = new AbortController();
+        const config = runtime.getConfig();
+        let res;
+        try {
+            res = await generateNarrativeCard({
+                unit: deepClone(unit),
+                config,
+                isPc: key === 'pc',
+                userName: getContext()?.name1 || '',
+                concept: gen.concept,
+                source,
+                useAi,
+                fitStory: gen.fitStory,
+                keepFilled: gen.keepFilled,
+                storyContext: gatherStoryContext(runtime, { exclude: unit.name, detailed: true, maxChars: 9000 }),
+                signal: abort.signal,
+            });
+        } catch (err) {
+            res = { ok: false, error: String(err?.message || err) };
+        }
+        if (!backdrop.isConnected) return;
+        sync(); // keep anything typed into the card while the AI was working
+        gen.busy = false;
+        if (res.ok) {
+            gen.undo = deepClone(unit);
+            Object.assign(unit, applyNarrativeFields(unit, res.fields, { ...opts, config }));
+            gen.status = res.error
+                ? `The AI did not answer (${res.error}), so the text was copied from the character as it is. Review it below.`
+                : 'Done. Review it below, then press Save Card.';
+        } else {
+            gen.status = res.error || 'Nothing was generated.';
+        }
+        render();
+    };
+
     const sync = () => {
+        gen.open = backdrop.querySelector('.pce-gen')?.open ?? gen.open;
+        for (const [k, id, prop] of [
+            ['type', '#pce-gen-type', 'value'], ['pick', '#pce-gen-pick', 'value'], ['search', '#pce-gen-search', 'value'], ['concept', '#pce-gen-concept', 'value'],
+            ['useAi', '#pce-gen-ai', 'checked'], ['fitStory', '#pce-gen-fit', 'checked'], ['keepFilled', '#pce-gen-keep', 'checked'],
+        ]) {
+            const el = backdrop.querySelector(id);
+            if (el) gen[k] = el[prop];
+        }
         const val = (id) => backdrop.querySelector(id)?.value.trim() ?? '';
         unit.name = val('#pce-name') || unit.name || 'Hero';
         for (const [f, id] of [['species', '#pce-species'], ['gender', '#pce-gender'], ['appearance', '#pce-appearance'], ['personality', '#pce-personality'], ['bio', '#pce-bio']]) {
@@ -124,12 +267,51 @@ export function openPlayerCardEditor(runtime, key = 'pc') {
         else delete unit.cardOverrides;
     };
 
+    const bindGenerate = () => {
+        const $ = (id) => backdrop.querySelector(id);
+        const rerender = () => { sync(); render(); };
+        $('#pce-gen-type').addEventListener('change', () => {
+            sync();
+            Object.assign(gen, { pick: '', search: '', status: '' });
+            render();
+        });
+        $('#pce-gen-ai')?.addEventListener('change', rerender);
+        $('#pce-gen-search')?.addEventListener('input', () => {
+            gen.search = $('#pce-gen-search').value;
+            $('#pce-gen-pick').innerHTML = generateOptionsHtml(gen, genItems());
+        });
+        $('#pce-gen-pick')?.addEventListener('change', () => { gen.pick = $('#pce-gen-pick').value; });
+        $('#pce-gen-file-btn')?.addEventListener('click', () => $('#pce-gen-file').click());
+        $('#pce-gen-file')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                gen.fileCard = await readCardFile(file);
+                gen.status = `Loaded "${file.name}".`;
+            } catch (err) {
+                gen.fileCard = null;
+                gen.status = `Could not load ${file.name}: ${err?.message || err}`;
+            }
+            if (backdrop.isConnected) rerender();
+        });
+        $('#pce-gen-go').addEventListener('click', runGenerate);
+        $('#pce-gen-undo')?.addEventListener('click', () => {
+            sync();
+            for (const k of Object.keys(unit)) delete unit[k];
+            Object.assign(unit, gen.undo);
+            gen.undo = null;
+            gen.status = 'Restored the card from before Generate.';
+            render();
+        });
+    };
+
     const render = () => {
         const cfg = runtime.getConfig();
         const profile = playerCardProfile(cfg, unit);
         const pools = unitPools(unit, profile);
         const wpOn = Boolean(profile.blocks.vitals?.show && profile.vitals.willpower.on);
         const layout = resolveSectionLayout(cfg, unit);
+        const scrollTop = backdrop.querySelector('.gf-modal-body')?.scrollTop || 0;
         backdrop.innerHTML = `
             <div class="gf-modal">
                 <div class="gf-modal-header">
@@ -140,14 +322,15 @@ export function openPlayerCardEditor(runtime, key = 'pc') {
                     </div>
                 </div>
                 <div class="gf-modal-body">
+                    ${generatePanelHtml(gen, genItems())}
                     <div class="gf-form-grid">
                         <div class="gf-form-row"><label>Name</label><input id="pce-name" class="gf-input" value="${esc(unit.name || '')}" /></div>
                         <div class="gf-form-row"><label>Species</label><input id="pce-species" class="gf-input" value="${esc(unit.species || '')}" /></div>
                         <div class="gf-form-row"><label>Gender</label><input id="pce-gender" class="gf-input" value="${esc(unit.gender || '')}" /></div>
-                        <div class="gf-form-row"><label>Appearance</label><input id="pce-appearance" class="gf-input" value="${esc(unit.appearance || '')}" /></div>
-                        <div class="gf-form-row"><label>Personality</label><input id="pce-personality" class="gf-input" value="${esc(unit.personality || '')}" /></div>
                     </div>
-                    <div class="gf-form-row"><label>Bio</label><textarea id="pce-bio" class="gf-input" rows="2">${esc(unit.bio || '')}</textarea></div>
+                    <div class="gf-form-row"><label>Appearance</label><textarea id="pce-appearance" class="gf-input" rows="2">${esc(unit.appearance || '')}</textarea></div>
+                    <div class="gf-form-row"><label>Personality</label><textarea id="pce-personality" class="gf-input" rows="2">${esc(unit.personality || '')}</textarea></div>
+                    <div class="gf-form-row"><label>Bio</label><textarea id="pce-bio" class="gf-input" rows="3">${esc(unit.bio || '')}</textarea></div>
                     <div class="gf-section-label">Card Sections</div>
                     <div class="gf-grid-2" style="gap:6px;">
                         ${sectionInputsHtml(layout, unit.sections, { cls: 'pce-section' })}
@@ -182,17 +365,21 @@ export function openPlayerCardEditor(runtime, key = 'pc') {
                 </div>
             </div>`;
 
-        backdrop.querySelector('.pce-close').addEventListener('click', () => backdrop.remove());
+        backdrop.querySelector('.gf-modal-body').scrollTop = scrollTop;
+        backdrop.querySelector('.pce-close').addEventListener('click', close);
+        bindGenerate();
         backdrop.querySelector('.pce-save').addEventListener('click', () => {
             sync();
             const fields = ['name', 'species', 'gender', 'appearance', 'personality', 'bio', 'sections', 'customSections', 'statuses', 'customPools', 'willpower', 'maxWillpower'];
+            // Only sent when Generate replaced a character that was linked to a Library entry.
+            if (unit.libraryId !== source.libraryId) fields.push('libraryId');
             const patch = Object.fromEntries(fields.map(f => [f, deepClone(unit[f] ?? (f === 'customSections' || f === 'statuses' ? [] : f === 'sections' || f === 'customPools' ? {} : ''))]));
             if (key === 'pc') {
                 runtime.store.recordUserEdit('rpgSheet', { delta: { pc: { ...patch, cardOverrides: unit.cardOverrides || null } }, summary: `Edited ${unit.name}'s card` });
             } else {
                 runtime.store.recordUserEdit('rpgSheet', { delta: { partyUpdate: { key, patch: { ...patch, cardOverrides: unit.cardOverrides || null } } }, summary: `Edited ${unit.name}'s card` });
             }
-            backdrop.remove();
+            close();
         });
         backdrop.querySelector('#pce-wp-on')?.addEventListener('change', () => { sync(); render(); });
         backdrop.querySelector('#pce-pool-add')?.addEventListener('click', () => {
