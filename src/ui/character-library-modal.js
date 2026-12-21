@@ -102,6 +102,8 @@ export function openSaveToLibraryDialog(runtime, candidateRecord, { hasBuildSnap
 
 export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null } = {}) {
     const { body, close } = createShell('gf-char-library-modal', 'Global Character Library', '860px');
+    const mods = runtime.getConfig?.()?.modules || {};
+    const usesLevels = Boolean(mods.rpgSheet || mods.combat);
     let query = '';
     let editingId = null;
     let partyDraft = null;
@@ -129,7 +131,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                         <label>Name<input id="gf-lp-name" class="gf-input" value="${esc(partyDraft.name)}" /></label>
                         <label>Species<input id="gf-lp-species" class="gf-input" value="${esc(partyDraft.species || '')}" /></label>
                         <label>Class<input id="gf-lp-class" class="gf-input" value="${esc(partyDraft.className || 'Companion')}" /></label>
-                        <label>Level<input id="gf-lp-lvl" type="number" min="1" max="20" class="gf-input" value="${partyDraft.level || 1}" /></label>
+                        ${usesLevels ? `<label>Level<input id="gf-lp-lvl" type="number" min="1" max="20" class="gf-input" value="${partyDraft.level || 1}" /></label>` : ''}
                         <label>Max HP<input id="gf-lp-hp" type="number" class="gf-input" value="${partyDraft.maxHp || 20}" /></label>
                         <label>AC<input id="gf-lp-ac" type="number" class="gf-input" value="${partyDraft.ac || 12}" /></label>
                     </div>
@@ -284,7 +286,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             partyDraft.name = body.querySelector('#gf-lp-name')?.value.trim() || partyDraft.name;
             partyDraft.species = body.querySelector('#gf-lp-species')?.value.trim() || '';
             partyDraft.className = body.querySelector('#gf-lp-class')?.value.trim() || 'Companion';
-            partyDraft.level = Number(body.querySelector('#gf-lp-lvl')?.value || 1);
+            partyDraft.level = Number(body.querySelector('#gf-lp-lvl')?.value || partyDraft.level || 1);
             partyDraft.maxHp = Number(body.querySelector('#gf-lp-hp')?.value || 20);
             partyDraft.hp = partyDraft.maxHp;
             partyDraft.ac = Number(body.querySelector('#gf-lp-ac')?.value || 12);

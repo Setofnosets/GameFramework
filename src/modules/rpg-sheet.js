@@ -856,8 +856,11 @@ export const rpgSheetModule = {
                     applied.push(`Combat sync ${u.name}`);
                 }
             }
-            applyCombatXp(state, adv, delta.combatWriteback, advOpts);
-            applyCombatSkillGrowth(state, adv, delta.combatWriteback, advOpts);
+            // skipAdvancement: the fight ran with the RPG Sheet off, so it earns no XP or skill growth.
+            if (!delta.combatWriteback.skipAdvancement) {
+                applyCombatXp(state, adv, delta.combatWriteback, advOpts);
+                applyCombatSkillGrowth(state, adv, delta.combatWriteback, advOpts);
+            }
         }
 
         if (aiSkips('quests') && (delta.questsAdd || delta.questsUpdate)) notes.push('Ignored AI quest changes (Quests are not AI-updatable).');

@@ -64,6 +64,39 @@ export function playerCardHasContent(unit, profile) {
     return false;
 }
 
+/**
+ * What helper prompts (Companion, branch resolver) may know about a unit while the RPG Sheet is off:
+ * the narrative card only, never the hidden sheet's level, XP, class or combat numbers.
+ */
+export function narrativeUnitView(config, unit) {
+    if (!unit) return null;
+    const profile = playerCardProfile(config, unit);
+    const view = {};
+    if (unit.name) view.name = unit.name;
+    if (isBlockOn(profile, 'identity', 'inject')) {
+        for (const f of ['species', ...IDENTITY_FIELDS]) {
+            const v = String(unit[f] || '').trim();
+            if (v) view[f] = v.slice(0, CARD_PROMPT_LIMITS[f] || 60);
+        }
+    }
+    for (const [k, max] of [['hp', 'maxHp'], ['willpower', 'maxWillpower']]) {
+        if (isBlockOn(profile, k, 'inject')) view[profile.vitals[k].label] = `${unit[k]}/${unit[max]}`;
+    }
+    if (isBlockOn(profile, 'sections', 'inject')) {
+        const sections = Object.fromEntries(Object.entries(unit.sections || {}).filter(([, v]) => !isEmptySectionValue(v)));
+        if (Object.keys(sections).length) view.sections = sections;
+    }
+    if (isBlockOn(profile, 'statuses', 'inject')) {
+        const statuses = (unit.statuses || []).map(statusText).filter(Boolean);
+        if (statuses.length) view.statuses = statuses;
+    }
+    if (isBlockOn(profile, 'resources', 'inject')) {
+        const meters = formatPoolsLine(unit, profile);
+        if (meters) view.meters = meters;
+    }
+    return view;
+}
+
 function statusText(s) {
     return typeof s === 'string' ? s : `${s?.name || ''}${s?.duration ? ` (${s.duration})` : ''}`;
 }

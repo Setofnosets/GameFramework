@@ -26,6 +26,7 @@ export function createCompanionController({ store, getConfig, onUpdated, syncCla
         const messages = buildCompanionMessages({
             question: q,
             state: store.getAllState(),
+            config: cfg,
             history: hist.slice(0, -1),
             recentMessages: Array.isArray(ctx?.chat) ? ctx.chat.slice(-12) : [],
             userName: ctx?.name1 || '',

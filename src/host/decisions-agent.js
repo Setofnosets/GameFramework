@@ -415,6 +415,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             who,
             state: store.getAllState(),
             userName: name1 || getContext()?.name1 || '',
+            config: cfg,
         });
 
         const built = buildNarrativeBranchQuestion({

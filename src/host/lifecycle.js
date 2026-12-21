@@ -829,7 +829,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     function finishCombat(outcomeOverride = null) {
         if (!activeCombat) return null;
         const outcome = finalizeEncounter(activeCombat, outcomeOverride);
-        store.recordUserEdit('rpgSheet', { delta: { combatWriteback: outcome }, summary: `Combat ${outcome.outcome}` });
+        // Decided when recorded, so replaying the journal after a preset change gives the same result.
+        const writeback = getConfig().modules?.rpgSheet ? outcome : { ...outcome, skipAdvancement: true };
+        store.recordUserEdit('rpgSheet', { delta: { combatWriteback: writeback }, summary: `Combat ${outcome.outcome}` });
         const consumed = (outcome.unitsFinal || []).flatMap(u => u.itemsUsed || []).filter(it => it.used > 0);
         if (consumed.length && store.getState('economy')) {
             store.recordUserEdit('economy', {
