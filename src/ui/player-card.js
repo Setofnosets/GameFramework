@@ -9,6 +9,7 @@ import { unitPools, blockFlags, normalizeResourceDef, DEFAULT_VITALS } from '../
 import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionKvHtml, sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import { normalizeRichEntry } from '../modules/rpg-sheet.js';
+import { thumbUrl, portraitHtml } from './portrait-thumb.js';
 import { tipAttr } from './tooltip.js';
 import { openSaveToLibraryDialog } from './character-library-modal.js';
 import { extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
@@ -110,9 +111,9 @@ function generatePanelHtml(gen, items) {
             </div>
             ${picks ? `
                 <div class="gf-form-row">
-                    <label for="pce-gen-pick">Character</label>
+                    <span id="pce-gen-pick-label">Character</span>
                     ${gen.search || items.length > 12 ? `<input id="pce-gen-search" type="search" class="gf-input" autocomplete="off" placeholder="Type to narrow the list" aria-label="Search characters" value="${esc(gen.search)}" ${dis} />` : ''}
-                    <select id="pce-gen-pick" class="gf-input" ${dis}>${generateOptionsHtml(gen, items)}</select>
+                    <div id="pce-gen-list" class="gf-pick-list" role="group" aria-labelledby="pce-gen-pick-label">${generateListHtml(gen, items)}</div>
                 </div>` : ''}
             ${gen.type === 'file' ? `
                 <div class="gf-form-inline" style="align-items:center;">
@@ -136,11 +137,19 @@ function generatePanelHtml(gen, items) {
         </details>`;
 }
 
-function generateOptionsHtml(gen, items) {
+/** Character rows with portraits, like the Character Creator's lists. The picked one is highlighted. */
+function generateListHtml(gen, items) {
     const q = gen.search.trim().toLowerCase();
-    const list = q ? items.filter(i => i.label.toLowerCase().includes(q)) : items;
-    if (!list.length) return `<option value="">${items.length ? 'No match' : 'None found'}</option>`;
-    return `<option value="">Choose…</option>${list.map(i => `<option value="${esc(i.id)}" ${i.id === gen.pick ? 'selected' : ''}>${esc(i.label)}</option>`).join('')}`;
+    const list = q ? items.filter(i => `${i.label} ${i.badge || ''}`.toLowerCase().includes(q)) : items;
+    if (!list.length) return `<div class="gf-muted-sm">${items.length ? 'No matching characters.' : 'No characters found here.'}</div>`;
+    return list.map(i => {
+        const on = i.id === gen.pick;
+        return `
+            <button type="button" class="gf-card gf-cc-row gf-pick-row ${on ? 'is-selected' : ''}" data-id="${esc(i.id)}" aria-pressed="${on}" ${gen.busy ? 'disabled' : ''}>
+                ${portraitHtml(i.portrait)}
+                <span class="gf-cc-row-main"><strong>${esc(i.label)}</strong>${i.badge ? ` <span class="gf-badge">${esc(i.badge)}</span>` : ''}</span>
+            </button>`;
+    }).join('');
 }
 
 /** Small modal editor for the narrative card (identity, sections, statuses, meters, vital renames). */
@@ -166,11 +175,11 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
         if (gen.type === 'st_persona' && backdrop.isConnected) { sync(); render(); }
     }).catch(() => {});
 
-    /** Characters of the chosen source type: { id, label, data }. */
+    /** Characters of the chosen source type: { id, label, badge, portrait, data }. */
     const genItems = () => {
-        if (gen.type === 'st_card') return listCharacterCards().map((c, i) => ({ id: c.avatar || `#${i}`, label: c.name, data: c }));
-        if (gen.type === 'library') return listLibraryCharacters().map(c => ({ id: c.id, label: [c.name, c.species].filter(Boolean).join(', '), data: c }));
-        if (gen.type === 'st_persona') return personas.map(p => ({ id: p.avatarId, label: `${p.name || p.avatarId}${p.isActive ? ' (active)' : ''}`, data: p }));
+        if (gen.type === 'st_card') return listCharacterCards().map((c, i) => ({ id: c.avatar || `#${i}`, label: c.name, portrait: thumbUrl(c.avatar), data: c }));
+        if (gen.type === 'library') return listLibraryCharacters().map(c => ({ id: c.id, label: c.name, badge: c.species, portrait: c.portrait, data: c }));
+        if (gen.type === 'st_persona') return personas.map(p => ({ id: p.avatarId, label: p.name || p.avatarId, badge: p.isActive ? 'Active' : '', portrait: thumbUrl(p.avatarId, 'persona'), data: p }));
         return [];
     };
 
@@ -231,7 +240,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
     const sync = () => {
         gen.open = backdrop.querySelector('.pce-gen')?.open ?? gen.open;
         for (const [k, id, prop] of [
-            ['type', '#pce-gen-type', 'value'], ['pick', '#pce-gen-pick', 'value'], ['search', '#pce-gen-search', 'value'], ['concept', '#pce-gen-concept', 'value'],
+            ['type', '#pce-gen-type', 'value'], ['search', '#pce-gen-search', 'value'], ['concept', '#pce-gen-concept', 'value'],
             ['useAi', '#pce-gen-ai', 'checked'], ['fitStory', '#pce-gen-fit', 'checked'], ['keepFilled', '#pce-gen-keep', 'checked'],
         ]) {
             const el = backdrop.querySelector(id);
@@ -274,13 +283,23 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
             sync();
             Object.assign(gen, { pick: '', search: '', status: '' });
             render();
+            if ($('#pce-gen-list')) $('#pce-gen-list').scrollTop = 0;
         });
         $('#pce-gen-ai')?.addEventListener('change', rerender);
         $('#pce-gen-search')?.addEventListener('input', () => {
             gen.search = $('#pce-gen-search').value;
-            $('#pce-gen-pick').innerHTML = generateOptionsHtml(gen, genItems());
+            $('#pce-gen-list').innerHTML = generateListHtml(gen, genItems());
         });
-        $('#pce-gen-pick')?.addEventListener('change', () => { gen.pick = $('#pce-gen-pick').value; });
+        $('#pce-gen-list')?.addEventListener('click', (e) => {
+            const row = e.target.closest('.gf-pick-row');
+            if (!row) return;
+            gen.pick = row.dataset.id;
+            // Marked in place, so the list keeps its scroll position and keyboard focus.
+            backdrop.querySelectorAll('.gf-pick-row').forEach(b => {
+                b.classList.toggle('is-selected', b === row);
+                b.setAttribute('aria-pressed', String(b === row));
+            });
+        });
         $('#pce-gen-file-btn')?.addEventListener('click', () => $('#pce-gen-file').click());
         $('#pce-gen-file')?.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
@@ -311,6 +330,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
         const pools = unitPools(unit, profile);
         const wpOn = Boolean(profile.blocks.vitals?.show && profile.vitals.willpower.on);
         const layout = resolveSectionLayout(cfg, unit);
+        const listTop = backdrop.querySelector('#pce-gen-list')?.scrollTop || 0;
         const scrollTop = backdrop.querySelector('.gf-modal-body')?.scrollTop || 0;
         backdrop.innerHTML = `
             <div class="gf-modal">
@@ -366,6 +386,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
             </div>`;
 
         backdrop.querySelector('.gf-modal-body').scrollTop = scrollTop;
+        if (backdrop.querySelector('#pce-gen-list')) backdrop.querySelector('#pce-gen-list').scrollTop = listTop;
         backdrop.querySelector('.pce-close').addEventListener('click', close);
         bindGenerate();
         backdrop.querySelector('.pce-save').addEventListener('click', () => {

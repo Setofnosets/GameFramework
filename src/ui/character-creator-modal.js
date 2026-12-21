@@ -34,15 +34,7 @@ import { gatherStoryContext } from '../host/story-context.js';
 import { aiSectionSpecForConfig, resolveSectionLayout } from '../core/entities/card-sections.js';
 import { characterTrackerSpec, trackerValueToText, trackerValueFromText } from '../modules/character-trackers.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs } from './card-sections-ui.js';
-
-/** SillyTavern's own small avatar thumbnail for a card. */
-function cardThumbUrl(avatar) {
-    return avatar && avatar !== 'none' ? `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}` : '';
-}
-
-function portraitHtml(src) {
-    return `<span class="gf-cc-thumb" aria-hidden="true">${src ? `<img loading="lazy" src="${esc(src)}" alt="" onerror="this.remove()">` : ''}<i class="fa-solid fa-user"></i></span>`;
-}
+import { thumbUrl, portraitHtml } from './portrait-thumb.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -259,7 +251,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         if (!list.length) return `<div class="gf-muted-sm">${searchFilter ? 'No matching cards.' : 'No SillyTavern character cards detected.'}</div>`;
         return list.slice(0, 50).map((c, idx) => `
             <div class="gf-card gf-cc-row">
-                ${portraitHtml(cardThumbUrl(c.avatar))}
+                ${portraitHtml(thumbUrl(c.avatar))}
                 <div class="gf-cc-row-main" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(c.name)}</strong> ${c.shallow ? '<span class="gf-badge">Lazy</span>' : ''}</div>
                 <div class="gf-chips" style="margin:0;">
                     <button type="button" class="gf-btn-xs gf-cc-card-asis" data-idx="${idx}" ${busy ? 'disabled' : ''}><i class="fa-solid fa-clipboard" aria-hidden="true"></i> As-Is</button>

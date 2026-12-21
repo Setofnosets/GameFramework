@@ -587,6 +587,11 @@ button[class*="gf-"] > i.fa-solid, .gf-launcher button > i.fa-solid { pointer-ev
     overflow: hidden; background: var(--gf-surface-2); display: flex; align-items: center; justify-content: center; opacity: 0.9;
 }
 .gf-cc-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.gf-pick-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.gf-pick-row { flex: none; width: 100%; margin: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.gf-pick-row .gf-cc-row-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-pick-row:hover:not(:disabled) { background: var(--gf-surface-2); }
+.gf-pick-row.is-selected { border-color: var(--gf-accent); background: var(--gf-surface-2); }
 @media (max-width: 600px) {
     .gf-cc-row { flex-wrap: wrap; }
     .gf-cc-row .gf-chips { width: 100%; justify-content: flex-end; }
