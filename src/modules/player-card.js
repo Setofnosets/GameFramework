@@ -36,6 +36,9 @@ import {
 
 const IDENTITY_FIELDS = ['gender', 'appearance', 'personality', 'bio'];
 
+/** How much of each part reaches the prompt (the card itself keeps the full text). */
+export const CARD_PROMPT_LIMITS = { gender: 40, appearance: 180, personality: 140, bio: 220, section: 240 };
+
 /** The automatic card applies only while the RPG Sheet module is off. */
 export function isAutoPlayerCardOn(config) {
     if (!config || config.modules?.rpgSheet) return false;
@@ -73,14 +76,14 @@ function unitLines(unit, profile, config, { isPc = true, userName = '' } = {}) {
     lines.push(`${isPc ? '' : 'Companion '}${name}${paren ? ` (${paren})` : ''}${stats ? `: ${stats}` : ''}`);
     if (flags.identity) {
         const id = [
-            unit.gender ? `Gender: ${String(unit.gender).slice(0, 40)}` : '',
-            unit.appearance ? `Appearance: ${String(unit.appearance).slice(0, 180)}` : '',
-            unit.personality ? `Personality: ${String(unit.personality).slice(0, 140)}` : '',
-            unit.bio ? `Bio: ${String(unit.bio).slice(0, 220)}` : '',
+            unit.gender ? `Gender: ${String(unit.gender).slice(0, CARD_PROMPT_LIMITS.gender)}` : '',
+            unit.appearance ? `Appearance: ${String(unit.appearance).slice(0, CARD_PROMPT_LIMITS.appearance)}` : '',
+            unit.personality ? `Personality: ${String(unit.personality).slice(0, CARD_PROMPT_LIMITS.personality)}` : '',
+            unit.bio ? `Bio: ${String(unit.bio).slice(0, CARD_PROMPT_LIMITS.bio)}` : '',
         ].filter(Boolean);
         if (id.length) lines.push(`Identity: ${id.join(' | ')}`);
     }
-    if (flags.sections) lines.push(...sectionPromptLines(unit, resolveSectionLayout(config, unit), { present: true, maxChars: 240 }));
+    if (flags.sections) lines.push(...sectionPromptLines(unit, resolveSectionLayout(config, unit), { present: true, maxChars: CARD_PROMPT_LIMITS.section }));
     if (flags.resources) {
         const pools = formatPoolsLine(unit, profile);
         if (pools) lines.push(`Meters: ${pools}`);
