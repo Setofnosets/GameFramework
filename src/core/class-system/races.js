@@ -1018,6 +1018,14 @@ export function validateCompiledRaceCard(rawCard, { raceName = '', schema = null
 
 const FORM_CONTENT_KEYS = ['skills', 'formSkills', 'form_skills', 'abilities', 'brief', 'replaceSkills'];
 
+function coerceFormDuration(raw) {
+    if (isPlainObj(raw)) return { mode: String(raw.mode || raw.type || '').toLowerCase().trim(), rounds: raw.rounds };
+    const t = String(raw ?? '').toLowerCase();
+    if (/round|turn/.test(t)) return { mode: 'rounds', rounds: Number((t.match(/\d+/) || [])[0]) || 3 };
+    if (/combat|battle|fight|encounter/.test(t)) return { mode: 'combat' };
+    return { mode: 'toggle' };
+}
+
 export function validateCompiledFormCard(rawForm, { formName = '', replaceSkills = false, allowLewdClasses = false } = {}) {
     const doc = unwrapDoc(rawForm, ['form', 'formCard', 'form_card', 'transformation', 'card', 'result', 'data'], FORM_CONTENT_KEYS);
     const name = String((isPlainObj(doc) && cleanTxt(doc.name, 80)) || formName || 'Aspect Form').trim();
@@ -1044,6 +1052,7 @@ export function validateCompiledFormCard(rawForm, { formName = '', replaceSkills
         brief: brief || fb.brief,
         condition: cleanTxt(pickFirst(doc, ['condition', 'trigger', 'activation', 'requirement']), 240),
         replaceSkills: mode,
+        duration: coerceFormDuration(pickFirst(doc, ['duration', 'durationMode', 'lasts'])),
         statNotes: cleanTxt(pickFirst(doc, ['statNotes', 'stat_notes', 'stats']), 240),
         ac: num(['ac', 'armorClass', 'defense'], fb.ac),
         attackBonus: num(['attackBonus', 'attack_bonus'], fb.attackBonus),
@@ -1136,7 +1145,8 @@ export function buildFormCompilerMessages({ formName, replaceSkills = false, lor
                 'You are the GameFramework Transformation Form Compiler. Reply with ONE JSON object and nothing else: no markdown fences, no commentary.',
                 'Rules: 1-3 skills specific to this form; "condition" says how the form is entered; stats are modest (ac 12-18, attackBonus 3-8). Ground the form in the campaign context when it describes it.',
                 allowLewdClasses ? 'Adult/lewd forms are permitted if fitting.' : 'STRICT: No NSFW/lewd forms.',
-                'JSON shape: { "name": "...", "brief": "...", "condition": "...", "replaceSkills": false, "statNotes": "...", "ac": 14, "attackBonus": 5, "damage": "1d10+3", "skills": [{ "name": "...", "category": "Active|Passive|Utility", "description": "...", "effect": "..." }] }',
+                '"duration.mode": "toggle" when the character can enter and leave the form at will (a shapeshifter\'s natural forms), "combat" when it only lasts for a fight (battle trance, rage), "rounds" when it lasts a few rounds (a potion, a spell); give "rounds" only for that mode.',
+                'JSON shape: { "name": "...", "brief": "...", "condition": "...", "replaceSkills": false, "duration": { "mode": "toggle|combat|rounds", "rounds": 3 }, "statNotes": "...", "ac": 14, "attackBonus": 5, "damage": "1d10+3", "skills": [{ "name": "...", "category": "Active|Passive|Utility", "description": "...", "effect": "..." }] }',
             ].join('\n'),
         },
         {

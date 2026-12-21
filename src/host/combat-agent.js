@@ -5,6 +5,7 @@
 
 import { sendLlmRequest } from './st.js';
 import { chooseLocalAiAction } from '../core/combat/combat-engine.js';
+import { listLegalActions } from '../core/combat/ai-options.js';
 import { TERRAIN_THEMES } from '../core/combat/procedural-terrain.js';
 import { extractJsonObject } from '../core/prompt/json-extract.js';
 
@@ -85,7 +86,8 @@ export async function architectEncounterWithAi({
             content: [
                 'You are the GameFramework Encounter Architect. Return ONLY valid JSON (no markdown).',
                 `Valid terrainTheme values: ${TERRAIN_THEMES.join(', ')}.`,
-                'JSON shape: { "terrainTheme": "dungeon", "enemies": [{ "id": "enemy_1", "name": "...", "side": "enemy", "hp": 22, "maxHp": 22, "willpower": 15, "maxWillpower": 15, "ac": 13, "atkBonus": 4, "damage": "1d8+2", "range": 1, "move": 5, "isBoss": false }] }',
+                'JSON shape: { "terrainTheme": "dungeon", "enemies": [{ "id": "enemy_1", "name": "...", "tier": "minion|soldier|elite|boss", "hp": 22, "maxHp": 22, "willpower": 15, "ac": 13, "atkBonus": 4, "damage": "1d8+2", "damageType": "slashing", "range": 1, "move": 5, "isBoss": false, "skills": [{ "name": "Title Case", "effect": "short mechanical effect with dice, range in cells and uses, e.g. Ranged spell attack, 6 cells: 2d8 fire damage. 1/encounter" }], "resistances": [], "immunities": [], "vulnerabilities": [] }] }',
+                'Build 1-6 enemies that fit the scene and are a fair fight for the party described (a boss only when the story has one). Range and movement are in 5 ft grid cells.',
             ].join('\n'),
         },
         {
@@ -128,6 +130,13 @@ export async function architectEncounterWithAi({
                     move: Math.max(1, Number(e.move || 5)),
                     isBoss: Boolean(e.isBoss),
                     legendaryResistances: Number(e.legendaryResistances || 0),
+                    tier: e.tier ? String(e.tier) : undefined,
+                    damageType: e.damageType ? String(e.damageType) : undefined,
+                    skills: Array.isArray(e.skills) ? e.skills.slice(0, 4) : [],
+                    resistances: Array.isArray(e.resistances) ? e.resistances : [],
+                    immunities: Array.isArray(e.immunities) ? e.immunities : [],
+                    vulnerabilities: Array.isArray(e.vulnerabilities) ? e.vulnerabilities : [],
+                    row: e.row,
                 })),
             };
         }
@@ -153,19 +162,31 @@ export async function chooseAiTurnWithAgent({
     const actor = board.units.find(u => u.id === unitId && !u.defeated);
     if (!actor) return null;
 
+    const options = listLegalActions(board, unitId);
+    if (!options.length) return fallback;
     const summary = {
         round: board.round,
         mode: board.mode,
-        actor: { id: actor.id, name: actor.name, hp: actor.hp, x: actor.x, y: actor.y, range: actor.range, move: actor.move, skillIds: actor.skillIds },
+        actor: {
+            id: actor.id, name: actor.name, hp: actor.hp, maxHp: actor.maxHp, x: actor.x, y: actor.y,
+            statuses: (actor.statuses || []).map(s => (typeof s === 'string' ? s : s?.name)).filter(Boolean),
+            turnLeft: actor.budget || null,
+        },
         units: board.units.filter(u => !u.defeated).map(u => ({
             id: u.id, name: u.name, side: u.side, hp: u.hp, maxHp: u.maxHp, x: u.x, y: u.y,
         })),
+        telegraph: board.bossTelegraph ? { by: board.bossTelegraph.bossName, cells: board.bossTelegraph.cells } : null,
+        options: options.map((o, i) => `${i}: ${o.label}`),
     };
 
     const messages = [
         {
             role: 'system',
-            content: 'You are a tactical combat AI. Return ONLY JSON for one action: { "type": "attack|multiattack|move|skill|defend", "targetId": "...", "skillId": null, "targetCell": { "x": 0, "y": 0 } }',
+            content: [
+                `You control ${actor.name} (${actor.side}) in a turn-based fight. Pick ONE of the numbered options; every option is legal right now.`,
+                'Fight smart: finish off weak foes, heal or stabilize allies who are dying, use strong skills while they last, and step out of telegraphed areas.',
+                'Return ONLY JSON: { "option": <number> }',
+            ].join('\n'),
         },
         {
             role: 'user',
@@ -176,14 +197,14 @@ export async function chooseAiTurnWithAgent({
     try {
         const raw = await sendLlmRequest({ profileId, messages, maxTokens });
         const parsed = parseJsonSafe(raw);
-        if (parsed && ['attack', 'multiattack', 'move', 'skill', 'defend'].includes(parsed.type)) {
-            return {
-                actorId: actor.id,
-                type: parsed.type,
-                targetId: parsed.targetId || fallback.targetId,
-                skillId: parsed.skillId || null,
-                targetCell: parsed.targetCell || fallback.targetCell,
-            };
+        const idx = Number(parsed?.option ?? parsed?.index);
+        if (Number.isInteger(idx) && options[idx]) return options[idx].action;
+        // Older agents answered with a raw action; accept it only if it matches a legal option.
+        if (parsed?.type) {
+            const match = options.find(o => o.action.type === parsed.type
+                && (!parsed.targetId || o.action.targetId === parsed.targetId)
+                && (!parsed.skillId || o.action.skillId === parsed.skillId));
+            if (match) return match.action;
         }
     } catch {
         // Fall through to deterministic local AI

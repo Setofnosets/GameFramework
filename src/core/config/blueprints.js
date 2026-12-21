@@ -265,6 +265,10 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'
             gridSize: 10,
+            turnStyle: 'phased', // 'phased' | 'initiative'
+            pacing: 'standard', // 'standard' | 'gritty' | 'forgiving'
+            deployment: true, // Tactical: place allies before the first round
+            architect: false, // Generate enemies from the scene with an LLM call (Narration-tracked enemies are always reused)
             narratedTracker: true, // Narration style: Clerk-tracked enemy panel in the Combat tab
             lewdEnabled: false,
             lewdTriggerMode: 'competitions', // 'competitions' | 'always'

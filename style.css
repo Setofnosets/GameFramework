@@ -362,6 +362,80 @@ button[class*="gf-"] > i.fa-solid, .gf-launcher button > i.fa-solid { pointer-ev
 .gf-token { font-size: var(--gf-fs-xs); font-weight: 700; padding: 2px 5px; border-radius: var(--gf-radius-sm); color: #fff; }
 .gf-side-ally { background: var(--gf-accent); }
 .gf-side-enemy { background: var(--gf-danger); }
+
+/* Combat phase 3: readable board (token bars, status dots, unit card, turn rail, target highlights) */
+.gf-token { display: inline-flex; flex-direction: column; align-items: stretch; gap: 1px; min-width: 30px; max-width: 100%; line-height: 1.1; position: relative; box-sizing: border-box; border: 2px solid transparent; }
+.gf-tok-name { text-align: center; white-space: nowrap; overflow: hidden; }
+.gf-token-selected { border-color: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.6); }
+.gf-token-active { box-shadow: 0 0 0 2px var(--gf-warn), 0 0 8px var(--gf-warn); }
+.gf-token-done { opacity: 0.62; }
+.gf-token-form .gf-tok-name::after { content: '✦'; margin-left: 2px; font-size: 0.8em; }
+.gf-token-legal { outline: 2px solid var(--gf-good); outline-offset: 1px; cursor: crosshair; }
+.gf-token-illegal { opacity: 0.45; filter: grayscale(0.6); cursor: not-allowed; }
+.gf-card.gf-token-legal { outline-offset: -2px; }
+.gf-card.gf-token-active { border-color: var(--gf-warn); }
+.gf-bar { height: 4px; border-radius: 2px; background: rgba(0,0,0,0.55); overflow: hidden; }
+.gf-bar > span { display: block; height: 100%; border-radius: 2px; transition: width 0.25s ease; }
+.gf-bar-hp > span { background: var(--gf-good); }
+.gf-bar-hp.gf-bar-hurt > span { background: var(--gf-warn); }
+.gf-bar-hp.gf-bar-crit > span { background: var(--gf-danger); }
+.gf-bar-wp > span { background: #a78bfa; }
+.gf-token .gf-bar { height: 3px; }
+.gf-unit-card .gf-bar, .gf-trad-col .gf-bar { height: 6px; margin: 1px 0 4px; }
+.gf-tok-dots { display: flex; gap: 2px; justify-content: center; }
+.gf-tok-dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; }
+.gf-tok-hit { position: absolute; top: -9px; right: -10px; font-size: 9px; font-weight: 700; padding: 0 3px; border-radius: 6px; background: var(--gf-good); color: #062; pointer-events: none; }
+.gf-trad-col .gf-tok-hit, .gf-unit-card-head .gf-tok-hit { position: static; margin-left: auto; }
+.gf-status-row { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0; }
+.gf-status { font-size: var(--gf-fs-xs); padding: 1px 5px; border-radius: 8px; border: 1px solid var(--gf-border); }
+.gf-status small { opacity: 0.8; }
+.gf-status-buff { color: var(--gf-good); border-color: color-mix(in srgb, var(--gf-good) 45%, transparent); background: color-mix(in srgb, var(--gf-good) 12%, transparent); }
+.gf-status-debuff { color: var(--gf-danger); border-color: color-mix(in srgb, var(--gf-danger) 45%, transparent); background: color-mix(in srgb, var(--gf-danger) 12%, transparent); }
+.gf-status-neutral { color: var(--gf-muted); }
+.gf-tok-dot.gf-status-buff { background: var(--gf-good); }
+.gf-tok-dot.gf-status-debuff { background: var(--gf-danger); }
+.gf-tok-dot.gf-status-neutral { background: #cbd5e1; }
+.gf-floater { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); font-weight: 800; font-size: 12px; pointer-events: none; text-shadow: 0 1px 2px #000; animation: gf-float-up 1.5s ease-out forwards; }
+.gf-trad-col .gf-floater { position: static; transform: none; margin-left: 6px; animation: none; }
+.gf-floater-dmg { color: var(--gf-danger); }
+.gf-floater-heal { color: var(--gf-good); }
+@keyframes gf-float-up { 0% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -14px); } }
+.gf-unit-card { padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.gf-unit-card-ally { border-left: 3px solid var(--gf-accent); }
+.gf-unit-card-enemy { border-left: 3px solid var(--gf-danger); }
+.gf-unit-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gf-unit-card-head .gf-section-label { width: 100%; margin: 0; }
+.gf-unit-card-head .gf-unpin-card { margin-left: auto; }
+.gf-unit-stats, .gf-slot-row, .gf-unit-skills { display: flex; flex-wrap: wrap; gap: 4px; font-size: var(--gf-fs-xs); }
+.gf-unit-stats > span, .gf-slot-pip, .gf-unit-skill { padding: 1px 5px; border-radius: var(--gf-radius-sm); background: rgba(255,255,255,0.06); }
+.gf-unit-budget, .gf-unit-form { font-size: var(--gf-fs-xs); opacity: 0.9; }
+.gf-turn-rail { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 2px 0 4px; }
+.gf-rail-label, .gf-rail-group { font-size: var(--gf-fs-xs); font-weight: 700; opacity: 0.8; white-space: nowrap; padding: 0 2px; }
+.gf-rail-chip { display: flex; flex-direction: column; gap: 2px; min-width: 64px; max-width: 110px; padding: 3px 6px; border-radius: var(--gf-radius-sm); border: 1px solid var(--gf-border); background: var(--gf-surface); color: inherit; font-size: var(--gf-fs-xs); cursor: pointer; text-align: left; }
+.gf-rail-chip .gf-rail-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gf-rail-init { float: right; opacity: 0.7; margin-left: 4px; }
+.gf-rail-ally { border-left: 3px solid var(--gf-accent); }
+.gf-rail-enemy { border-left: 3px solid var(--gf-danger); }
+.gf-rail-active { border-color: var(--gf-warn); box-shadow: 0 0 6px color-mix(in srgb, var(--gf-warn) 60%, transparent); }
+.gf-rail-done { opacity: 0.55; }
+.gf-rail-down { opacity: 0.35; text-decoration: line-through; }
+.gf-rail-selected { outline: 1px solid #fff; }
+.gf-rail-inspect { outline: 1px dashed var(--gf-accent); }
+
+/* Combat phase 4: downed allies, corpses, bosses, telegraphs, deployment */
+.gf-token-boss { border-color: var(--gf-warn); }
+.gf-token-downed { background: #475569; animation: gf-dying 1.6s ease-in-out infinite; }
+.gf-token-corpse { opacity: 0.35; filter: grayscale(1); }
+@keyframes gf-dying { 50% { box-shadow: 0 0 0 2px var(--gf-danger); } }
+.gf-ds-pips { display: inline-flex; gap: 2px; align-items: center; justify-content: center; font-size: 9px; }
+.gf-ds-pip { width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.6); display: inline-block; }
+.gf-ds-pip.gf-ds-ok { background: var(--gf-good); border-color: var(--gf-good); }
+.gf-ds-pip.gf-ds-fail { background: var(--gf-danger); border-color: var(--gf-danger); }
+.gf-ds-sep { width: 3px; }
+.gf-rail-dying { border-color: var(--gf-danger); }
+.gf-telegraph-cell { box-shadow: inset 0 0 0 2px var(--gf-danger); background: repeating-linear-gradient(45deg, rgba(248,113,113,0.28) 0 5px, transparent 5px 10px); }
+.gf-deploy-cell { box-shadow: inset 0 0 0 2px var(--gf-good); background: rgba(52, 211, 153, 0.14); }
+.gf-unit-passive { font-style: italic; }
 .gf-action-preview { background: var(--gf-surface); border: 1px solid var(--gf-border); padding: 6px 10px; border-radius: var(--gf-radius-md); font-size: var(--gf-fs-md); color: var(--gf-good); }
 .gf-combat-toolbar { display: flex; flex-wrap: wrap; gap: 5px; }
 .gf-combat-log { font-size: var(--gf-fs-sm); color: var(--gf-muted); display: flex; flex-direction: column; gap: 3px; max-height: 280px; overflow-y: auto; }

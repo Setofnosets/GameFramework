@@ -8,6 +8,7 @@
  */
 
 import { CLASS_MASTERY_TIERS } from '../core/class-system/constants.js';
+import { describeFormDuration, normalizeFormDuration } from '../core/rulesets/skill-registry.js';
 import {
     evaluateClassTransitionEligibility,
     computeActiveClassLoadout,
@@ -296,6 +297,8 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
             const activeRaceStatus = raceCardStatus(activeRaceCard);
             const evolutions = subject.raceRoster?.evolutions || [];
             const transforms = subject.raceRoster?.transformations || [];
+            const formCardFor = (t) => skillReg.forms?.[t.formId || slugifyRace(t.name)]
+                || Object.values(skillReg.forms || {}).find(f => String(f?.name || '').toLowerCase() === String(t.name || '').toLowerCase());
             const pastRaces = Object.values(subject.raceHistory || {}).filter(h => h && h.raceId !== subject.raceId);
             const inCombat = Boolean(runtime.getActiveCombat());
 
@@ -337,8 +340,12 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     ${transforms.length ? transforms.map(t => `
                         <div class="gf-card">
                             <div class="gf-card-title">
-                                <span>${esc(t.name)} <span class="gf-badge">${t.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}</span> <span class="gf-badge">${esc(t.status || 'available')}</span></span>
-                                <button type="button" class="gf-btn-xs gf-btn-primary gf-lin-shift" data-name="${esc(t.name)}">${subject.activeFormName === t.name ? 'Active' : 'Shift'}</button>
+                                <span>${esc(t.name)} <span class="gf-badge">${t.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}</span> <span class="gf-badge">${esc(describeFormDuration(formCardFor(t)?.duration))}</span> <span class="gf-badge">${esc(t.status || 'available')}</span></span>
+                                ${(() => {
+                                    const combatOnly = normalizeFormDuration(formCardFor(t)?.duration).mode !== 'toggle';
+                                    const blocked = combatOnly && !runtime.getActiveCombat?.() && subject.activeFormName !== t.name;
+                                    return `<button type="button" class="gf-btn-xs gf-btn-primary gf-lin-shift" data-name="${esc(t.name)}" ${blocked ? 'disabled title="This form can only be entered during combat (use the combat board)."' : ''}>${subject.activeFormName === t.name ? 'Active' : 'Shift'}</button>`;
+                                })()}
                             </div>
                             ${t.condition ? `<div class="gf-muted-sm">Condition: ${esc(t.condition)}</div>` : ''}
                         </div>
@@ -521,6 +528,10 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                         <div class="gf-card-title">
                             <span><strong>${esc(f.name)}</strong> <span class="gf-badge">${f.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}</span></span>
                             <div class="gf-chips" style="margin:0;">
+                                <select class="gf-input gf-enc-form-duration" data-id="${esc(f.id)}" title="How long the form lasts" style="width:auto;">
+                                    ${[['toggle', 'At will (stays after combat)'], ['combat', 'Combat only'], ['rounds', 'Set number of rounds']].map(([v, l]) => `<option value="${v}" ${normalizeFormDuration(f.duration).mode === v ? 'selected' : ''}>${l}</option>`).join('')}
+                                </select>
+                                ${normalizeFormDuration(f.duration).mode === 'rounds' ? `<input type="number" class="gf-input gf-enc-form-rounds" data-id="${esc(f.id)}" min="1" max="20" value="${normalizeFormDuration(f.duration).rounds}" style="width:56px;" title="Rounds" />` : ''}
                                 <button type="button" class="gf-btn-xs gf-enc-activate-form" data-name="${esc(f.name)}">Activate</button>
                                 <button type="button" class="gf-btn-xs gf-enc-del-form" data-id="${esc(f.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                             </div>
@@ -582,6 +593,15 @@ export function openClassCodexModal(runtime, { initialTab = 'classes' } = {}) {
                     runtime.syncClassToRpgSheet();
                     render();
                 }));
+                const saveDuration = (id, patch) => {
+                    const card = skillReg.forms?.[id];
+                    if (!card) return;
+                    const duration = normalizeFormDuration({ ...normalizeFormDuration(card.duration), ...patch });
+                    runtime.store.recordUserEdit('skills', { delta: { upsertForm: { ...card, duration }, force: true }, summary: `${card.name}: ${describeFormDuration(duration)}` });
+                    render();
+                };
+                root.querySelectorAll('.gf-enc-form-duration').forEach(sel => sel.addEventListener('change', () => saveDuration(sel.dataset.id, { mode: sel.value })));
+                root.querySelectorAll('.gf-enc-form-rounds').forEach(inp => inp.addEventListener('change', () => saveDuration(inp.dataset.id, { rounds: Number(inp.value) || 3 })));
                 root.querySelectorAll('.gf-enc-del-form').forEach(b => b.addEventListener('click', () => {
                     runtime.store.recordUserEdit('skills', { delta: { deleteFormId: b.dataset.id }, summary: 'Deleted form' });
                     render();
