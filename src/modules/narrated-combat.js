@@ -14,13 +14,33 @@ const MAX_ENEMIES = 12;
 const MAX_SKILLS = 8;
 const MAX_STATUSES = 6;
 
-/** True when the Narrated Combat tracker should run (combat module on, narration style, no board open). */
+/**
+ * True when the Narrated Combat tracker should run. It has its own module toggle
+ * (`modules.narratedCombat`), independent of the Tactical / Traditional combat boards; it only
+ * pauses while a combat board is open. Configs saved before the toggle existed (no
+ * `narratedCombat` key) keep the old rule: combat module on + Narration style + tracker checkbox.
+ */
 export function isNarratedCombatOn(config, { combatBoardActive = false } = {}) {
-    return Boolean(config?.modules?.combat)
+    if (combatBoardActive || config?._combatBoardActive) return false;
+    const mods = config?.modules || {};
+    if (typeof mods.narratedCombat === 'boolean') return mods.narratedCombat;
+    return Boolean(mods.combat)
         && config?.combat?.style === 'narration'
-        && config?.combat?.narratedTracker !== false
-        && !combatBoardActive
-        && !config?._combatBoardActive;
+        && config?.combat?.narratedTracker !== false;
+}
+
+/**
+ * One-time migration for configs saved before `modules.narratedCombat` existed: sets the new
+ * toggle from the old rule so the tracker keeps working and the Modules list shows it. Mutates
+ * and returns `config`; leaves configs that already have the toggle (or no modules map) alone.
+ */
+export function migrateNarratedCombatToggle(config) {
+    const mods = config?.modules;
+    if (!mods || typeof mods !== 'object' || typeof mods.narratedCombat === 'boolean') return config;
+    mods.narratedCombat = Boolean(mods.combat)
+        && config?.combat?.style === 'narration'
+        && config?.combat?.narratedTracker !== false;
+    return config;
 }
 
 const keyOf = (name) => String(name || '').trim().toLowerCase();

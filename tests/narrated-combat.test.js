@@ -3,7 +3,7 @@ import { createDefaultConfig } from '../src/core/config/blueprints.js';
 import { composePromptZones } from '../src/core/prompt/composer.js';
 import { buildClerkMessages } from '../src/modules/clerk-protocol.js';
 import { buildPostTurnDecisionQuestions } from '../src/core/decisions/decisions.js';
-import { narratedCombatModule as nc, isNarratedCombatOn } from '../src/modules/narrated-combat.js';
+import { narratedCombatModule as nc, isNarratedCombatOn, migrateNarratedCombatToggle } from '../src/modules/narrated-combat.js';
 
 const apply = (state, delta) => nc.apply(state, delta, { seq: 1 }).state;
 
@@ -11,6 +11,7 @@ function narrationConfig() {
     const cfg = createDefaultConfig('full_rpg');
     cfg.modules.combat = true;
     cfg.combat.style = 'narration';
+    cfg.modules.narratedCombat = true;
     return cfg;
 }
 
@@ -80,12 +81,56 @@ describe('Narrated Combat tracker module', () => {
 });
 
 describe('Narrated Combat wiring', () => {
-    it('is on only for the Narration combat style', () => {
+    it('has its own module toggle, independent of the combat boards', () => {
         const cfg = narrationConfig();
         expect(isNarratedCombatOn(cfg)).toBe(true);
-        expect(isNarratedCombatOn({ ...cfg, combat: { ...cfg.combat, style: 'tactical' } })).toBe(false);
-        expect(isNarratedCombatOn({ ...cfg, combat: { ...cfg.combat, narratedTracker: false } })).toBe(false);
+        // Combat boards module off, any style: still tracked.
+        const solo = { ...cfg, modules: { ...cfg.modules, combat: false }, combat: { ...cfg.combat, style: 'tactical' } };
+        expect(isNarratedCombatOn(solo)).toBe(true);
+        // Combat boards on with another style: the toggle still decides.
+        expect(isNarratedCombatOn({ ...cfg, combat: { ...cfg.combat, style: 'tactical' } })).toBe(true);
+        expect(isNarratedCombatOn({ ...cfg, modules: { ...cfg.modules, narratedCombat: false } })).toBe(false);
+        // Pauses while a board is open.
         expect(isNarratedCombatOn(cfg, { combatBoardActive: true })).toBe(false);
+        expect(isNarratedCombatOn({ ...cfg, _combatBoardActive: true })).toBe(false);
+    });
+
+    it('is off by default in new configs', () => {
+        for (const bp of ['lite_rp', 'narrative_adventure', 'full_rpg']) {
+            expect(isNarratedCombatOn(createDefaultConfig(bp))).toBe(false);
+        }
+    });
+
+    it('keeps the old rule for configs saved before the toggle, and migrates them', () => {
+        const legacy = () => {
+            const cfg = createDefaultConfig('full_rpg');
+            delete cfg.modules.narratedCombat;
+            cfg.combat.style = 'narration';
+            return cfg;
+        };
+        expect(isNarratedCombatOn(legacy())).toBe(true);
+        expect(isNarratedCombatOn({ ...legacy(), combat: { style: 'tactical' } })).toBe(false);
+
+        expect(migrateNarratedCombatToggle(legacy()).modules.narratedCombat).toBe(true);
+        const offStyle = legacy(); offStyle.combat.style = 'tactical';
+        expect(migrateNarratedCombatToggle(offStyle).modules.narratedCombat).toBe(false);
+        const offTracker = legacy(); offTracker.combat.narratedTracker = false;
+        expect(migrateNarratedCombatToggle(offTracker).modules.narratedCombat).toBe(false);
+        const noBoards = legacy(); noBoards.modules.combat = false;
+        expect(migrateNarratedCombatToggle(noBoards).modules.narratedCombat).toBe(false);
+        // Already migrated / explicitly set: untouched.
+        const set = createDefaultConfig('lite_rp'); set.modules.narratedCombat = true;
+        expect(migrateNarratedCombatToggle(set).modules.narratedCombat).toBe(true);
+    });
+
+    it('adds the RNG queue when only the tracker is on', () => {
+        const cfg = createDefaultConfig('lite_rp');
+        cfg.diceStrictness = 'dramatic';
+        cfg.modules.narratedCombat = true;
+        const composed = composePromptZones({ config: cfg, state: {}, modules: {} });
+        expect(JSON.stringify(composed)).toContain('RNG_QUEUE');
+        cfg.modules.narratedCombat = false;
+        expect(JSON.stringify(composePromptZones({ config: cfg, state: {}, modules: {} }))).not.toContain('RNG_QUEUE');
     });
 
     it('adds the narratedCombat schema, rules and snapshot to the Clerk prompt', () => {
@@ -96,8 +141,8 @@ describe('Narrated Combat wiring', () => {
         expect(sys.content).toContain('Narrated Combat: when hostilities begin');
         expect(user.content).toContain('"narratedCombat":{"active":true');
 
-        const tactical = { ...cfg, combat: { ...cfg.combat, style: 'tactical' } };
-        const [sys2] = buildClerkMessages({ config: tactical, state, latestAssistantText: 'x' });
+        const off = { ...cfg, modules: { ...cfg.modules, narratedCombat: false } };
+        const [sys2] = buildClerkMessages({ config: off, state, latestAssistantText: 'x' });
         expect(sys2.content).not.toContain('"narratedCombat"');
     });
 

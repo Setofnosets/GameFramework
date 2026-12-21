@@ -1344,9 +1344,9 @@ export function createSettingsModalController(runtime) {
                         <input id="gf-combat-grid" type="number" class="gf-input" min="6" max="20" value="${cfg.combat?.gridSize ?? 10}" />
                     </div>
                 </div>
-                <label class="gf-toggle-row" title="Narration Combat only: the Clerk records each fight's enemies (HP, defense, key stats, skills, statuses) and the Combat tab shows them. The narrator also gets the current numbers so the fight stays consistent.">
-                    <input id="gf-nc-tracker" type="checkbox" ${cfg.combat?.narratedTracker !== false ? 'checked' : ''} />
-                    <span>Show narrated fights in the Combat tab (enemy HP, stats, skills)</span>
+                <label class="gf-toggle-row" title="Works on its own: the Tactical / Traditional combat boards don't need to be on. The Clerk records each prose fight's enemies (HP, defense, key stats, skills, statuses), the Combat tab shows them, and the narrator gets the current numbers so the fight stays consistent. Pauses while a combat board is open. Same switch as 'Narrated Combat Tracker' in Blueprints & Modules.">
+                    <input id="gf-nc-tracker" type="checkbox" ${cfg.modules?.narratedCombat ? 'checked' : ''} />
+                    <span>Narrated Combat Tracker: track prose fights in the Combat tab (enemy HP, stats, skills)</span>
                 </label>
                 <label class="gf-toggle-row">
                     <input id="gf-lewd-enable" type="checkbox" ${cfg.combat?.lewdEnabled ? 'checked' : ''} />
@@ -1446,7 +1446,7 @@ export function createSettingsModalController(runtime) {
             });
             body.querySelector('#gf-combat-style').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), style: e.target.value }; }));
             body.querySelector('#gf-combat-grid')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), gridSize: Math.max(6, Math.min(20, Number(e.target.value) || 10)) }; }));
-            body.querySelector('#gf-nc-tracker')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), narratedTracker: e.target.checked }; }));
+            body.querySelector('#gf-nc-tracker')?.addEventListener('change', e => mutate('blueprints', t => { t.modules = { ...(t.modules || {}), narratedCombat: e.target.checked }; }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
             body.querySelector('#gf-lewd-ctrl')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdControlMode: e.target.value }; }));

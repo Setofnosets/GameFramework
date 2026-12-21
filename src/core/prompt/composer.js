@@ -74,11 +74,13 @@ export function composePromptZones({
     // Phase 2 Static Zone: Dice Strictness, Active Ruleset, Combat Mode
     const effBranch = resolveEffectiveBranchConfig(config);
     const branchRubric = effBranch.branchesActive ? buildNarrativeBranchRubric(effBranch.branchConfig) : '';
+    // RNG queue for prose fights: Narration style on the combat module, or the standalone tracker.
+    const narrationQueue = Boolean((config?.combat?.style === 'narration' && enabled.combat) || isNarratedCombatOn(config, { combatBoardActive }));
     const diceDirs = buildDiceDirectives({
         strictness: effBranch.diceActive ? effBranch.diceStrictness : 'off',
         branchStrictness: effBranch.branchStrictness,
-        useQueue: config?.combat?.style === 'narration' && enabled.combat,
-        queueText: (config?.combat?.style === 'narration' && enabled.combat) ? generateRngQueue() : '',
+        useQueue: narrationQueue,
+        queueText: narrationQueue ? generateRngQueue() : '',
         boardActive: combatBoardActive,
         decisionsBranchMode: effBranch.decisionsBranchMode,
         branchRubric,

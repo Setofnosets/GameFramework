@@ -941,6 +941,19 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         }
 
         if (moduleId === 'combat') {
+            if (!cfg.modules?.combat) {
+                // Narrated Combat Tracker on its own: no board launchers or dice.
+                container.innerHTML = '';
+                if (isNarratedCombatOn(cfg)) {
+                    container.append(renderNarratedCombatPanel({
+                        state: runtime.store.getState('narratedCombat'),
+                        rpg: cfg.modules?.rpgSheet ? runtime.store.getState('rpgSheet') : null,
+                        config: cfg,
+                        recordEdit: (delta, summary) => runtime.store.recordUserEdit('narratedCombat', { delta, summary }),
+                    }));
+                }
+                return container;
+            }
             container.innerHTML = `
                 <div class="gf-card">
                     <div class="gf-card-title">Launch Combat Board</div>
@@ -1359,7 +1372,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
 
         const tabOrder = [
             ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'npcs', 'customTrackers', 'chatter']
-                .filter(id => cfg.modules?.[id]),
+                .filter(id => cfg.modules?.[id] || (id === 'combat' && isNarratedCombatOn(cfg))),
             'sceneView',
         ];
         // Narrative player card while the RPG Sheet is off (right after World).
