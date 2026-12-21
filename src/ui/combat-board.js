@@ -13,6 +13,8 @@ import {
     setUnitObserving,
     surrenderEncounter,
     switchSidesEncounter,
+    describeSkillUses,
+    getSkillCost,
     deployUnit,
     finishDeployment,
 } from '../core/combat/combat-engine.js';
@@ -93,8 +95,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             ? new Set(getTargetableCells(board, pc, pc.range).map(c => `${c.x},${c.y}`))
             : new Set();
         const skills = (pc.skillIds || []).map(id => board.skills?.[id]).filter(Boolean);
-        const ecoItems = runtime.store?.getState?.('economy')?.items || [];
-        const consumables = ecoItems.filter(it => it && (it.consumable || it.category === 'Consumable' || it.heal || it.willpowerHeal || it.cureStatus));
+        const consumables = (pc.items || []).filter(it => it && it.qty > 0);
 
         const deployBanner = board.phase === 'deployment'
             ? `<div class="gf-card gf-deploy-banner" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
@@ -213,10 +214,15 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
                                     s.area ? `Area: ${s.area.shape} (${s.area.radius || s.area.length || 1})` : '',
                                     s.slotLevel ? `Cost: L${s.slotLevel} slot` : '',
                                 ].filter(Boolean).join(' • ');
-                                const tip = tipAttr({ title: s.name, badge: s.kind || 'Skill', description: s.description || '', effect: eff });
-                                return `<button type="button" class="gf-btn-xs ${selectedAction.skillId === s.id ? 'gf-btn-primary' : ''}" data-skill="${s.id}" ${tip}>${esc(s.name)}${s.area ? ` (${s.area.shape})` : ''}</button>`;
+                                const usesLabel = describeSkillUses(pc, s, s.id);
+                                const cost = getSkillCost(pc, s, s.id);
+                                const spent = cost.slotLevel
+                                    ? (pc.spellSlots?.[cost.slotLevel]?.cur ?? 0) <= 0
+                                    : Boolean(cost.uses && cost.uses.cur <= 0);
+                                const tip = tipAttr({ title: s.name, badge: s.type || 'Skill', description: s.description || '', effect: [s.effectSummary || eff, usesLabel].filter(Boolean).join(' • ') });
+                                return `<button type="button" class="gf-btn-xs ${selectedAction.skillId === s.id ? 'gf-btn-primary' : ''}" data-skill="${esc(s.id)}" ${spent ? 'disabled' : ''} ${tip}>${esc(s.name)}${s.area ? ` (${esc(s.area.shape)})` : ''} <small>${esc(usesLabel)}</small></button>`;
                             }).join('')}
-                            ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}"><i class="fa-solid fa-flask" aria-hidden="true"></i> ${esc(it.name || 'Item')}</button>`).join('')}
+                            ${consumables.map((it, idx) => `<button type="button" class="gf-btn-xs gf-item-btn" data-item-idx="${idx}" title="${esc(it.description || it.name)}"><i class="fa-solid fa-flask" aria-hidden="true"></i> ${esc(it.name || 'Item')} <small>x${it.qty}</small></button>`).join('')}
                             <button type="button" class="gf-btn-xs" data-act="defend">Defend</button>
                             <button type="button" class="gf-btn-xs gf-obs-btn">${pc.observing ? '⚔ Join Fight' : '👁 Observe'}</button>
                             <button type="button" class="gf-btn-xs gf-surr-btn"><i class="fa-solid fa-flag" aria-hidden="true"></i> Surrender</button>
@@ -291,7 +297,7 @@ export function createCombatBoardController(runtime, { renderLewdOverlay = null 
             btn.addEventListener('click', () => {
                 const it = consumables[Number(btn.dataset.itemIdx)];
                 if (!it) return;
-                const res = executeAction(board, { actorId: pc.id, type: 'use_item', item: it, targetId: pc.id });
+                const res = executeAction(board, { actorId: pc.id, type: 'use_item', itemId: it.id, targetId: pc.id });
                 if (res.ok) runtime.setActiveCombat(res.board);
             });
         });

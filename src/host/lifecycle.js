@@ -91,6 +91,8 @@ import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-impo
 import { draftScriptWithAi } from './script-wizard.js';
 import { filterActiveScripts, parseCommandInvocation } from '../core/scripting/script-schema.js';
 import { createEncounter, finalizeEncounter } from '../core/combat/combat-engine.js';
+import { buildCombatUnitFromSheet } from '../core/combat/unit-builder.js';
+import { STARTER_SKILLS } from '../core/rulesets/skill-registry.js';
 import { createLewdEncounter, canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 import { syncNativeTools } from './tools.js';
 import { createLorebookAgentController } from './lorebook-agent.js';
@@ -603,13 +605,20 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         const rpg = store.getState('rpgSheet');
         const skills = store.getState('skills')?.skills;
         const forms = store.getState('skills')?.forms;
-        const equip = computeEquipmentBonuses(store.getState('economy'));
-        const pc = rpg?.pc || {};
-        const pcAc = (pc.ac ?? 13) + (equip.ac || 0);
-        const pcAtk = (pc.atkBonus ?? 4) + (equip.atk || 0);
+        const economy = store.getState('economy');
+        const equip = computeEquipmentBonuses(economy);
+        const registry = { ...STARTER_SKILLS, ...(skills || {}) };
+        const boardSkills = { ...registry };
+        const unresolved = new Set();
+        const fromSheet = (sheetUnit, opts) => {
+            const built = buildCombatUnitFromSheet(sheetUnit || {}, { registry, ...opts });
+            Object.assign(boardSkills, built.skills);
+            built.unresolved.forEach(n => unresolved.add(n));
+            return built.unit;
+        };
         const units = [
-            { id: 'pc', name: pc.name || name1 || 'Hero', side: 'ally', control: 'player', hp: pc.hp ?? 25, maxHp: pc.maxHp ?? 25, willpower: pc.willpower ?? 20, maxWillpower: pc.maxWillpower ?? 20, ac: pcAc, atkBonus: pcAtk, damage: pc.damage || '1d8+3', attacksPerRound: pc.attacksPerRound || 1, iterativeBonuses: pc.iterativeBonuses || [pcAtk], spellDc: pc.spellDc ?? 13, saves: pc.saves, skillIds: pc.skillIds || ['power_strike', 'frost_cone', 'mend_wounds'], spellSlots: pc.spellSlots },
-            ...Object.values(rpg?.party || {}).map(m => ({ ...m, side: 'ally', control: 'player' })),
+            fromSheet(rpg?.pc, { id: 'pc', fallbackName: name1 || 'Hero', equipment: equip, inventoryItems: economy?.items || [] }),
+            ...Object.entries(rpg?.party || {}).map(([key, m]) => fromSheet(m, { id: key, fallbackName: 'Ally' })),
             ...enemyNames.map((n, i) => ({ id: `enemy_${i}`, name: n, side: 'enemy', control: 'ai', hp: 22, maxHp: 22, willpower: 15, maxWillpower: 15, ac: 12, atkBonus: 3, damage: '1d6+2' })),
         ];
         activeCombat = createEncounter({
@@ -618,9 +627,16 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             terrainTheme: terrainTheme || cfg.combat?.terrainTheme || 'dungeon',
             units,
             seed: `gf_${Date.now()}`,
-            skills,
+            skills: boardSkills,
             forms,
         });
+        // Sheet abilities the registry did not know yet become inferred entries the Skill Codex can compile later.
+        if (unresolved.size && store.getState('skills')) {
+            const inferred = [...unresolved].map(n => boardSkills[Object.keys(boardSkills).find(id => boardSkills[id]?.name === n)]).filter(Boolean);
+            if (inferred.length) {
+                store.recordUserEdit('skills', { delta: { registerSkills: inferred }, summary: `Registered ${inferred.length} sheet skill(s) found at combat start` });
+            }
+        }
         saveChatRuntimeSlot('activeCombat', activeCombat);
         syncNativeTools(runtimeApi);
         uiCallbacks.onCombatChanged?.();
@@ -763,6 +779,13 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (!activeCombat) return null;
         const outcome = finalizeEncounter(activeCombat, outcomeOverride);
         store.recordUserEdit('rpgSheet', { delta: { combatWriteback: outcome }, summary: `Combat ${outcome.outcome}` });
+        const consumed = (outcome.unitsFinal || []).flatMap(u => u.itemsUsed || []).filter(it => it.used > 0);
+        if (consumed.length && store.getState('economy')) {
+            store.recordUserEdit('economy', {
+                delta: { consumeItems: consumed.map(it => ({ id: it.id, n: it.used })) },
+                summary: `Combat used ${consumed.map(it => `${it.used}x ${it.name}`).join(', ')}`,
+            });
+        }
         if (getConfig().modules?.classSystem) {
             store.recordUserEdit('classSystem', {
                 delta: {

@@ -110,6 +110,9 @@ function normalizeUnit(u, idx, gridSize) {
         passives: Array.isArray(u.passives) ? [...u.passives] : [],
         spellSlots: deepClone(u.spellSlots || { 1: { cur: 3, max: 3 }, 2: { cur: 2, max: 2 } }),
         abilityUses: deepClone(u.abilityUses || {}),
+        skillMeta: deepClone(u.skillMeta || {}),
+        items: Array.isArray(u.items) ? deepClone(u.items) : [],
+        className: String(u.className || ''),
         statuses: Array.isArray(u.statuses) ? deepClone(u.statuses) : [],
         level: Number(u.level ?? 1),
         init: Number(u.init ?? u.initiative ?? 0),
@@ -486,6 +489,29 @@ export function switchSidesEncounter(prevBoard, unitId = 'pc') {
 }
 
 /**
+ * What a skill costs this unit: a spell slot (the sheet's level wins over the registry's),
+ * a per-ability use pool, or nothing for cantrips / at-will abilities.
+ */
+export function getSkillCost(unit, skill, skillId = skill?.id) {
+    const meta = unit?.skillMeta?.[skillId] || {};
+    if (meta.unlimited) return { slotLevel: null, uses: null };
+    const slotLevel = meta.slotLevel ?? skill?.cost?.slotLevel ?? null;
+    const uses = unit?.abilityUses?.[skillId] || null;
+    return { slotLevel: slotLevel ? Number(slotLevel) : null, uses: slotLevel ? null : uses };
+}
+
+/** Remaining uses label for a unit's skill: 'at will', '2/3', or 'L1 slot 1/3'. */
+export function describeSkillUses(unit, skill, skillId = skill?.id) {
+    const cost = getSkillCost(unit, skill, skillId);
+    if (cost.slotLevel) {
+        const pool = unit?.spellSlots?.[cost.slotLevel];
+        return `L${cost.slotLevel} slot ${pool ? `${pool.cur}/${pool.max}` : '0/0'}`;
+    }
+    if (cost.uses) return `${cost.uses.cur}/${cost.uses.max}`;
+    return 'at will';
+}
+
+/**
  * Pure non-mutating Action Preview (hit %, crit %, save fail %, min/avg/max dmg, AOE cells).
  */
 export function previewAction(board, actorId, action = {}) {
@@ -527,10 +553,12 @@ export function previewAction(board, actorId, action = {}) {
     if (action.type === 'skill' || action.type === 'spell') {
         const skill = board.skills?.[action.skillId];
         if (!skill) return { legal: false, reason: 'Unknown skill' };
-        if (skill.cost?.slotLevel) {
-            const pool = actor.spellSlots?.[skill.cost.slotLevel];
-            if (!pool || pool.cur <= 0) return { legal: false, reason: `No Level ${skill.cost.slotLevel} spell slots left` };
+        const cost = getSkillCost(actor, skill, action.skillId);
+        if (cost.slotLevel) {
+            const pool = actor.spellSlots?.[cost.slotLevel];
+            if (!pool || pool.cur <= 0) return { legal: false, reason: `No Level ${cost.slotLevel} spell slots left` };
         }
+        if (cost.uses && cost.uses.cur <= 0) return { legal: false, reason: `${skill.name} has no uses left` };
 
         const origin = { x: actor.x, y: actor.y };
         const targetCell = action.targetCell || (() => {
@@ -682,14 +710,24 @@ export function executeAction(prevBoard, action = {}) {
         const skill = board.skills[action.skillId];
         recordSkillUse(board, actor, skill, action.skillId);
 
-        // Spend slot / record in Resource Ledger
-        if (skill.cost?.slotLevel) {
-            actor.spellSlots[skill.cost.slotLevel].cur -= 1;
+        // Spend slot / ability use and record in Resource Ledger
+        const cost = getSkillCost(actor, skill, action.skillId);
+        if (cost.slotLevel) {
+            actor.spellSlots[cost.slotLevel].cur -= 1;
             board.resourceLedger.spent.push({
                 round: board.round,
                 unitId: actor.id,
                 type: 'spell_slot',
-                level: skill.cost.slotLevel,
+                level: cost.slotLevel,
+                skill: skill.name,
+            });
+        } else if (cost.uses) {
+            actor.abilityUses[action.skillId].cur -= 1;
+            board.resourceLedger.spent.push({
+                round: board.round,
+                unitId: actor.id,
+                type: 'ability_use',
+                skillId: action.skillId,
                 skill: skill.name,
             });
         }
@@ -720,7 +758,28 @@ export function executeAction(prevBoard, action = {}) {
             return { board, ok: true };
         }
 
-        for (const t of targets) {
+        const hasDirectEffect = Boolean(skill.heal || skill.damage || skill.willpowerDamage || skill.save?.conditionOnFail);
+        const buff = skill.mechanics?.kind === 'buff'
+            && (skill.mechanics.acBonus || skill.mechanics.attackBonus || skill.mechanics.damageBonus || skill.mechanics.damageReduction)
+            ? skill.mechanics : null;
+        if (buff) {
+            const buffTargets = targets.length && skill.mechanics.target !== 'self' ? targets.filter(t => t.side === actor.side) : [actor];
+            for (const t of (buffTargets.length ? buffTargets : [actor])) {
+                t.statuses.push({
+                    name: skill.name,
+                    acBonus: Number(buff.acBonus || 0),
+                    attackBonus: Number(buff.attackBonus || 0),
+                    damageBonus: Number(buff.damageBonus || 0),
+                    damageReduction: Number(buff.damageReduction || 0),
+                    rounds: Number(buff.rounds || 2),
+                });
+                board.log.push(`${actor.name} used ${skill.name} on ${t.name}.`);
+            }
+        } else if (!hasDirectEffect) {
+            board.log.push(`${actor.name} used ${skill.name}${skill.effectSummary ? ` (${skill.effectSummary})` : ''}.`);
+        }
+
+        for (const t of (hasDirectEffect ? targets : [])) {
             if (skill.heal) {
                 const h = Math.max(1, rollFormula(skill.heal, rng).total);
                 t.hp = Math.min(t.maxHp, t.hp + h);
@@ -775,8 +834,12 @@ export function executeAction(prevBoard, action = {}) {
     }
 
     if (action.type === 'use_item') {
-        const item = action.item;
+        const owned = action.itemId ? (actor.items || []).find(it => it.id === action.itemId) : null;
+        if (action.itemId && !owned) return { board, ok: false, reason: 'Item not carried' };
+        if (owned && owned.qty <= 0) return { board, ok: false, reason: `No ${owned.name} left` };
+        const item = owned || action.item;
         if (!item) return { board, ok: false, reason: 'No item specified' };
+        if (owned) owned.qty -= 1;
         const target = board.units.find(u => u.id === (action.targetId || actor.id) && !u.defeated) || actor;
         if (item.heal) {
             const h = Math.max(1, rollFormula(String(item.heal), rng).total);
@@ -974,6 +1037,12 @@ export function finalizeEncounter(board, outcomeOverride = null) {
                 willpower: u.willpower,
                 maxWillpower: u.maxWillpower,
                 spellSlots: deepClone(u.spellSlots),
+                abilityUses: Object.fromEntries(Object.entries(u.abilityUses || {})
+                    .filter(([, v]) => v && v.name && !v.encounterOnly)
+                    .map(([, v]) => [v.name, Number(v.cur)])),
+                itemsUsed: (u.items || [])
+                    .filter(it => Number(it.startQty ?? it.qty) > Number(it.qty))
+                    .map(it => ({ id: it.id, name: it.name, used: Number(it.startQty) - Number(it.qty), usesCharges: Boolean(it.usesCharges) })),
                 statuses,
                 defeated: u.defeated,
             };

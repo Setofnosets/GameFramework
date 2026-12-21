@@ -183,7 +183,7 @@ export function createDefaultPc(name = 'Hero', classId = '', schema = null) {
         }],
         features: [],
         passives: [],
-        skillIds: ['power_strike', 'frost_cone', 'mend_wounds'],
+        skillIds: [],
         spellSlots: {
             1: {
                 cur: 3,
@@ -208,6 +208,24 @@ export function createDefaultPc(name = 'Hero', classId = '', schema = null) {
     };
     const cls = STARTER_CLASSES[classId];
     return cls ? applyClassProgression(base, cls, 1).character : base;
+}
+
+/**
+ * Writes a finished combat unit back onto its sheet unit: HP, Willpower, statuses,
+ * current spell-slot counts (the sheet keeps its own spell lists) and ability uses.
+ */
+function syncCombatResources(sheetUnit, u) {
+    sheetUnit.hp = u.hp;
+    sheetUnit.willpower = u.willpower;
+    sheetUnit.statuses = [...(u.statuses || [])];
+    for (const [lvl, pool] of Object.entries(u.spellSlots || {})) {
+        const target = sheetUnit.spellSlots?.[lvl];
+        if (target && pool && pool.cur != null) target.cur = Math.max(0, Math.min(Number(target.max ?? pool.max ?? pool.cur), Number(pool.cur)));
+    }
+    for (const [name, cur] of Object.entries(u.abilityUses || {})) {
+        const ab = (sheetUnit.abilities || []).find(a => String(a?.name || '').toLowerCase() === String(name).toLowerCase());
+        if (ab && ab.maxUses != null) ab.uses = Math.max(0, Math.min(Number(ab.maxUses), Number(cur)));
+    }
 }
 
 /**
@@ -831,15 +849,10 @@ export const rpgSheetModule = {
         if (delta.combatWriteback && Array.isArray(delta.combatWriteback.unitsFinal)) {
             for (const u of delta.combatWriteback.unitsFinal) {
                 if (u.id === 'pc' || u.name === state.pc.name) {
-                    state.pc.hp = u.hp;
-                    state.pc.willpower = u.willpower;
-                    if (u.spellSlots) state.pc.spellSlots = deepClone(u.spellSlots);
-                    state.pc.statuses = [...(u.statuses || [])];
+                    syncCombatResources(state.pc, u);
                     applied.push(`Combat sync PC (${u.hp}/${u.maxHp} HP)`);
                 } else if (state.party[u.id]) {
-                    state.party[u.id].hp = u.hp;
-                    state.party[u.id].willpower = u.willpower;
-                    state.party[u.id].statuses = [...(u.statuses || [])];
+                    syncCombatResources(state.party[u.id], u);
                     applied.push(`Combat sync ${u.name}`);
                 }
             }
