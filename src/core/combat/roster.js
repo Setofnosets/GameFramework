@@ -106,6 +106,12 @@ function dice(n, sides, level = 1) {
 }
 
 /** Base numbers per tier, scaled to the party level. */
+/**
+ * Boss numbers, tuned by simulated AI-vs-AI fights to give the party roughly a 55-60% win rate
+ * against a lone boss. Boss HP and attacks scale with party size (see buildEnemyStatBlock).
+ */
+export const BOSS_TUNING = { hpBase: 26, hpPerLevel: 7, atkBase: 4, dice: '2d6', dmgBase: 1, dmgPerLevel: 0.4, sizeHp: [0.4, 1.4, 1.2, 2.3], attacksBySize: [1, 1, 2, 2] };
+
 export function tierStats(tier, level = 1) {
     const L = Math.max(1, Math.min(20, Number(level) || 1));
     const half = Math.floor(L / 2);
@@ -113,7 +119,10 @@ export function tierStats(tier, level = 1) {
     switch (tier) {
         case 'minion': return { hp: 6 + 3 * L, ac: 11 + Math.floor(L / 4), atkBonus: 2 + half, damage: `1d6+${1 + Math.floor(L / 4)}`, attacksPerRound: 1, willpower: 8 + L, legendaryResistances: 0 };
         case 'elite': return { hp: 18 + 7 * L, ac: 14 + third, atkBonus: 5 + half, damage: `${L >= 5 ? 2 : 1}d8+${2 + half}`, attacksPerRound: L >= 5 ? 2 : 1, willpower: 16 + L, legendaryResistances: 0 };
-        case 'boss': return { hp: 25 + 11 * L, ac: 14 + third, atkBonus: 5 + half, damage: `2d6+${2 + half}`, attacksPerRound: L >= 5 ? 2 : 1, willpower: 25 + 2 * L, legendaryResistances: L >= 10 ? 3 : 2 };
+        case 'boss': {
+            const t = BOSS_TUNING;
+            return { hp: t.hpBase + t.hpPerLevel * L, ac: 13 + third, atkBonus: t.atkBase + half, damage: `${t.dice}+${t.dmgBase + Math.floor(L * t.dmgPerLevel)}`, attacksPerRound: 1, willpower: 25 + 2 * L, legendaryResistances: L >= 10 ? 3 : 2 };
+        }
         default: return { hp: 10 + 5 * L, ac: 12 + third, atkBonus: 3 + half, damage: `1d8+${1 + Math.floor(L / 3)}`, attacksPerRound: L >= 8 ? 2 : 1, willpower: 12 + L, legendaryResistances: 0 };
     }
 }
@@ -168,7 +177,12 @@ export function buildEnemyStatBlock(name, { level = 1, pacing = 'standard', over
         b.abilities.push({ name: 'Overwhelming Strike', effect: `Melee: ${dice(3, 8, level)} damage. 1/encounter`, category: 'Active', uses: 1, maxUses: 1 });
     }
     // Enemy HP scales with how many allies fight: tuned around a party of three.
-    const sizeMult = Math.max(0.6, Math.min(1.4, 0.55 + 0.15 * Math.max(1, Number(partySize) || 3)));
+    const size = Math.max(1, Number(partySize) || 3);
+    // Regular enemies come in groups, so HP grows gently with party size; a lone boss faces the whole party.
+    const sizeMult = tier === 'boss'
+        ? BOSS_TUNING.sizeHp[Math.min(BOSS_TUNING.sizeHp.length, size) - 1] * (size > BOSS_TUNING.sizeHp.length ? size / BOSS_TUNING.sizeHp.length : 1)
+        : Math.max(0.6, Math.min(1.4, 0.55 + 0.15 * size));
+    if (tier === 'boss') b.attacksPerRound = BOSS_TUNING.attacksBySize[Math.min(BOSS_TUNING.attacksBySize.length, size) - 1];
     const maxHp = Math.max(1, Math.round(base.hp * b.hpMult * sizeMult * (rules.enemyHpMult || 1)));
     delete b.hpMult;
     const block = {

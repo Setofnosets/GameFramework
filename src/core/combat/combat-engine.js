@@ -845,7 +845,7 @@ function applyBloodiedPhase(board, boss) {
     }
     if (cfg.acBonus) boss.ac += Number(cfg.acBonus);
     if (cfg.heal) boss.hp = Math.min(boss.maxHp, boss.hp + Number(cfg.heal));
-    const extra = cfg.extraAttack ?? (Number(boss.level || 1) >= 5);
+    const extra = Boolean(cfg.extraAttack);
     if (extra) {
         boss.attacksPerRound += 1;
         boss.iterativeBonuses = [...boss.iterativeBonuses, boss.iterativeBonuses[boss.iterativeBonuses.length - 1] ?? boss.atkBonus];
@@ -1285,8 +1285,10 @@ export function chooseLocalAiAction(board, unitId) {
             }
         }
         const basicAvg = estimateFormulaStats(actor.damage).avg * (actor.attacksPerRound || 1);
-        const inReach = foes.find(f => board.mode !== 'tactical'
-            || (chebyshevDistance(actor, f) <= actor.range && hasLineOfSight(board.grid, actor, f)));
+        // Prefer the weakest foe the basic attack can actually hit (range, line of sight, Traditional rows).
+        const inReach = foes
+            .filter(f => previewAction(board, actor.id, { type: 'attack', targetId: f.id }).legal)
+            .sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp) || chebyshevDistance(actor, a) - chebyshevDistance(actor, b))[0];
         if (best && (!inReach || best.score >= basicAvg * 0.6)) return best.act;
         // 3. Basic attack on the nearest foe in reach.
         if (inReach) {
