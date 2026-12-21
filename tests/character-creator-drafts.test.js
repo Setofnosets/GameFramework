@@ -167,3 +167,31 @@ describe('spells in the character creator', () => {
         expect(pc.spellSlots).toEqual({});
     });
 });
+
+import { activateSillyTavernPersona } from '../src/host/st.js';
+
+describe('empty persona from an ST card', () => {
+    const runtime = () => ({
+        getConfig: () => ({ modules: {} }),
+        store: { recordUserEdit: () => {}, getState: () => ({}) },
+    });
+
+    it('creates and selects a same-name persona without locking it or wiping a description', async () => {
+        activateSillyTavernPersona.mockClear().mockResolvedValue({ ok: true });
+        await commitCharacterDraftToRuntime(runtime(), { name: 'Seraphine', sourceType: 'st_card', cantrips: [], spellSlots: {} }, { createCardPersona: true });
+        expect(activateSillyTavernPersona).toHaveBeenCalledWith('Seraphine', { preserveExistingDescription: true, lockToChat: false });
+    });
+
+    it('leaves the persona alone when the option is off', async () => {
+        activateSillyTavernPersona.mockClear().mockResolvedValue({ ok: true });
+        await commitCharacterDraftToRuntime(runtime(), { name: 'Seraphine', sourceType: 'st_card', cantrips: [], spellSlots: {} });
+        expect(activateSillyTavernPersona).not.toHaveBeenCalled();
+    });
+
+    it('Sync & Lock wins when both are ticked', async () => {
+        activateSillyTavernPersona.mockClear().mockResolvedValue({ ok: true });
+        await commitCharacterDraftToRuntime(runtime(), { name: 'Seraphine', cantrips: [], spellSlots: {} }, { createCardPersona: true, syncStPersona: true });
+        expect(activateSillyTavernPersona).toHaveBeenCalledTimes(1);
+        expect(activateSillyTavernPersona.mock.calls[0][1].lockToChat).toBe(true);
+    });
+});

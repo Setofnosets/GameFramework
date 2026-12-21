@@ -986,7 +986,8 @@ const normCantrips = (list) => (Array.isArray(list) ? list : []).map(c => spellE
 
 /**
  * Commits an edited character draft to rpgSheet (PC or Party), classSystem (class + race + companion),
- * economy (starting gear), optional Global Character Library, and optional ST Persona sync.
+ * economy (starting gear), optional Global Character Library, and optional ST Persona sync
+ * (or, for drafts built from an ST card, an empty same-name persona that gets selected).
  */
 export async function commitCharacterDraftToRuntime(runtime, draft, {
     target = 'pc',
@@ -994,6 +995,7 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
     seedEconomyGear = true,
     syncStPersona = false,
     preservePersonaDesc = false,
+    createCardPersona = false,
     saveToLibrary = false,
     overwriteLibraryId = '',
 } = {}) {
@@ -1185,6 +1187,13 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
         await activateSillyTavernPersona(draft.name, {
             preserveExistingDescription: Boolean(preservePersonaDesc || draft.fromStPersona),
             lockToChat: true,
+        }).catch(() => {});
+    } else if (createCardPersona && draft.name) {
+        // Built from an ST character card: give the player a persona of the same name and select it.
+        // Reuses a persona that already has that name and keeps its description; a new one starts empty.
+        await activateSillyTavernPersona(draft.name, {
+            preserveExistingDescription: true,
+            lockToChat: false,
         }).catch(() => {});
     }
 
