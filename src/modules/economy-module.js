@@ -40,6 +40,19 @@ export const economyModule = {
                 applied.push(`-${r.id}`);
             }
         }
+        if (Array.isArray(delta.consumeItems)) {
+            for (const c of delta.consumeItems) {
+                const n = Math.max(0, Math.floor(Number(c?.n) || 0));
+                const item = state.items.find(i => i.id === c?.id);
+                if (!item || !n) continue;
+                if (typeof item.charges === 'number') {
+                    item.charges = Math.max(0, item.charges - n);
+                } else {
+                    state = removeItem(state, item.id, n);
+                }
+                applied.push(`Used ${n}x ${item.name} in combat`);
+            }
+        }
         if (delta.equip) {
             const res = equipItem(state, delta.equip.id, delta.equip.equipped);
             state = res.state;

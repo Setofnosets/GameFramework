@@ -66,7 +66,7 @@ export function generateProceduralTerrain({
 export function getReachableCells(board, unit) {
     if (!board?.grid || !unit || unit.defeated) return [];
     const { width, height } = board.grid;
-    const maxMove = Math.max(0, Number(unit.move ?? 5));
+    const maxMove = Math.max(0, Number(unit.budget?.move ?? unit.move ?? 5));
     const occupied = new Set(
         (board.units || [])
             .filter(u => !u.defeated && u.id !== unit.id)

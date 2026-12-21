@@ -166,6 +166,7 @@ export function syncNativeTools(runtime) {
                     type: 'object',
                     properties: {
                         enemies: { type: 'array', items: { type: 'string' }, description: 'Enemy names' },
+                        ambush: { type: 'string', enum: ['none', 'party', 'enemy'], description: 'Who struck first by surprise: "party" if the player side ambushed the enemies, "enemy" if the enemies ambushed the party, otherwise "none".' },
                     },
                 },
                 action: async (args) => {
@@ -174,7 +175,7 @@ export function syncNativeTools(runtime) {
                     if (!gate.allowed) {
                         return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): concrete hostilities have not yet begun. Continue narrating the tension.`;
                     }
-                    runtime.startCombat({ mode: 'tactical', enemyNames: enemies });
+                    runtime.startCombat({ mode: 'tactical', enemyNames: enemies, ...(['party', 'enemy'].includes(args?.ambush) ? { ambush: args.ambush } : {}) });
                     return 'Tactical Combat Board opened. Wait for the player to complete combat.';
                 },
             });
@@ -187,6 +188,7 @@ export function syncNativeTools(runtime) {
                     type: 'object',
                     properties: {
                         enemies: { type: 'array', items: { type: 'string' }, description: 'Enemy names' },
+                        ambush: { type: 'string', enum: ['none', 'party', 'enemy'], description: 'Who struck first by surprise: "party" if the player side ambushed the enemies, "enemy" if the enemies ambushed the party, otherwise "none".' },
                     },
                 },
                 action: async (args) => {
@@ -195,7 +197,7 @@ export function syncNativeTools(runtime) {
                     if (!gate.allowed) {
                         return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): concrete hostilities have not yet begun. Continue narrating the tension.`;
                     }
-                    runtime.startCombat({ mode: 'traditional', enemyNames: enemies });
+                    runtime.startCombat({ mode: 'traditional', enemyNames: enemies, ...(['party', 'enemy'].includes(args?.ambush) ? { ambush: args.ambush } : {}) });
                     return 'Traditional Combat Board opened. Wait for the player to complete combat.';
                 },
             });

@@ -141,7 +141,8 @@ export function buildClassSystemContext({
         if (sealedRaces.length) dynLines.push(`Sealed Past Races: ${sealedRaces.join(', ')}`);
         if (classState.activeFormName) {
             const fCard = forms?.[classState.activeFormId];
-            dynLines.push(`Active Transformation Form: ${classState.activeFormName} (${fCard?.replaceSkills ? 'Full-Shift' : 'Additive Aspect'})`);
+            const lasts = fCard?.duration?.mode === 'combat' ? ', lasts only for combat' : fCard?.duration?.mode === 'rounds' ? `, lasts ${fCard.duration.rounds} rounds` : ', held at will';
+            dynLines.push(`Active Transformation Form: ${classState.activeFormName} (${fCard?.replaceSkills ? 'Full-Shift' : 'Additive Aspect'}${lasts})`);
         }
         if (evolutionsEnabled && classState.raceRoster?.evolutions?.length) {
             dynLines.push(`Known Evolutions: ${classState.raceRoster.evolutions.map(e => `${e.name} [${e.status}]`).join(', ')}`);

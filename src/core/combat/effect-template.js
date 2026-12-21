@@ -369,7 +369,7 @@ export function executeEffectTemplate(board, {
                     u._activeForm = {
                         id: form.id || 'form',
                         name: form.name || 'Transformed',
-                        roundsLeft: form.duration?.permanent ? null : Number(form.duration?.rounds ?? 3),
+                        roundsLeft: (form.duration?.mode === 'rounds' || (!form.duration?.mode && !form.duration?.permanent)) ? Number(form.duration?.rounds ?? 3) : null,
                     };
                     board.log.push(`${u.name} transformed into ${u._activeForm.name}!`);
                     events.push({ op: 'transform', unitId: u.id, formName: u._activeForm.name });
