@@ -185,7 +185,8 @@ export function normalizeTrackerSchema(raw = {}, { defaultOrigin = 'manual' } = 
     const id = String(raw.id || slugifyTracker(name));
     const kind = raw.kind === 'text' ? 'text' : 'fields';
     const scope = raw.scope === 'temporary' ? 'temporary' : 'permanent';
-    const origin = raw.origin === 'dynamic' ? 'dynamic' : defaultOrigin;
+    // A character's own trackers are the user's, so they never use up the Clerk's dynamic caps.
+    const origin = raw.origin === 'dynamic' ? 'dynamic' : (raw.owner ? 'manual' : defaultOrigin);
     const status = raw.status === 'archived' ? 'archived' : 'active';
     const fields = kind === 'fields'
         ? (Array.isArray(raw.fields) ? raw.fields.slice(0, 5).map((f, i) => normalizeTrackerField(f, i)) : [])
@@ -204,6 +205,8 @@ export function normalizeTrackerSchema(raw = {}, { defaultOrigin = 'manual' } = 
         cadence: raw.cadence || 'every',
         kind,
         fields,
+        // Set on trackers seeded for one character by the Character Creator.
+        ...(raw.owner ? { owner: String(raw.owner).trim().slice(0, 80), ownerRole: raw.ownerRole === 'party' ? 'party' : 'pc' } : {}),
     };
 }
 
@@ -232,7 +235,7 @@ export function resolveAllTrackers(state = {}, config = {}) {
     return [...byId.values()];
 }
 
-function coerceFieldValue(field, rawVal) {
+export function coerceFieldValue(field, rawVal) {
     if (field.type === 'meter') {
         return clampNumber(rawVal, field.min ?? 0, field.max ?? 100);
     }
@@ -323,7 +326,9 @@ export const customTrackersModule = {
                 }
                 const norm = normalizeTrackerSchema({ ...raw, origin: isUser ? (raw.origin || 'manual') : 'dynamic' }, { defaultOrigin: 'dynamic' });
                 const existingAll = resolveAllTrackers(state, cfg);
-                if (existingAll.some(t => t.id === norm.id && t.status === 'active')) {
+                // The Character Creator re-seeds a character's own trackers from the reviewed draft.
+                const overwrite = isUser && raw.overwrite === true;
+                if (!overwrite && existingAll.some(t => t.id === norm.id && t.status === 'active')) {
                     notes.push(`Tracker "${norm.name}" already active`);
                     continue;
                 }
@@ -339,6 +344,7 @@ export const customTrackersModule = {
                     continue;
                 }
 
+                if (overwrite) delete state.meta[norm.id];
                 state.dynamicTrackers[norm.id] = norm;
                 // Initialize values from raw.initialValues or field defaults
                 if (norm.kind === 'text') {
@@ -482,9 +488,10 @@ export const customTrackersModule = {
         for (const s of active) {
             const v = state?.values?.[s.id];
             const tag = s.scope === 'temporary' ? '[TEMP]' : '[PERM]';
+            const title = s.owner ? `${s.name} (${s.owner})` : s.name;
             if (s.kind === 'text') {
                 if (v === undefined || v === '') continue;
-                blocks.push(`${tag} [${s.name}]: ${v}`);
+                blocks.push(`${tag} [${title}]: ${v}`);
             } else {
                 const obj = (v && typeof v === 'object') ? v : {};
                 const parts = (s.fields || []).map(f => {
@@ -500,7 +507,7 @@ export const customTrackersModule = {
                 }).filter(Boolean);
                 if (!parts.length && !s.goal) continue;
                 const metaSuffix = s.goal ? ` (Goal: ${s.goal})` : '';
-                blocks.push(`${tag} [${s.name}]: ${parts.join(' | ')}${metaSuffix}`);
+                blocks.push(`${tag} [${title}]: ${parts.join(' | ')}${metaSuffix}`);
             }
         }
         if (!blocks.length) return null;
