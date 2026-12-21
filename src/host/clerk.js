@@ -15,7 +15,7 @@ import {
     invalidateChatCommitGuards,
 } from './pass-affinity.js';
 import { buildClerkMessages, parseClerkResponse } from '../modules/clerk-protocol.js';
-import { customTrackersModule, stampSpawnPolicy } from '../modules/custom-trackers.js';
+import { customTrackersModule, dropXpTrackerSpawns, stampSpawnPolicy } from '../modules/custom-trackers.js';
 import { isAutoPlayerCardOn } from '../modules/player-card.js';
 import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { npcAiSchema, npcCardLayout } from '../modules/npcs.js';
@@ -233,8 +233,9 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                     let delta = updates[mid];
                     let notes = [];
                     if (mid === 'customTrackers') {
-                        delta = stampSpawnPolicy(delta, config);
-                        notes = previewTrackerNotes(store, delta, config);
+                        const cleaned = dropXpTrackerSpawns(delta);
+                        delta = stampSpawnPolicy(cleaned.delta, config);
+                        notes = [...cleaned.notes, ...previewTrackerNotes(store, delta, config)];
                         trackerNotes.push(...notes);
                     }
                     const entry = store.recordEntry(msgIndex, {

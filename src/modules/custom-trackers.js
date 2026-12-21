@@ -256,6 +256,39 @@ export function coerceFieldValue(field, rawVal) {
     return String(rawVal ?? '');
 }
 
+const XP_NAME = /^(?:(?:total|current|character|player|hero|pc|party)\s+)?(?:xp|exp|experience(?:\s+points?)?)(?:\s+(?:points?|progress|tracker|total|to next(?: level)?))?$/i;
+const LEVEL_NAME = /^(?:(?:current|character|player|hero|pc|class|party)\s+)?level(?:\s*-?\s*up)?(?:\s+(?:progress|progression|tracker))?$/i;
+
+/** True for "XP", "Character Level", "Level & XP"... but not "Alarm Level" or "Threat Level". */
+export function isXpOrLevelName(name) {
+    const parts = String(name || '').replace(/_/g, ' ').split(/\s*(?:&|\/|\+|,|\band\b)\s*/i).map(s => s.trim()).filter(Boolean);
+    return parts.length > 0 && parts.every(p => XP_NAME.test(p) || LEVEL_NAME.test(p));
+}
+
+/**
+ * Removes XP / character-level trackers from a Clerk delta before it is recorded. Those belong to the
+ * RPG Sheet when it is on and are not wanted when it is off. Trackers the player makes are untouched.
+ */
+export function dropXpTrackerSpawns(delta) {
+    if (!Array.isArray(delta?.spawnTrackers)) return { delta, notes: [] };
+    const notes = [];
+    const label = (f) => f?.label || f?.name || f?.id;
+    const spawnTrackers = [];
+    for (const t of delta.spawnTrackers) {
+        const name = t?.name || t?.title;
+        const fields = Array.isArray(t?.fields) ? t.fields : [];
+        // A "Level" field alone can mean anything; next to an XP field it is the character's level.
+        const hasXp = fields.some(f => isXpOrLevelName(label(f)) && !LEVEL_NAME.test(String(label(f)).trim()));
+        const kept = hasXp ? fields.filter(f => !isXpOrLevelName(label(f))) : fields;
+        if (isXpOrLevelName(name) || (hasXp && !kept.length)) {
+            notes.push(`Skipped tracker "${name}" (XP and levels belong to the RPG Sheet)`);
+            continue;
+        }
+        spawnTrackers.push(hasXp ? { ...t, fields: kept } : t);
+    }
+    return { delta: { ...delta, spawnTrackers }, notes };
+}
+
 /**
  * Copies the dynamic-spawn policy (on/off and caps) into a Clerk delta at record time, so replaying
  * the journal later gives the same result even if the settings changed since.

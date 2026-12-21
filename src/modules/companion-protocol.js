@@ -7,6 +7,7 @@
 
 import { parseClerkResponse } from './clerk-protocol.js';
 import { isPlaceholderClassName } from '../core/class-system/engine.js';
+import { narrativeUnitView } from './player-card.js';
 
 const SNAPSHOT_BUDGET = 7000;
 const STORY_BUDGET = 6000;
@@ -21,12 +22,18 @@ const classLabel = (name) => {
     return isPlaceholderClassName(n) ? 'none (classless)' : n;
 };
 
-/** The player character as the Companion should see it: class from the class system when it runs. */
-function pcView(state) {
+/**
+ * The player character as the Companion should see it: class from the class system when it runs,
+ * and only the narrative card while the RPG Sheet module is off.
+ */
+function pcView(state, { config = null, sheetOn = true, classOn = true } = {}) {
     const pc = state.rpgSheet?.pc || null;
-    const cs = state.classSystem?.state || null;
+    const cs = classOn ? (state.classSystem?.state || null) : null;
     if (!pc && !cs) return null;
-    const view = {
+    const view = !sheetOn ? {
+        ...narrativeUnitView(config, pc),
+        ...(cs ? { className: classLabel(cs.activeClassName) } : {}),
+    } : {
         name: pc?.name,
         species: cs?.raceName || pc?.species,
         className: classLabel(cs ? cs.activeClassName : pc?.className),
@@ -70,29 +77,45 @@ function buildSnapshotText(sections, budget = SNAPSHOT_BUDGET) {
     return out.join('\n');
 }
 
-export function buildCompanionMessages({ question, state = {}, history = [], recentMessages = [], userName = '' }) {
+/** Companion action types and the module each one writes to. */
+const ACTION_MODULES = [
+    ['editWorld', ['world']],
+    ['addItem', ['economy']],
+    ['adjustCurrency', ['economy']],
+    ['adjustFaction', ['factions']],
+    ['createNpc', ['npcs']],
+    ['setClass', ['rpgSheet', 'classSystem']],
+];
+
+/** Pass `config` so modules that are switched off stay out of the snapshot (their state is still in the store). */
+export function buildCompanionMessages({ question, state = {}, history = [], recentMessages = [], userName = '', config = null }) {
+    const isOn = (id) => !config?.modules || Boolean(config.modules[id]);
+    const sheetOn = isOn('rpgSheet');
+    const classOn = isOn('classSystem');
+    const actionTypes = ACTION_MODULES.filter(([, mods]) => mods.some(isOn)).map(([type]) => type);
     const sys = [
         'You are the GameFramework Adventure Companion (an OOC GM assistant and state editor).',
         'Answer the user\'s question about continuity, rules, NPCs, quests, classes, or state concisely.',
+        ...(sheetOn ? [] : ['This campaign does not use the RPG system: there is no XP, level or character stats. Never report or suggest any.']),
         'Base your answer on the LIVE STATE SNAPSHOT and the RECENT STORY. When the story shows something the state has not recorded yet (for example the player chose a class that the sheet still shows as none), say so and offer an action that records it.',
         'If the user asks to modify game state, include deterministic actions in "actions".',
-        'Output ONLY valid JSON: { "reply": "helpful OOC answer", "actions": [{ "type": "editWorld|addItem|adjustCurrency|adjustFaction|createNpc|setClass", "label": "Short button label", "payload": {} }] }',
-        'setClass payload: { "className": "Class Name" } (sets the player\'s class).',
+        'Output ONLY valid JSON: { "reply": "helpful OOC answer", "actions": [{ "type": "' + actionTypes.join('|') + '", "label": "Short button label", "payload": {} }] }',
+        ...(actionTypes.includes('setClass') ? ['setClass payload: { "className": "Class Name" } (sets the player\'s class).'] : []),
     ].join('\n');
 
-    const quests = (state.rpgSheet?.quests || [])
+    const quests = (sheetOn ? (state.rpgSheet?.quests || []) : [])
         .filter(q => q && q.status !== 'completed' && q.status !== 'failed')
         .slice(0, 8)
         .map(q => ({ title: q.title, giver: q.giver, objectives: q.objectives }));
 
     const snapshotText = buildSnapshotText([
-        ['player', pcView(state)],
+        ['player', pcView(state, { config, sheetOn, classOn })],
         ['quests', quests],
-        ['currency', state.economy?.currency],
-        ['activeSite', state.maps?.activeSiteId ? state.maps.sites?.[state.maps.activeSiteId]?.name : null],
-        ['npcs', Object.values(state.npcs?.records || {}).slice(0, 25).map(n => ({ name: n.name, role: n.role, agenda: n.agenda }))],
-        ['factions', Object.values(state.factions?.factions || {}).slice(0, 10).map(f => ({ name: f.name, reputation: f.reputation, goals: f.goals }))],
-        ['world', state.world],
+        ['currency', isOn('economy') ? state.economy?.currency : null],
+        ['activeSite', isOn('dungeonMaps') && state.maps?.activeSiteId ? state.maps.sites?.[state.maps.activeSiteId]?.name : null],
+        ['npcs', Object.values((isOn('npcs') && state.npcs?.records) || {}).slice(0, 25).map(n => ({ name: n.name, role: n.role, agenda: n.agenda }))],
+        ['factions', Object.values((isOn('factions') && state.factions?.factions) || {}).slice(0, 10).map(f => ({ name: f.name, reputation: f.reputation, goals: f.goals }))],
+        ['world', isOn('world') ? state.world : null],
     ]);
 
     const msgs = [

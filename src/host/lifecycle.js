@@ -34,6 +34,7 @@ import { buildCompilerGrounding } from './class-grounding.js';
 import { shouldAutoTriggerClerk } from '../modules/clerk-protocol.js';
 import { createStateStore } from '../core/store/store.js';
 import { composePromptZones } from '../core/prompt/composer.js';
+import { isXpFreeStory, stripXpFromChat } from '../core/prompt/no-xp.js';
 import { stripOldCyoaFromChat } from '../core/prompt/cyoa.js';
 
 import { worldModule } from '../modules/world.js';
@@ -829,7 +830,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     function finishCombat(outcomeOverride = null) {
         if (!activeCombat) return null;
         const outcome = finalizeEncounter(activeCombat, outcomeOverride);
-        store.recordUserEdit('rpgSheet', { delta: { combatWriteback: outcome }, summary: `Combat ${outcome.outcome}` });
+        // Decided when recorded, so replaying the journal after a preset change gives the same result.
+        const writeback = getConfig().modules?.rpgSheet ? outcome : { ...outcome, skipAdvancement: true };
+        store.recordUserEdit('rpgSheet', { delta: { combatWriteback: writeback }, summary: `Combat ${outcome.outcome}` });
         const consumed = (outcome.unitsFinal || []).flatMap(u => u.itemsUsed || []).filter(it => it.used > 0);
         if (consumed.length && store.getState('economy')) {
             store.recordUserEdit('economy', {
@@ -1075,6 +1078,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                     chat[i] = cleaned[i];
                 }
             }
+        }
+
+        // 4. Drop XP / level from old status footers in the outgoing copy, so the narrator stops repeating them
+        if (Array.isArray(chat) && isXpFreeStory(config, store.getAllState())) {
+            stripXpFromChat(chat).forEach((m, i) => { if (m !== chat[i]) chat[i] = m; });
         }
     }
 

@@ -83,6 +83,8 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
     let searchFilter = '';
     let sortWithAi = true; // As-Is from an ST card / persona: let the AI sort the text into the sheet
     let busy = false;
+    // Levels mean nothing on a narrative card, but combat boards still scale with them.
+    const usesLevels = Boolean(cfg.modules?.rpgSheet || cfg.modules?.combat);
     let wantTrackers = Boolean(cfg.modules?.customTrackers);
 
     listSillyTavernPersonas().then(list => {
@@ -367,7 +369,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label>Name<br/><input type="text" class="gf-input gf-cc-name" placeholder="Optional name..." style="width:100%;" /></label>
                     <label>Species / Race<br/><input type="text" class="gf-input gf-cc-species" placeholder="e.g. High Elf, Human..." style="width:100%;" /></label>
                     <label>Class / Archetype<br/><input type="text" class="gf-input gf-cc-archetype" placeholder="Leave blank to fit the character (or type e.g. Paladin, Fixer)" style="width:100%;" /></label>
-                    <label>Level<br/><input type="number" class="gf-input gf-cc-level" min="1" max="20" value="1" style="width:100%;" /></label>
+                    ${usesLevels ? '<label>Level<br/><input type="number" class="gf-input gf-cc-level" min="1" max="20" value="1" style="width:100%;" /></label>' : ''}
                     <label>Gear Tier<br/>
                         <select class="gf-input gf-cc-gear" style="width:100%;">
                             <option value="starter">Starter</option>
@@ -420,7 +422,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     <label>Name<input id="gf-cc-prev-name" class="gf-input" value="${esc(draft.name || '')}" /></label>
                     <label>Species / Race<input id="gf-cc-prev-species" class="gf-input" value="${esc(draft.species || '')}" /></label>
                     <label>Class<input id="gf-cc-prev-class" class="gf-input" value="${esc(draft.className || '')}" /></label>
-                    <label>Level<input id="gf-cc-prev-level" type="number" min="1" max="20" class="gf-input" value="${draft.level || 1}" /></label>
+                    ${usesLevels ? `<label>Level<input id="gf-cc-prev-level" type="number" min="1" max="20" class="gf-input" value="${draft.level || 1}" /></label>` : ''}
                     <label>Gender<input id="gf-cc-prev-gender" class="gf-input" value="${esc(draft.gender || '')}" /></label>
                     <label>Age<input id="gf-cc-prev-age" class="gf-input" value="${esc(draft.age || '')}" /></label>
                     <label style="grid-column:span 2;">Appearance<textarea id="gf-cc-prev-app" class="gf-input" rows="2">${esc(draft.appearance || '')}</textarea></label>
@@ -510,7 +512,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 worldContext: gatherStoryContext(runtime, { detailed: true, recentCount: 12, maxChars: 9000 }),
             });
             draft = pc;
-            statusMsg = `Generated ${pc.name} (${pc.className}, Lv.${pc.level}) [${pc.source}]`;
+            statusMsg = `Generated ${pc.name} (${pc.className}${usesLevels ? `, Lv.${pc.level}` : ''}) [${pc.source}]`;
         }));
         body.querySelector('.gf-cc-quick')?.addEventListener('click', () => {
             const genre = body.querySelector('.gf-cc-genre')?.value || 'fantasy';

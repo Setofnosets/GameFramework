@@ -10,6 +10,7 @@
 
 import { applyContextBudget, estimateTokens } from './budgeter.js';
 import { buildCyoaDirective } from './cyoa.js';
+import { isXpFreeStory, NO_XP_RULE } from './no-xp.js';
 import { knownNameList } from '../entities/names.js';
 import { buildDiceDirectives, generateRngQueue } from '../dice/dice.js';
 import { getRuleset } from '../rulesets/rulesets.js';
@@ -62,6 +63,11 @@ export function composePromptZones({
             '</GameFramework_Rules>',
         ].join('\n');
         staticParts.push({ id: 'core_rules', label: 'Core Continuity Rule', text: continuityRule });
+    }
+
+    // Only when nothing uses levels, so RPG, scripted and MVU games keep theirs.
+    if (isXpFreeStory(config, state)) {
+        staticParts.push({ id: 'no_xp', label: 'No XP or Levels', text: `<Story_Rules>${NO_XP_RULE}</Story_Rules>` });
     }
 
     if (enabled.writingCraft && config.writingCraft?.enabled && modules.writingCraft?.projectStatic) {

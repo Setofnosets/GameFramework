@@ -9,6 +9,7 @@ import { extractJsonObject } from '../prompt/json-extract.js';
 import { chebyshevDistance, hasLineOfSight } from '../combat/aoe.js';
 import { whoIs, nameWords } from '../entities/names.js';
 import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
+import { narrativeUnitView } from '../../modules/player-card.js';
 
 export const BUILT_IN_DECISIONS = {
     branchResolution: {
@@ -1538,13 +1539,21 @@ export function resolveNarrativeBranchDecision({
     };
 }
 
-export function resolveBranchActorSummary({ who = 'PC', state = {}, userName = '' } = {}) {
+/** Pass `config` so the hidden sheet's level, class and stats stay out while the RPG Sheet module is off. */
+export function resolveBranchActorSummary({ who = 'PC', state = {}, userName = '', config = null } = {}) {
     const rpg = state?.rpgSheet;
     const world = state?.world;
     const npcs = state?.npcs;
     const bonds = state?.bonds;
 
-    const summarizeUnit = (u, role, extra = {}) => ({
+    const sheetOn = !config?.modules || Boolean(config.modules.rpgSheet);
+
+    const summarizeUnit = (u, role, extra = {}) => (!sheetOn ? {
+        role,
+        ...narrativeUnitView(config, u),
+        name: role === 'PC' && userName && (!u.name || u.name === 'Hero') ? userName : (u.name || who),
+        ...extra,
+    } : {
         role,
         name: u.name || who,
         level: u.level || 1,
