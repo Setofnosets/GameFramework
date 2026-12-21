@@ -1,12 +1,47 @@
 /**
  * Non-Destructive Lorebook Agent Protocol:
- * - Indexes BOTH campaign books AND read-only External Character-Card Lorebooks.
- * - Never mutates external card entries: routes dynamic chronicle updates to a separate overlay book.
- * - Enforces activation budget (pinned > agent > keyword).
+ * - Preserves 100% backwards-compatible legacy exports.
+ * - Re-exports the v2 core engine (Proposals A, B, C) from src/core/lorebook/.
  * Pure JS — zero DOM/SillyTavern dependencies.
  */
 
 import { parseClerkResponse } from './clerk-protocol.js';
+
+export {
+    DEFAULT_LOREBOOK_CONFIG,
+    SELECTIVE_LOGIC,
+    hashEntryContent,
+    indexLoreEntriesV2,
+    mergeLorebookConfig,
+    findMatchingKeys,
+    matchEntryKeywords,
+    extractStateQueryChannels,
+} from '../core/lorebook/schema.js';
+
+export {
+    tokenizeLoreText,
+    buildLoreSearchIndex,
+    queryLoreIndex,
+    isScoreDistributionAmbiguous,
+} from '../core/lorebook/bm25-graph.js';
+
+export {
+    computeLoreSceneSignature,
+    updateWorkingMemory,
+    budgetLoreEntries,
+    projectLoreZones,
+} from '../core/lorebook/working-memory.js';
+
+export {
+    summarizeEntryCard,
+    buildLoreTaxonomy,
+    buildTaxonomySummaryMessages,
+    parseTaxonomySummaryResponse,
+    buildFolderRoutingQuestions,
+    applyFolderRoutingAnswers,
+    scoreFoldersLocally,
+    collectFolderCandidates,
+} from '../core/lorebook/taxonomy.js';
 
 export function indexLoreEntries(rawEntries = [], bookName = 'External', readOnly = true) {
     const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});

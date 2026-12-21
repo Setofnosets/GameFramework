@@ -176,6 +176,7 @@ describe('Pre-Turn Batched Decisions (Lorebook, NPC Casting, CYOA, Combat Nudge)
     it('batches lorebook, NPC casting, CYOA slots, and combat nudge into one request and applies results', async () => {
         const cfg = createDefaultConfig('full_rpg');
         cfg.decisions.enabled = true;
+        cfg.lorebook.strategy = 'legacy'; // test legacy per-entry lore__i batching path
         cfg.npcs.injectionLimit = 2;
         cfg.cyoa.targetCount = 3;
         cfg.cyoa.slots = [

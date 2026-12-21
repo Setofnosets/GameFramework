@@ -39,6 +39,7 @@ export function composePromptZones({
     userName = '{{user}}',
     tokenizer = null,
     activeLoreEntries = [],
+    lorePromptZones = null,
     combatBoardActive = false,
     pendingCombatOutcome = null,
     activeScripts = [],
@@ -118,6 +119,19 @@ export function composePromptZones({
             label: 'MVU Coexistence Shim',
             text: '<MVU_Coexistence>Preserve external MVU <gametxt> and <UpdateVariable> response structure when required by this card.</MVU_Coexistence>',
         });
+    }
+
+    if (enabled.lorebookAgent && lorePromptZones?.staticText && config?.lorebook?.anchorPlacement !== 'dynamic') {
+        const anchorPart = {
+            id: 'lorebook_anchors',
+            label: 'Active Lorebook (Scene Anchors)',
+            text: lorePromptZones.staticText,
+        };
+        if (config?.lorebook?.anchorPlacement === 'static_head') {
+            staticParts.unshift(anchorPart);
+        } else {
+            staticParts.push(anchorPart);
+        }
     }
 
     for (const part of staticParts) {
@@ -260,9 +274,20 @@ export function composePromptZones({
         const p = modules.worldProgression.projectForPrompt(state.worldProgression, projCtx);
         if (p?.fullText) dynamicCandidates.push({ id: 'worldProgression', label: 'World Progression', priority: 6, ...p });
     }
-    if (enabled.lorebookAgent && activeLoreEntries?.length) {
-        const p = projectLoreForPrompt(activeLoreEntries);
-        if (p?.fullText) dynamicCandidates.push({ id: 'lorebookAgent', label: 'Active Lorebook', priority: 7, ...p });
+    if (enabled.lorebookAgent) {
+        if (lorePromptZones?.dynamicFullText) {
+            dynamicCandidates.push({
+                id: 'lorebookAgent',
+                label: 'Active Lorebook',
+                priority: 7,
+                fullText: lorePromptZones.dynamicFullText,
+                compactText: lorePromptZones.dynamicCompactText,
+                minimalText: lorePromptZones.dynamicMinimalText,
+            });
+        } else if (!lorePromptZones && activeLoreEntries?.length) {
+            const p = projectLoreForPrompt(activeLoreEntries);
+            if (p?.fullText) dynamicCandidates.push({ id: 'lorebookAgent', label: 'Active Lorebook', priority: 7, ...p });
+        }
     }
     if (enabled.dungeonMaps && modules.maps?.projectForPrompt && state.maps) {
         const p = modules.maps.projectForPrompt(state.maps);

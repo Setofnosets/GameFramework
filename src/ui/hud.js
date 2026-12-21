@@ -895,20 +895,42 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
 
         if (moduleId === 'lorebookAgent') {
             const active = runtime.lorebook.getActiveEntries();
+            const stubs = runtime.lorebook.getActiveStubs?.() || [];
             const all = runtime.lorebook.getAllEntries();
             const pinned = new Set(runtime.lorebook.getPinnedIds());
+            const stats = runtime.lorebook.getLastTurnStats?.() || null;
+            const totalTok = (stats?.staticTokens || 0) + (stats?.dynamicTokens || 0);
+            const maxTok = stats?.maxLoreTokens || cfg.lorebook?.maxLoreTokens || 1800;
+            const tierBadge = (e) => {
+                if (e.tier === 'anchor') return e.anchorKind === 'pinned' ? 'Anchor · Pinned' : (e.anchorKind === 'constant' ? 'Anchor · Const' : 'Anchor');
+                if (e.source === 'tool') return 'Tool';
+                if (e.source === 'decision') return 'Sticky · Dec';
+                if (e.tier === 'working') return `Sticky${Number.isFinite(e.ttl) ? ` (${e.ttl}t)` : ''}`;
+                return esc(e.activationSource || 'Active');
+            };
             container.innerHTML = `
                 <div class="gf-chips">
                     <button type="button" class="gf-btn-xs gf-lore-scan"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Scan Lorebooks (${all.length} indexed)</button>
+                    <span class="gf-badge">${totalTok} / ${maxTok} tok</span>
+                    ${stats?.dedupedNativeCount ? `<span class="gf-badge">ST-Deduped: ${stats.dedupedNativeCount}</span>` : ''}
                 </div>
                 <div class="gf-section-label">Active Entries (${active.length})</div>
                 ${active.length ? active.map(e => `
                     <div class="gf-card">
-                        <div class="gf-card-title">${esc(e.title)} <span class="gf-badge">${e.readOnly ? 'Card RO' : 'Overlay'} · ${esc(e.activationSource)}</span></div>
+                        <div class="gf-card-title">${esc(e.title)} <span class="gf-badge">${e.readOnly ? 'Card RO' : 'Overlay'} · ${tierBadge(e)}</span></div>
                         <div class="gf-muted-sm">${esc(e.content.slice(0, 140))}</div>
                         <button type="button" class="gf-btn-xs gf-lore-pin" data-id="${esc(e.id)}">${pinned.has(e.id) ? 'Unpin' : 'Pin'}</button>
                     </div>
                 `).join('') : '<div class="gf-empty">No active lorebook entries.</div>'}
+                ${stubs.length ? `
+                    <div class="gf-section-label">Peripheral Index Stubs (${stubs.length})</div>
+                    ${stubs.map(s => `
+                        <div class="gf-card">
+                            <div class="gf-card-title">${esc(s.title)} <span class="gf-badge">Stub</span></div>
+                            <div class="gf-muted-sm">${esc(String(s.content || '').slice(0, 90))}</div>
+                        </div>
+                    `).join('')}
+                ` : ''}
             `;
             container.querySelector('.gf-lore-scan')?.addEventListener('click', () => {
                 runtime.lorebook.refreshIndex().then(() => runtime.refreshAllUi());

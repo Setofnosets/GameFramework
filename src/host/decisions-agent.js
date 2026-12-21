@@ -18,6 +18,8 @@ import {
     parseFallbackDecisionResponse,
     buildPreTurnDecisionQuestions,
     applyPreTurnDecisionAnswers,
+    buildLoreAmbiguityRerankQuestions,
+    applyLoreAmbiguityRerankAnswers,
     buildPostTurnDecisionQuestions,
     applyPostTurnDecisionAnswers,
     buildNarrativeBranchQuestion,
@@ -206,6 +208,8 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         userText = '',
         activeScripts = [],
         loreEntries = [],
+        loreFolders = [],
+        loreCandidateOverride = null,
         pinnedLoreIds = [],
         keywordLoreIds = [],
         combatBoardActive = false,
@@ -225,6 +229,8 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             config: cfg,
             state: store.getAllState(),
             loreEntries,
+            loreFolders,
+            loreCandidateOverride,
             pinnedLoreIds,
             keywordLoreIds,
             npcCandidates,
@@ -270,12 +276,56 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
                 transport: res.transport,
                 latencyMs: res.latencyMs,
                 activatedLoreCount: applied.activatedLoreIds.length,
+                expandedTermsCount: (applied.expandedLoreEntities?.length || 0) + (applied.expandedLoreConcepts?.length || 0),
+                openedFolderCount: applied.openedLoreFolderIds?.length || 0,
                 castNpcCount: applied.selectedCastNpcKeys.length,
                 cyoaCount: applied.selectedCyoaSlots?.length ?? null,
                 combatNudge: Boolean(applied.combatPreTurnNudge),
             },
         };
 
+        return { ok: true, ...applied, transport: res.transport, latencyMs: res.latencyMs };
+    }
+
+    async function runLoreAmbiguityRerank({
+        candidates = [],
+        recentText = '',
+        userText = '',
+        signal = null,
+    } = {}) {
+        const cfg = getConfig();
+        const dCfg = mergeDecisionsConfig(cfg.decisions);
+        if (!cfg.enabled || !dCfg.enabled || cfg.lorebook?.ambiguityRerankEnabled === false) {
+            return { ok: true, skipped: true, selectedIds: [], scores: {}, ranked: [] };
+        }
+
+        const built = buildLoreAmbiguityRerankQuestions({
+            candidates,
+            state: store.getAllState(),
+            recentText,
+            userText,
+            config: cfg,
+        });
+        if (!Object.keys(built.questions).length) {
+            return { ok: true, skipped: true, selectedIds: [], scores: {}, ranked: [] };
+        }
+
+        const res = await runDecisionsRequest({
+            job: 'decisions_lore_rerank',
+            state: built.state,
+            questions: built.questions,
+            sessionId: getContext()?.chatId || '',
+            signal,
+        });
+        if (!res.ok) {
+            return { ok: false, error: res.error, transport: res.transport, selectedIds: [], scores: {}, ranked: [] };
+        }
+
+        const applied = applyLoreAmbiguityRerankAnswers({
+            answers: res.answers,
+            meta: built.meta,
+            threshold: dCfg.tasks?.lorebookActivation?.threshold ?? cfg.lorebook?.activateThreshold ?? 0.6,
+        });
         return { ok: true, ...applied, transport: res.transport, latencyMs: res.latencyMs };
     }
 
@@ -551,6 +601,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
     return {
         runDecisionsRequest,
         runPreTurnPass,
+        runLoreAmbiguityRerank,
         runPostTurnPass,
         resolveNarrativeBranch,
         verifyCombatToolCall,

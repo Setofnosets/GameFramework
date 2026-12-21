@@ -1,8 +1,10 @@
 /**
- * Non-Destructive Lorebook Agent Host Controller:
- * - Reads attached Character Card Lorebook in READ-ONLY mode (never mutates card author's entries).
- * - Writes dynamic chronicle notes strictly to a separate campaign overlay book (`GF_<prefix>_Chronicle`).
- * - Tracks pinned, keyword-matched, and agent-curated active entry IDs per chat.
+ * Non-Destructive Lorebook Agent Host Controller (v2 Unified Pipeline):
+ * - Unified book loading: resolveActiveLorebookNames() + embedded character_book + managedBooks + campaign overlay books.
+ * - Never mutates external card entries: writes dynamic chronicle notes strictly to `GF_<prefix>_Chronicle`.
+ * - Integrates Proposals A (BM25 + 1-Hop Graph), B (Hierarchical Taxonomy), C (Working Memory + Hysteresis + Budgeting + Two-Zone Projection),
+ *   D (Narrator On-Demand Tools SearchLorebook/ReadLoreEntry), and E (Decisions Expansion + Ambiguity Rerank).
+ * - Persists Working Memory and AI Summary Cache in `chatMetadata.gf_lore_state`.
  */
 
 import {
@@ -13,11 +15,37 @@ import {
     createWorldInfoEntry,
     sendLlmRequest,
     saveMetadataDebounced,
+    world_names,
+    worldInfoModule,
+    chat_metadata,
 } from './st.js';
 import { createChatCommitGuard, chatCommitResult } from './pass-affinity.js';
+import { resolveActiveLorebookNames, indexEmbeddedCharacterBook } from './class-compiler.js';
 import {
-    indexLoreEntries,
-    scanKeywordMatches,
+    indexLoreEntriesV2,
+    mergeLorebookConfig,
+    matchEntryKeywords,
+    extractStateQueryChannels,
+} from '../core/lorebook/schema.js';
+import {
+    buildLoreSearchIndex,
+    queryLoreIndex,
+    isScoreDistributionAmbiguous,
+    tokenizeLoreText,
+} from '../core/lorebook/bm25-graph.js';
+import {
+    computeLoreSceneSignature,
+    updateWorkingMemory,
+    budgetLoreEntries,
+    projectLoreZones,
+} from '../core/lorebook/working-memory.js';
+import {
+    buildLoreTaxonomy,
+    scoreFoldersLocally,
+    collectFolderCandidates,
+    summarizeEntryCard,
+} from '../core/lorebook/taxonomy.js';
+import {
     selectActiveLoreEntries,
     buildLorebookAgentMessages,
     parseLorebookCommit,
@@ -25,8 +53,50 @@ import {
 
 export const LOREBOOK_CATEGORIES = ['NPCs', 'Locations', 'Factions', 'Quests', 'Lore'];
 
+function safeOpt(fn, fallback = undefined) {
+    try {
+        const v = fn();
+        return v === undefined ? fallback : v;
+    } catch {
+        return fallback;
+    }
+}
+
+function normalizeEmbeddedV2Entries(character) {
+    const book = character?.data?.character_book;
+    if (!book?.entries) return [];
+    const bookName = book.name || `${character.name || 'Character'} (embedded)`;
+    const rawList = (Array.isArray(book.entries) ? book.entries : Object.values(book.entries))
+        .filter(e => e && typeof e === 'object')
+        .map((e, idx) => ({
+            ...e,
+            uid: e.uid ?? e.id ?? idx,
+            key: Array.isArray(e.keys) ? e.keys : (Array.isArray(e.key) ? e.key : []),
+            keysecondary: Array.isArray(e.secondary_keys) ? e.secondary_keys : (Array.isArray(e.keysecondary) ? e.keysecondary : []),
+            comment: e.comment || e.name || '',
+            content: e.content || '',
+            disable: e.enabled === false || Boolean(e.disable),
+            constant: Boolean(e.constant),
+            order: e.insertion_order ?? e.order ?? 100,
+        }));
+    const indexed = indexLoreEntriesV2(rawList, bookName, true, { includeDisabled: false });
+    if (indexed.length) return indexed;
+    // Fallback to class-compiler helper if unusual shape
+    const legacy = indexEmbeddedCharacterBook(character);
+    return indexLoreEntriesV2(legacy, bookName, true);
+}
+
 export function createLorebookAgentController({ getConfig, onUpdated }) {
     let cachedEntries = [];
+    let searchIndex = null;
+    let taxonomy = null;
+    let nativeActiveIds = [];
+    let lastScored = [];
+    let lastAmbiguous = false;
+    let lastBudgeted = null;
+    let lastPromptZones = null;
+    let pendingToolPulledIds = [];
+    let lastTurnStats = null;
 
     function getLoreMeta() {
         const meta = getContext()?.chatMetadata;
@@ -37,17 +107,30 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
                 agentIds: [],
                 decisionIds: [],
                 keywordIds: [],
+                toolPulledIds: [],
+                nativeActiveIds: [],
                 externalBook: '',
                 rollbackHistory: {},
+                workingMemory: {},
+                aiSummaryCache: {},
+                lastTurnStats: null,
             };
         }
-        if (!Array.isArray(meta.gf_lore_state.decisionIds)) {
-            meta.gf_lore_state.decisionIds = [];
-        }
-        if (!meta.gf_lore_state.rollbackHistory) {
-            meta.gf_lore_state.rollbackHistory = {};
-        }
-        return meta.gf_lore_state;
+        const lm = meta.gf_lore_state;
+        if (!Array.isArray(lm.pinnedIds)) lm.pinnedIds = [];
+        if (!Array.isArray(lm.agentIds)) lm.agentIds = [];
+        if (!Array.isArray(lm.decisionIds)) lm.decisionIds = [];
+        if (!Array.isArray(lm.keywordIds)) lm.keywordIds = [];
+        if (!Array.isArray(lm.toolPulledIds)) lm.toolPulledIds = [];
+        if (!Array.isArray(lm.nativeActiveIds)) lm.nativeActiveIds = [];
+        if (!lm.rollbackHistory) lm.rollbackHistory = {};
+        if (!lm.workingMemory || typeof lm.workingMemory !== 'object') lm.workingMemory = {};
+        if (!lm.aiSummaryCache || typeof lm.aiSummaryCache !== 'object') lm.aiSummaryCache = {};
+        return lm;
+    }
+
+    function getLoreCfg() {
+        return mergeLorebookConfig(getConfig()?.lorebook);
     }
 
     function getCampaignPrefix() {
@@ -78,6 +161,32 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         ];
     }
 
+    function resetCache() {
+        cachedEntries = [];
+        searchIndex = null;
+        taxonomy = null;
+        nativeActiveIds = [];
+        lastScored = [];
+        lastAmbiguous = false;
+        lastBudgeted = null;
+        lastPromptZones = null;
+        pendingToolPulledIds = [];
+        lastTurnStats = null;
+    }
+
+    function ensureTaxonomy(force = false) {
+        if (!cachedEntries.length) return null;
+        if (!taxonomy || force) {
+            const lm = getLoreMeta();
+            taxonomy = buildLoreTaxonomy(cachedEntries, {
+                maxFolders: 20,
+                minFolderSize: 5,
+                aiSummaryCache: lm?.aiSummaryCache || {},
+            });
+        }
+        return taxonomy;
+    }
+
     async function ensureBook(bookName) {
         if (typeof loadWorldInfo !== 'function') return null;
         let data = await loadWorldInfo(bookName).catch(() => null);
@@ -90,56 +199,503 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
 
     async function refreshIndex() {
         const ctx = getContext();
-        const char = ctx?.characters?.[ctx?.characterId];
-        const extBookName = char?.data?.extensions?.world || '';
-        const all = [];
+        const character = ctx?.characters?.[ctx?.characterId] || null;
+        const loreCfg = getLoreCfg();
+        const campaignBookNames = new Set(getAllCampaignBookNames());
+        const managedBookNames = new Set(loreCfg.managedBooks || []);
 
-        if (extBookName && typeof loadWorldInfo === 'function') {
-            try {
-                const data = await loadWorldInfo(extBookName);
-                if (data?.entries) {
-                    all.push(...indexLoreEntries(data.entries, extBookName, true));
-                }
-            } catch { /* ignore missing external book */ }
-        }
+        const wi = safeOpt(() => worldInfoModule, {}) || {};
+        const metaKey = safeOpt(() => wi.METADATA_KEY, 'world_info') || 'world_info';
+        const chatMeta = ctx?.chatMetadata || safeOpt(() => chat_metadata, {}) || {};
+        const activeBookNames = resolveActiveLorebookNames({
+            character,
+            charLore: safeOpt(() => wi.world_info?.charLore, []) || [],
+            chatBook: chatMeta?.[metaKey] || '',
+            globalBooks: safeOpt(() => wi.selected_world_info, []) || [],
+            available: Array.isArray(world_names) ? world_names : [],
+        });
+
+        const all = [];
+        const seenIds = new Set();
+        const loadedBooks = new Set();
+        const pushEntries = (entries) => {
+            for (const e of entries) {
+                if (!e || !e.id || seenIds.has(e.id)) continue;
+                seenIds.add(e.id);
+                all.push(e);
+            }
+        };
 
         if (typeof loadWorldInfo === 'function') {
-            for (const bookName of getAllCampaignBookNames()) {
+            // 1. Active ST books (read-only)
+            for (const bookName of activeBookNames) {
+                if (loadedBooks.has(bookName)) continue;
+                loadedBooks.add(bookName);
+                const isCampaignOrManaged = campaignBookNames.has(bookName) || managedBookNames.has(bookName);
+                try {
+                    const data = await loadWorldInfo(bookName);
+                    if (data?.entries) {
+                        pushEntries(indexLoreEntriesV2(data.entries, bookName, !isCampaignOrManaged, {
+                            includeDisabled: isCampaignOrManaged && loreCfg.includeDisabledInManaged,
+                        }));
+                    }
+                } catch { /* ignore missing book */ }
+            }
+
+            // 2. Managed books (explicitly configured)
+            for (const bookName of managedBookNames) {
+                if (loadedBooks.has(bookName)) continue;
+                loadedBooks.add(bookName);
+                try {
+                    const data = await loadWorldInfo(bookName);
+                    if (data?.entries) {
+                        pushEntries(indexLoreEntriesV2(data.entries, bookName, false, {
+                            includeDisabled: loreCfg.includeDisabledInManaged,
+                        }));
+                    }
+                } catch { /* ignore missing book */ }
+            }
+
+            // 3. Campaign overlay books
+            for (const bookName of campaignBookNames) {
+                if (loadedBooks.has(bookName)) continue;
+                loadedBooks.add(bookName);
                 try {
                     const book = await loadWorldInfo(bookName);
                     if (book?.entries) {
-                        all.push(...indexLoreEntries(book.entries, bookName, false));
+                        pushEntries(indexLoreEntriesV2(book.entries, bookName, false, {
+                            includeDisabled: loreCfg.includeDisabledInManaged,
+                        }));
                     }
                 } catch { /* book not created yet */ }
             }
         }
 
+        // 4. Embedded character card lorebook (V2 character_book)
+        if (character) {
+            pushEntries(normalizeEmbeddedV2Entries(character));
+        }
+
         cachedEntries = all;
+        searchIndex = all.length ? buildLoreSearchIndex(all) : null;
+        taxonomy = (all.length && loreCfg.taxonomyEnabled) ? buildLoreTaxonomy(all, {
+            maxFolders: 20,
+            minFolderSize: 5,
+            aiSummaryCache: getLoreMeta()?.aiSummaryCache || {},
+        }) : null;
+
         const lm = getLoreMeta();
-        if (lm) lm.externalBook = extBookName;
+        if (lm) {
+            lm.externalBook = character?.data?.extensions?.world || activeBookNames[0] || '';
+        }
         return all;
     }
 
+    async function ensureIndexed() {
+        if (!cachedEntries.length) {
+            await refreshIndex();
+        }
+        return cachedEntries;
+    }
+
+    /**
+     * Records entries activated natively by SillyTavern's World Info scanner (`WORLD_INFO_ACTIVATED`).
+     * Supports raw ST entry arrays (`{ world, uid, comment, key }`) or string entry IDs.
+     */
+    function recordNativeWorldInfoActivated(rawEntries = []) {
+        const list = Array.isArray(rawEntries) ? rawEntries : [];
+        const ids = new Set();
+        const byUidTitle = new Map();
+        for (const e of cachedEntries) {
+            byUidTitle.set(`${String(e.uid)}::${e.title.toLowerCase()}`, e.id);
+        }
+
+        for (const item of list) {
+            if (typeof item === 'string') {
+                if (item.trim()) ids.add(item.trim());
+                continue;
+            }
+            if (!item || typeof item !== 'object') continue;
+            if (item.id && cachedEntries.some(e => e.id === item.id)) {
+                ids.add(item.id);
+                continue;
+            }
+            const worldName = String(item.world || item.bookName || '').trim();
+            const uid = item.uid ?? item.id;
+            if (worldName && uid !== undefined) {
+                const candidate = `${worldName}::${uid}`;
+                if (searchIndex?.entriesById?.has(candidate) || cachedEntries.some(e => e.id === candidate)) {
+                    ids.add(candidate);
+                    continue;
+                }
+            }
+            const title = String(item.comment || item.title || '').trim().toLowerCase();
+            if (uid !== undefined && title) {
+                const match = byUidTitle.get(`${String(uid)}::${title}`);
+                if (match) {
+                    ids.add(match);
+                    continue;
+                }
+            }
+            // Match solely by uid when unambiguous across indexed external books
+            if (uid !== undefined) {
+                const matches = cachedEntries.filter(e => String(e.uid) === String(uid));
+                if (matches.length === 1) ids.add(matches[0].id);
+            }
+        }
+
+        nativeActiveIds = [...ids];
+        const lm = getLoreMeta();
+        if (lm) {
+            lm.nativeActiveIds = nativeActiveIds;
+            saveMetadataDebounced();
+        }
+        return nativeActiveIds;
+    }
+
+    function getNativeActiveIds() {
+        const lm = getLoreMeta();
+        return nativeActiveIds.length ? [...nativeActiveIds] : [...(lm?.nativeActiveIds || [])];
+    }
+
+    function getTaxonomyFolders() {
+        if (!cachedEntries.length) return [];
+        const tax = ensureTaxonomy();
+        return tax?.folders || [];
+    }
+
+    /**
+     * Full unified per-turn lorebook evaluation pipeline (Proposals A + B + C + D + E).
+     */
+    async function evaluateTurn({
+        state = {},
+        recentMessages = [],
+        userText = '',
+        expandedTerms = [],
+        openedFolderIds = [],
+        decisionIds = null,
+        turn = 0,
+        nativeIdsOverride = null,
+    } = {}) {
+        await ensureIndexed();
+        const cfg = getLoreCfg();
+        const lm = getLoreMeta();
+        const pinnedIds = lm?.pinnedIds || [];
+        const activeNativeIds = Array.isArray(nativeIdsOverride) ? nativeIdsOverride : getNativeActiveIds();
+        const toolIds = [...new Set([...(pendingToolPulledIds || []), ...(lm?.toolPulledIds || [])])];
+        pendingToolPulledIds = [];
+
+        if (!cachedEntries.length) {
+            lastScored = [];
+            lastAmbiguous = false;
+            lastBudgeted = { anchors: [], working: [], stubs: [], droppedIds: [], totalTokens: 0, dedupedNativeCount: 0 };
+            lastPromptZones = null;
+            return { anchors: [], working: [], stubs: [], scored: [], ambiguous: false, promptZones: null, budgeted: lastBudgeted, stats: {} };
+        }
+
+        // Match ST keywords across recent + user text
+        const recentProse = [
+            ...(Array.isArray(recentMessages) ? recentMessages.map(m => (typeof m === 'string' ? m : String(m?.mes ?? m?.content ?? ''))) : []),
+            String(userText || ''),
+        ].join('\n');
+        const keywordHits = [];
+        for (const e of cachedEntries) {
+            if (matchEntryKeywords(e, recentProse)) keywordHits.push(e.id);
+        }
+        if (lm) lm.keywordIds = keywordHits;
+
+        const effectiveDecisionIds = Array.isArray(decisionIds)
+            ? [...new Set(decisionIds.map(String).filter(Boolean))]
+            : (lm?.decisionIds || []);
+        if (lm && Array.isArray(decisionIds)) {
+            lm.decisionIds = effectiveDecisionIds;
+        }
+
+        // Legacy strategy fallback
+        if (cfg.strategy === 'legacy') {
+            const legacyActive = selectActiveLoreEntries({
+                allEntries: cachedEntries,
+                pinnedIds,
+                agentIds: [...new Set([...effectiveDecisionIds, ...(lm?.agentIds || [])])],
+                keywordIds: keywordHits,
+                maxActivations: cfg.maxActivations,
+            });
+            const anchors = legacyActive.filter(e => e.constant || pinnedIds.includes(e.id))
+                .map(e => ({ ...e, tier: 'anchor', anchorKind: pinnedIds.includes(e.id) ? 'pinned' : 'constant' }));
+            const working = legacyActive.filter(e => !e.constant && !pinnedIds.includes(e.id))
+                .map(e => ({ ...e, tier: 'working', source: e.activationSource || 'keyword' }));
+            lastScored = [];
+            lastAmbiguous = false;
+            lastBudgeted = budgetLoreEntries({
+                anchors,
+                working,
+                stubs: [],
+                maxLoreTokens: cfg.maxLoreTokens,
+                maxActivations: cfg.maxActivations,
+                nativeActiveIds: activeNativeIds,
+                coexistence: cfg.nativeCoexistence,
+            });
+            lastPromptZones = projectLoreZones({
+                ...lastBudgeted,
+                anchorPlacement: cfg.anchorPlacement,
+            });
+            lastTurnStats = { ...lastPromptZones.stats, strategy: 'legacy', ambiguous: false };
+            if (lm) {
+                lm.lastTurnStats = lastTurnStats;
+                saveMetadataDebounced();
+            }
+            return { ...lastBudgeted, scored: [], ambiguous: false, promptZones: lastPromptZones, budgeted: lastBudgeted, stats: lastTurnStats };
+        }
+
+        // Build state-grounded query channels (Proposal A)
+        const channels = cfg.useStateChannels
+            ? extractStateQueryChannels(state, recentMessages, userText)
+            : { high: userText ? [userText] : [], medium: [], base: recentMessages.slice(-4).map(m => (typeof m === 'string' ? m : String(m?.mes ?? m?.content ?? ''))) };
+
+        // Optional Stage-1/Stage-2 Taxonomy candidate scoping (Proposal B)
+        let candidateFilterSet = null;
+        if (cfg.taxonomyEnabled) {
+            const tax = ensureTaxonomy();
+            if (tax?.folders?.length) {
+                let openIds = Array.isArray(openedFolderIds) && openedFolderIds.length ? openedFolderIds : [];
+                if (!openIds.length) {
+                    const qTerms = tokenizeLoreText([
+                        ...channels.high,
+                        ...channels.medium,
+                        ...expandedTerms,
+                    ].join(' '));
+                    const routed = scoreFoldersLocally(tax.folders, qTerms, { maxFoldersOpen: cfg.maxFoldersOpen });
+                    openIds = routed.map(f => f.id || f);
+                }
+                const collected = collectFolderCandidates(tax, searchIndex?.entriesById || new Map(cachedEntries.map(e => [e.id, e])), openIds, {
+                    pinnedIds,
+                    nativeActiveIds: activeNativeIds,
+                    maxCandidates: Math.max(24, cfg.maxActivations * 4),
+                });
+                if (collected.length) {
+                    candidateFilterSet = new Set(collected.map(c => c.id));
+                    // Ensure keyword hits & constants & tool/decision pulls are always eligible
+                    for (const id of [...keywordHits, ...pinnedIds, ...toolIds, ...effectiveDecisionIds]) {
+                        candidateFilterSet.add(id);
+                    }
+                }
+            }
+        }
+
+        if (!searchIndex) searchIndex = buildLoreSearchIndex(cachedEntries);
+        let scored = queryLoreIndex(searchIndex, {
+            channels,
+            extraTerms: Array.isArray(expandedTerms) ? expandedTerms : [],
+            keywordHits,
+            nativeActiveIds: activeNativeIds,
+            topK: candidateFilterSet ? Math.max(48, cfg.maxActivations * 4) : 32,
+            useGraph: cfg.useCrossRefGraph,
+            graphDamping: cfg.graphDamping,
+        });
+
+        if (candidateFilterSet) {
+            scored = scored.filter(r => candidateFilterSet.has(r.entry.id));
+        }
+
+        lastScored = scored;
+        lastAmbiguous = isScoreDistributionAmbiguous(scored, { topN: Math.min(8, cfg.ambiguityRerankCap || 10) });
+
+        // Working Memory + Hysteresis (Proposal C)
+        const sceneSig = computeLoreSceneSignature(state);
+        let wmResult;
+        if (cfg.workingMemoryEnabled) {
+            wmResult = updateWorkingMemory(lm?.workingMemory || {}, {
+                allEntries: cachedEntries,
+                scoredEntries: scored,
+                decisionIds: effectiveDecisionIds,
+                toolPulledIds: toolIds,
+                pinnedIds,
+                nativeActiveIds: activeNativeIds,
+                sceneSig,
+                turn,
+                config: cfg,
+            });
+            if (lm) {
+                lm.workingMemory = wmResult.memory;
+                // Keep only currently active tool-pulled entries in metadata
+                lm.toolPulledIds = wmResult.working.filter(w => w.source === 'tool').map(w => w.id);
+            }
+        } else {
+            const anchors = cachedEntries
+                .filter(e => e.constant || pinnedIds.includes(e.id))
+                .map(e => ({ ...e, tier: 'anchor', anchorKind: pinnedIds.includes(e.id) ? 'pinned' : 'constant' }));
+            const anchorIds = new Set(anchors.map(a => a.id));
+            const working = scored
+                .filter(r => !anchorIds.has(r.entry.id) && r.normalizedScore >= cfg.activateThreshold)
+                .map(r => ({ ...r.entry, tier: 'working', score: r.score, normalizedScore: r.normalizedScore, source: effectiveDecisionIds.includes(r.entry.id) ? 'decision' : 'score' }));
+            wmResult = { anchors, working, stubs: [], memory: lm?.workingMemory || {}, stats: {} };
+        }
+
+        lastBudgeted = budgetLoreEntries({
+            anchors: wmResult.anchors,
+            working: wmResult.working,
+            stubs: wmResult.stubs,
+            maxLoreTokens: cfg.maxLoreTokens,
+            maxActivations: cfg.maxActivations,
+            nativeActiveIds: activeNativeIds,
+            coexistence: cfg.nativeCoexistence,
+        });
+
+        lastPromptZones = projectLoreZones({
+            ...lastBudgeted,
+            anchorPlacement: cfg.anchorPlacement,
+        });
+
+        lastTurnStats = {
+            ...lastPromptZones.stats,
+            ...wmResult.stats,
+            strategy: cfg.strategy,
+            ambiguous: lastAmbiguous,
+            maxLoreTokens: cfg.maxLoreTokens,
+            expandedTermsCount: Array.isArray(expandedTerms) ? expandedTerms.length : 0,
+        };
+
+        if (lm) {
+            lm.lastTurnStats = lastTurnStats;
+            saveMetadataDebounced();
+        }
+
+        return {
+            anchors: lastBudgeted.anchors,
+            working: lastBudgeted.working,
+            stubs: lastBudgeted.stubs,
+            scored,
+            ambiguous: lastAmbiguous,
+            promptZones: lastPromptZones,
+            budgeted: lastBudgeted,
+            stats: lastTurnStats,
+        };
+    }
+
+    /**
+     * Applies Pass-2 Decisions ambiguity rerank selections on top of the current turn's scored pool.
+     */
+    async function applyRerankResults(rerankedIds = [], { state = {}, recentMessages = [], userText = '', turn = 0 } = {}) {
+        const clean = [...new Set((Array.isArray(rerankedIds) ? rerankedIds : []).map(String).filter(Boolean))];
+        if (!clean.length) return lastBudgeted ? { ...lastBudgeted, promptZones: lastPromptZones } : null;
+        return evaluateTurn({
+            state,
+            recentMessages,
+            userText,
+            decisionIds: clean,
+            turn,
+        });
+    }
+
+    /**
+     * Proposal D `SearchLorebook` tool backend: fast local BM25+graph search with optional category/folder filter.
+     */
+    async function searchLocal(query = '', { category = '', limit = 5 } = {}) {
+        await ensureIndexed();
+        if (!cachedEntries.length) return [];
+        if (!searchIndex) searchIndex = buildLoreSearchIndex(cachedEntries);
+        const cap = Math.max(1, Math.min(8, Number(limit) || 5));
+
+        const results = queryLoreIndex(searchIndex, {
+            channels: { high: [String(query || '')], medium: [], base: [] },
+            topK: cap * 3,
+            useGraph: true,
+            graphDamping: 0.25,
+        });
+
+        const catNorm = String(category || '').trim().toLowerCase();
+        const filtered = catNorm
+            ? results.filter(r =>
+                String(r.entry.group || '').toLowerCase().includes(catNorm)
+                || String(r.entry.bookName || '').toLowerCase().includes(catNorm)
+                || String(r.entry.title || '').toLowerCase().includes(catNorm)
+            )
+            : results;
+
+        const lm = getLoreMeta();
+        return filtered.slice(0, cap).map(r => ({
+            id: r.entry.id,
+            title: r.entry.title,
+            bookName: r.entry.bookName,
+            readOnly: r.entry.readOnly,
+            score: Number(r.normalizedScore.toFixed(3)),
+            preview: summarizeEntryCard(r.entry, { maxChars: 140, aiSummaryCache: lm?.aiSummaryCache }),
+            content: r.entry.content,
+        }));
+    }
+
+    /**
+     * Proposal D `ReadLoreEntry` tool backend: returns canonical full entry text and promotes IDs into Working Memory.
+     */
+    async function readAndPinEntries(ids = []) {
+        await ensureIndexed();
+        const wanted = [...new Set((Array.isArray(ids) ? ids : [ids]).map(String).filter(Boolean))];
+        if (!wanted.length) return [];
+        const byId = searchIndex?.entriesById || new Map(cachedEntries.map(e => [e.id, e]));
+        const found = [];
+        const lm = getLoreMeta();
+        const toolSet = new Set(lm?.toolPulledIds || []);
+
+        for (const id of wanted) {
+            const entry = byId.get(id);
+            if (!entry) continue;
+            found.push({
+                id: entry.id,
+                title: entry.title,
+                bookName: entry.bookName,
+                readOnly: entry.readOnly,
+                content: entry.content,
+                tokenCount: entry.tokenCount,
+            });
+            toolSet.add(entry.id);
+            pendingToolPulledIds.push(entry.id);
+        }
+
+        if (lm && found.length) {
+            lm.toolPulledIds = [...toolSet];
+            saveMetadataDebounced();
+        }
+        return found;
+    }
+
     async function scanKeywords(recentText) {
-        if (!cachedEntries.length) await refreshIndex();
+        await ensureIndexed();
         const lm = getLoreMeta();
         if (!lm) return [];
-        lm.keywordIds = scanKeywordMatches(cachedEntries, recentText);
+        lm.keywordIds = cachedEntries.filter(e => matchEntryKeywords(e, recentText)).map(e => e.id);
         saveMetadataDebounced();
         return getActiveEntries();
     }
 
     function getActiveEntries() {
+        if (lastBudgeted) {
+            return [
+                ...lastBudgeted.anchors.map(e => ({ ...e, tier: 'anchor', activationSource: e.anchorKind || 'anchor' })),
+                ...lastBudgeted.working.map(e => ({ ...e, tier: 'working', activationSource: e.source || 'working' })),
+            ];
+        }
         const lm = getLoreMeta();
         if (!lm || !cachedEntries.length) return [];
-        const cfg = getConfig();
+        const cfg = getLoreCfg();
         return selectActiveLoreEntries({
             allEntries: cachedEntries,
             pinnedIds: lm.pinnedIds,
             agentIds: [...new Set([...(lm.decisionIds || []), ...(lm.agentIds || [])])],
             keywordIds: lm.keywordIds,
-            maxActivations: cfg.lorebook?.maxActivations ?? 12,
+            maxActivations: cfg.maxActivations,
         });
+    }
+
+    function getActiveStubs() {
+        return lastBudgeted?.stubs || [];
+    }
+
+    function getPromptZones() {
+        return lastPromptZones;
+    }
+
+    function getLastTurnStats() {
+        return lastTurnStats || getLoreMeta()?.lastTurnStats || null;
     }
 
     function setDecisionActiveIds(ids = []) {
@@ -183,19 +739,23 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         await refreshIndex();
     }
 
-    async function runAgentPass(recentText) {
+    /**
+     * Decoupled post-turn Chronicle Writer: records new story facts strictly to `GF_<prefix>_Chronicle`
+     * without mutating external card books or interfering with pre-turn activation rankings.
+     */
+    async function runChroniclePass(recentText) {
         const ctx = getContext();
         const chatId = ctx?.chatId;
         if (!chatId) return null;
         const canCommit = createChatCommitGuard(chatId, () => getContext()?.chatId);
         const cfg = getConfig();
 
-        await refreshIndex();
-        if (!cachedEntries.length) return { ok: true, activated: 0 };
+        await ensureIndexed();
+        if (!cachedEntries.length) return { ok: true, notes: 0 };
 
         const lm = getLoreMeta();
         const messages = buildLorebookAgentMessages({
-            allEntries: cachedEntries,
+            allEntries: getActiveEntries().length ? getActiveEntries() : cachedEntries.slice(0, 40),
             recentText,
             activeIds: lm?.agentIds || [],
             maxActivations: cfg.lorebook?.maxActivations ?? 12,
@@ -213,18 +773,15 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         const parsed = parseLorebookCommit(raw);
         if (!parsed.ok) return { ok: false, error: parsed.error };
 
-        if (lm) {
-            const set = new Set(lm.agentIds || []);
-            for (const id of parsed.activate) set.add(id);
-            for (const id of parsed.deactivate) set.delete(id);
-            lm.agentIds = [...set];
-            saveMetadataDebounced();
-        }
         if (parsed.chronicleNotes.length) {
             await appendChronicleNotes(parsed.chronicleNotes);
         }
         onUpdated?.();
-        return { ok: true, activated: parsed.activate.length, notes: parsed.chronicleNotes.length };
+        return { ok: true, activated: 0, notes: parsed.chronicleNotes.length };
+    }
+
+    async function runAgentPass(recentText) {
+        return runChroniclePass(recentText);
     }
 
     async function upsertCategoryEntry({ category = 'Lore', title = 'Entry', keys = [], content = '' } = {}) {
@@ -279,7 +836,6 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
             savedAt: Date.now(),
             books: snap,
         };
-        // Keep last 30 snapshots to prevent metadata bloat
         const keys = Object.keys(lm.rollbackHistory);
         if (keys.length > 30) {
             for (const oldKey of keys.slice(0, keys.length - 30)) {
@@ -332,13 +888,26 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
 
     return {
         refreshIndex,
+        ensureIndexed,
+        resetCache,
+        recordNativeWorldInfoActivated,
+        getNativeActiveIds,
+        getTaxonomyFolders,
+        evaluateTurn,
+        applyRerankResults,
+        searchLocal,
+        readAndPinEntries,
         scanKeywords,
         getActiveEntries,
+        getActiveStubs,
+        getPromptZones,
+        getLastTurnStats,
         getAllEntries: () => cachedEntries,
         getPinnedIds: () => getLoreMeta()?.pinnedIds || [],
         getKeywordIds: () => getLoreMeta()?.keywordIds || [],
         setDecisionActiveIds,
         togglePin,
+        runChroniclePass,
         runAgentPass,
         upsertCategoryEntry,
         snapshotBooks,
