@@ -32,6 +32,7 @@ import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { gatherStoryContext } from '../host/story-context.js';
 import { aiSectionSpecForConfig, resolveSectionLayout } from '../core/entities/card-sections.js';
+import { characterTrackerSpec, trackerValueToText, trackerValueFromText } from '../modules/character-trackers.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs } from './card-sections-ui.js';
 
 /** SillyTavern's own small avatar thumbnail for a card. */
@@ -90,6 +91,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
     let searchFilter = '';
     let sortWithAi = true; // As-Is from an ST card / persona: let the AI sort the text into the sheet
     let busy = false;
+    let wantTrackers = Boolean(cfg.modules?.customTrackers);
 
     listSillyTavernPersonas().then(list => {
         stPersonas = list || [];
@@ -202,6 +204,24 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             });
             next.spellSlots = slots;
         }
+        const trackerRows = [...body.querySelectorAll('.gf-cc-trk')];
+        if (trackerRows.length) {
+            next.trackers = trackerRows.map(row => {
+                const t = draft.trackers[Number(row.dataset.idx)];
+                const out = { ...t, skip: !row.querySelector('.gf-cc-trk-on')?.checked };
+                const name = row.querySelector('.gf-cc-trk-name')?.value.trim();
+                if (name) out.name = name;
+                if (t.kind === 'text') {
+                    out.value = row.querySelector('.gf-cc-trk-text')?.value.trim() || '';
+                } else {
+                    out.values = { ...t.values };
+                    row.querySelectorAll('.gf-cc-trk-val').forEach(el => {
+                        out.values[el.dataset.fid] = trackerValueFromText(t.fields.find(f => f.id === el.dataset.fid), el.value);
+                    });
+                }
+                return out;
+            });
+        }
         const attrs = { ...(next.attributes || next.stats || {}) };
         body.querySelectorAll('.gf-cc-prev-attr').forEach(inp => {
             attrs[inp.dataset.id] = Number(inp.value) || 10;
@@ -248,14 +268,52 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             </div>`).join('') + (list.length > 50 ? `<div class="gf-muted-sm">${list.length - 50} more — type to narrow the list.</div>` : '');
     }
 
+    const trackerSpec = () => (wantTrackers ? characterTrackerSpec(runtime.store?.getState?.('customTrackers'), runtime.getConfig?.() || {}) : null);
+
+    /** The draft's trackers with editable names and start values. Unticked ones are not added. */
+    function trackersHtml() {
+        if (!wantTrackers) return '';
+        const list = draft.trackers || [];
+        const rows = list.map((t, i) => {
+            const input = t.kind === 'text'
+                ? `<label style="grid-column:span 2;">Note<input class="gf-input gf-cc-trk-text" value="${esc(t.value || '')}" /></label>`
+                : t.fields.filter(f => t.values?.[f.id] !== undefined).map(f => {
+                    const num = f.type === 'meter' || f.type === 'number';
+                    const hint = f.type === 'meter' ? ` (${f.min}-${f.max})` : (f.type === 'list' || f.type === 'checklist' ? ' (comma-separated)' : '');
+                    return `<label>${esc(f.label)}${hint}<input class="gf-input gf-cc-trk-val" data-fid="${esc(f.id)}" ${num ? 'type="number"' : ''} ${f.type === 'meter' ? `min="${f.min}" max="${f.max}"` : ''} value="${esc(trackerValueToText(f, t.values[f.id]))}" /></label>`;
+                }).join('');
+            return `
+                <div class="gf-card gf-cc-trk" data-idx="${i}" style="margin-top:6px;">
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <input type="checkbox" class="gf-cc-trk-on" ${t.skip ? '' : 'checked'} aria-label="Add this tracker" />
+                        ${t.existingId
+                            ? `<strong style="flex:1;">${esc(t.name)}</strong><span class="gf-badge">Existing tracker: sets start values</span>`
+                            : `<input class="gf-input gf-cc-trk-name" value="${esc(t.name)}" aria-label="Tracker name" style="flex:1;" /><span class="gf-badge">${t.scope === 'temporary' ? 'Temp' : 'Perm'}</span>`}
+                    </div>
+                    ${t.goal ? `<div class="gf-muted-sm" style="margin-top:4px;">${esc(t.goal)}</div>` : ''}
+                    <div class="gf-grid-2" style="gap:6px;margin-top:4px;">${input}</div>
+                </div>`;
+        }).join('');
+        const empty = draft.trackers ? 'No trackers fit this character.' : 'None found yet. "Fill the rest with AI" can suggest some.';
+        return `
+            <details class="gf-cc-trackers" style="margin-top:8px;" ${list.length ? 'open' : ''}>
+                <summary style="cursor:pointer;">Character trackers (${list.length})</summary>
+                ${rows || `<div class="gf-muted-sm" style="margin-top:4px;">${empty}</div>`}
+            </details>`;
+    }
+
     const sectionSpec = () => aiSectionSpecForConfig(runtime.getConfig?.() || {});
 
     /** "Fill the rest" button: writes only the draft's empty fields and sections, keeps everything filled. */
     function fillButtonHtml() {
-        const e = emptyDraftFields(draft, sectionSpec());
-        const n = e.fields.length + e.sections.length + (e.undescribed.length ? 1 : 0);
+        const e = emptyDraftFields(draft, sectionSpec(), trackerSpec());
+        const n = e.fields.length + e.sections.length + (e.undescribed.length ? 1 : 0) + (e.trackers ? 1 : 0);
         if (!n) return '';
-        const what = [...e.fields, ...e.sections].slice(0, 6).join(', ') + (e.undescribed.length ? `${e.fields.length + e.sections.length ? ', ' : ''}trait/ability descriptions` : '');
+        const what = [
+            ...[...e.fields, ...e.sections].slice(0, 6),
+            ...(e.undescribed.length ? ['trait/ability descriptions'] : []),
+            ...(e.trackers ? ['trackers'] : []),
+        ].join(', ');
         return `<button type="button" class="gf-btn gf-cc-fill" ${busy ? 'disabled' : ''} title="Keeps every filled field as it is. Empty: ${esc(what)}"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Fill the rest with AI</button>`;
     }
 
@@ -264,6 +322,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         knownClasses: collectKnownClassNames(runtime),
         worldContext: gatherStoryContext(runtime),
         sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
+        trackerSpec: trackerSpec(),
         profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
         maxTokens: cfg.workers?.maxTokens || 1800,
     });
@@ -392,6 +451,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                         <label class="gf-muted-sm">${esc(k)} <input type="number" class="gf-input gf-cc-prev-attr" data-id="${esc(k)}" value="${Number(v) || 10}" style="width:54px;" /></label>
                     `).join('')}
                 </div>
+                ${trackersHtml()}
                 <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">
                     ${cfg.modules?.classSystem ? '<label class="gf-toggle-row"><input id="gf-cc-opt-cs" type="checkbox" checked /><span>Seed Class System (and Race if enabled)</span></label>' : ''}
                     ${cfg.modules?.economy ? '<label class="gf-toggle-row"><input id="gf-cc-opt-eco" type="checkbox" checked /><span>Add starting gear to Inventory / Economy</span></label>' : ''}
@@ -414,6 +474,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 <button type="button" class="gf-btn-xs ${sourceTab === 'st_persona' ? 'gf-btn-primary' : ''} gf-cc-tab" data-tab="st_persona"><i class="fa-solid fa-masks-theater" aria-hidden="true"></i> ST Persona</button>
             </div>
             ${sourceHtml}
+            <label class="gf-toggle-row" title="Looks for things worth tracking on this character, such as a hunger, a curse or a special resource. You review them before anything is added."><input type="checkbox" class="gf-cc-want-trk" ${wantTrackers ? 'checked' : ''} ${busy ? 'disabled' : ''} /><span>Add trackers that fit this character${cfg.modules?.customTrackers ? '' : ' (turns on the Custom Schema Trackers module)'}</span></label>
             ${statusMsg ? `<div class="gf-cc-status gf-muted-sm" style="margin:6px 0;color:var(--gf-accent,#7c8cff);">${esc(statusMsg)}</div>` : ''}
             ${previewHtml}
         `;
@@ -428,6 +489,12 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             bindList();
         });
         body.querySelectorAll('.gf-cc-sort-ai').forEach(el => el.addEventListener('change', e => { sortWithAi = e.target.checked; }));
+        body.querySelector('.gf-cc-want-trk')?.addEventListener('change', e => {
+            saveScratchInputs();
+            draft = readDraftFromPreviewInputs();
+            wantTrackers = e.target.checked;
+            render();
+        });
         body.querySelector('.gf-cc-open-lib')?.addEventListener('click', () => {
             close();
             openCharacterLibraryModal(runtime, { onOpenInCreator: (rec) => openCharacterCreatorModal(runtime, { initialSource: 'library', initialRecord: rec }) });
@@ -476,6 +543,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 gearTier: f.gearTier || 'starter',
                 schema: runtime.getActiveSchema?.(),
                 knownClasses: collectKnownClassNames(runtime),
+                trackerSpec: trackerSpec(),
             });
             statusMsg = `Built deterministic draft for ${draft.name}. Use "Fill the rest with AI" below to complete the other sections.`;
             render();
@@ -517,10 +585,15 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         body.querySelector('.gf-cc-apply')?.addEventListener('click', async () => {
             const finalDraft = readDraftFromPreviewInputs();
             if (!finalDraft) return;
+            if (finalDraft.trackers) finalDraft.trackers = finalDraft.trackers.filter(t => !t.skip);
+            if (wantTrackers && finalDraft.trackers?.length && !runtime.getConfig?.()?.modules?.customTrackers) {
+                updateScopedConfig('blueprints', runtime.getCharKey?.(), t => { t.modules = { ...(t.modules || {}), customTrackers: true }; });
+            }
             await commitCharacterDraftToRuntime(runtime, finalDraft, {
                 target: 'pc',
                 seedClassSystem: Boolean(body.querySelector('#gf-cc-opt-cs')?.checked ?? true),
                 seedEconomyGear: Boolean(body.querySelector('#gf-cc-opt-eco')?.checked ?? true),
+                seedTrackers: wantTrackers,
                 saveToLibrary: Boolean(body.querySelector('#gf-cc-opt-lib')?.checked),
                 syncStPersona: Boolean(body.querySelector('#gf-cc-opt-persona')?.checked),
                 preservePersonaDesc: Boolean(finalDraft.fromStPersona),

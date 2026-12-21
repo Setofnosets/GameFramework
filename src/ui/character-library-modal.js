@@ -133,6 +133,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                         <label>Max HP<input id="gf-lp-hp" type="number" class="gf-input" value="${partyDraft.maxHp || 20}" /></label>
                         <label>AC<input id="gf-lp-ac" type="number" class="gf-input" value="${partyDraft.ac || 12}" /></label>
                     </div>
+                    ${partyDraft.trackers?.length && runtime.getConfig?.()?.modules?.customTrackers ? `<div class="gf-muted-sm" style="margin-top:6px;">Also adds their trackers: ${esc(partyDraft.trackers.map(t => t.name).join(', '))}</div>` : ''}
                     <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;">
                         <button type="button" class="gf-btn-xs gf-btn-primary gf-lib-party-commit">Add to Active Party</button>
                     </div>

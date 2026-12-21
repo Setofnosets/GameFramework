@@ -8,6 +8,13 @@ import { deepClone } from '../store/json-patch.js';
 import { getRuleset } from '../rulesets/rulesets.js';
 import { normalizeCardSectionsData } from './card-sections.js';
 import { normalizeCardOverrides } from './card-profiles.js';
+import { normalizeCharacterTrackers } from '../../modules/character-trackers.js';
+
+/** The character's own trackers and start values travel with a library character (only when set). */
+function trackerData(src = {}) {
+    const trackers = normalizeCharacterTrackers(src?.trackers);
+    return trackers.length ? { trackers } : {};
+}
 
 /** Card profile overrides + custom resource pools travel with a library character (only when set). */
 function cardProfileData(src = {}) {
@@ -117,6 +124,7 @@ export function createLibraryCharacterRecord(input = {}) {
         buildSnapshot: input.buildSnapshot ? normalizeBuildSnapshot(input.buildSnapshot) : null,
         ...sectionData(input),
         ...cardProfileData(input),
+        ...trackerData(input),
         createdAt: Number(input.createdAt || now),
         updatedAt: now,
     };
@@ -204,6 +212,7 @@ export function extractCharacterFromSheetUnit(unit = {}, {
         customSections: unit.customSections,
         cardOverrides: unit.cardOverrides,
         customPools: unit.customPools,
+        trackers: unit.trackers,
         buildSnapshot,
     });
 }
@@ -295,6 +304,7 @@ export function libraryRecordToSheetUnit(libRec = {}, { schema = null, levelOver
         libraryId: libRec.id || '',
         ...sectionData(libRec),
         ...cardProfileData(libRec),
+        ...trackerData(libRec),
     };
 }
 

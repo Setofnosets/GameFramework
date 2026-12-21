@@ -21,6 +21,7 @@ import { ABILITY_JSON_SHAPE, TRAIT_JSON_SHAPE, ABILITY_RULES, readAbilitiesFromR
 import { buildHeuristicDraft, buildCardSourceText } from '../core/entities/card-import.js';
 import { resolveProgressionRules } from '../modules/rpg-sheet.js';
 import { isProgressionActive } from '../core/rulesets/progression.js';
+import { buildTrackerSeedDelta, readTrackersFromReply, trackerPromptBits, withInferredTrackers } from '../modules/character-trackers.js';
 
 /** JSON-template tail + guidance line for card sections ({ ids, template, guide, types } from aiSectionSpec). */
 function sectionPromptBits(spec) {
@@ -380,8 +381,10 @@ export async function generateCharacterWithAi({
     knownClasses = [],
     worldContext = '',
     sectionSpec = null,
+    trackerSpec = null,
 } = {}) {
     const sec = sectionPromptBits(sectionSpec);
+    const trk = trackerPromptBits(trackerSpec);
     const given = {
         name: String(name || '').trim(),
         species: String(species || '').trim(),
@@ -390,7 +393,7 @@ export async function generateCharacterWithAi({
         appearance: String(appearance || '').trim(),
         personality: String(personality || '').trim(),
     };
-    const fallback = buildDeterministicCharacter({
+    const fallback = withInferredTrackers(buildDeterministicCharacter({
         name: given.name,
         species: given.species,
         archetype: given.archetype,
@@ -402,7 +405,7 @@ export async function generateCharacterWithAi({
         gearTier,
         schema,
         knownClasses,
-    });
+    }), trackerSpec);
 
     if (typeof sendLlmRequest !== 'function') {
         return fallback;
@@ -431,10 +434,11 @@ export async function generateCharacterWithAi({
                         `You are an RPG Character Creator making the player's character for an ongoing roleplay. Pick a className that fits this character's concept and the setting; do not fall back to a generic default class. ${CLASS_CHOICE_RULE}`,
                         'The user filled in some fields. Treat every given field as fixed: keep the given name, species and class exactly, and build the bio, traits, abilities, gear and stats around them and the concept notes.',
                         'Read the CURRENT STORY first: the main card, its first message and the recent chat often say who the player is, where they are and what they do. Make the character fit that setting, era and tone, and match any role the story already gives the player.',
-                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "stats": { ${statShape} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${casts ? ', "cantrips": ["..."], "spells": { "1": ["..."], "2": ["..."] }' : ''}${sec.tail} }`,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "stats": { ${statShape} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${casts ? ', "cantrips": ["..."], "spells": { "1": ["..."], "2": ["..."] }' : ''}${sec.tail}${trk.tail} }`,
                         ABILITY_RULES,
                         casts ? 'Spells: only if the character casts magic (or the setting\'s equivalent); give 0-3 cantrips and 1-3 spells per slot level they can reach (slot level 2 from character level 3). Non-casters return empty "cantrips" and "spells".' : '',
                         sec.line,
+                        trk.line,
                     ].filter(Boolean).join('\n'),
                 },
                 {
@@ -473,6 +477,7 @@ export async function generateCharacterWithAi({
             gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : fallback.gear,
             ...readSheetEntries(u, sectionSpec, fallback),
             ...aiSpells(u, fallback, casts),
+            ...aiTrackers(u, trackerSpec),
             source: 'ai',
         };
     } catch {
@@ -488,6 +493,12 @@ function aiSpells(u, base, casts = true) {
         cantrips: r.cantrips ?? base.cantrips ?? [],
         spellSlots: r.spellSlots ?? base.spellSlots ?? {},
     };
+}
+
+/** `{ trackers }` from an AI reply ([] = the AI says none apply), or nothing when it left them out. */
+function aiTrackers(u, spec) {
+    const trackers = readTrackersFromReply(u, spec);
+    return trackers === undefined ? {} : { trackers };
 }
 
 /**
@@ -564,14 +575,16 @@ export const FILLABLE_TEXT_FIELDS = ['gender', 'age', 'appearance', 'personality
 const isBlank = (v) => (Array.isArray(v) ? !v.length : !String(v ?? '').trim());
 
 /** Empty fields and sections of a draft ("bio" counts as empty when the builder wrote a placeholder). */
-export function emptyDraftFields(draft = {}, sectionSpec = null) {
+export function emptyDraftFields(draft = {}, sectionSpec = null, trackerSpec = null) {
     const fields = FILLABLE_TEXT_FIELDS.filter(k => (k === 'bio' && draft.bioGenerated) || isBlank(draft[k]));
     const sections = (sectionSpec?.ids || []).filter(id => isEmptySectionValue(draft.sections?.[id]));
     const undescribed = [...(draft.traits || []), ...(draft.abilities || [])]
         .map(e => (typeof e === 'string' ? normalizeAbilityEntry(e) : e))
         .filter(e => e?.name && !String(e.description || '').trim())
         .map(e => e.name);
-    return { fields, sections, undescribed };
+    // Undefined = nobody looked for trackers yet; [] = none apply.
+    const trackers = Boolean(trackerSpec) && draft.trackers === undefined;
+    return { fields, sections, undescribed, trackers };
 }
 
 /** Copies descriptions/effects from AI entries onto the draft's own entries with the same name. */
@@ -604,6 +617,7 @@ export async function completeDraftWithAi(draft, {
     worldContext = '',
     schema = null,
     sectionSpec = null,
+    trackerSpec = null,
     knownClasses = [],
     profileId = '',
     maxTokens = 1800,
@@ -618,6 +632,7 @@ export async function completeDraftWithAi(draft, {
     let messages;
     let empty = null;
     if (mode === 'sort') {
+        const trk = trackerPromptBits(trackerSpec, { fromSourceOnly: true });
         messages = [
             {
                 role: 'system',
@@ -627,10 +642,11 @@ export async function completeDraftWithAi(draft, {
                     'Fields: bio = history, occupation and situation; appearance = looks, body and clothing; personality = temperament and behaviour; voice = how they talk; gender = gender identity (pronouns count).',
                     `className = the class, occupation or fighting style the source gives; if it gives none, the closest fitting class. ${CLASS_CHOICE_RULE}`,
                     'attributes = your estimate from what the source shows (10 is average). traits and abilities = the qualities, powers and skills the source describes, under its own names. gear = only items the source says they own or carry.',
-                    `Return ONLY valid JSON: { "species": "", "age": "", "sex": "", "gender": "", "orientation": "", "className": "", "bio": "", "appearance": "", "personality": "", "voice": "", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": [], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${casts ? ', "cantrips": [], "spells": { "1": [] }' : ''}${sec.tail} }`,
+                    `Return ONLY valid JSON: { "species": "", "age": "", "sex": "", "gender": "", "orientation": "", "className": "", "bio": "", "appearance": "", "personality": "", "voice": "", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": [], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${casts ? ', "cantrips": [], "spells": { "1": [] }' : ''}${sec.tail}${trk.tail} }`,
                     casts ? 'Spells: only the spells or magic the source gives them; otherwise empty "cantrips" and "spells".' : '',
                     ABILITY_RULES,
                     sec.line ? `${sec.line} Fill them only from what the source shows or clearly implies.` : '',
+                    trk.line,
                 ].filter(Boolean).join('\n'),
             },
             {
@@ -644,8 +660,9 @@ export async function completeDraftWithAi(draft, {
             },
         ];
     } else {
-        empty = emptyDraftFields(draft, sectionSpec);
-        if (!empty.fields.length && !empty.sections.length && !empty.undescribed.length) {
+        empty = emptyDraftFields(draft, sectionSpec, trackerSpec);
+        const trk = trackerPromptBits(empty.trackers ? trackerSpec : null);
+        if (!empty.fields.length && !empty.sections.length && !empty.undescribed.length && !empty.trackers) {
             return { draft, aiUsed: false, error: 'Nothing left to fill' };
         }
         const filled = {
@@ -679,14 +696,15 @@ export async function completeDraftWithAi(draft, {
                     empty.undescribed.length ? `Describe these existing traits/abilities, keeping their exact names (do not add new ones): ${empty.undescribed.join(', ')}.` : '',
                     guide,
                     'bio = history, occupation and where they are now; appearance = looks and clothing; voice = how they talk; gender = gender identity.',
-                    `Return ONLY valid JSON: { ${keys.join(', ')} }`,
+                    trk.line,
+                    `Return ONLY valid JSON: { ${[...keys, ...(trk.tail ? [trk.tail.replace(/^, /, '')] : [])].join(', ')} }`,
                 ].filter(Boolean).join('\n'),
             },
             {
                 role: 'user',
                 content: [
                     `FILLED:\n${JSON.stringify(filled, null, 1)}`,
-                    `EMPTY: ${[...empty.fields, ...empty.sections].join(', ') || '(only descriptions)'}`,
+                    `EMPTY: ${[...empty.fields, ...empty.sections, ...(empty.trackers ? ['trackers'] : [])].join(', ') || '(only descriptions)'}`,
                     sourceText ? `SOURCE (facts to stay true to):\n${String(sourceText).slice(0, 6000)}` : '',
                     `CURRENT STORY:\n${worldContext ? String(worldContext).slice(0, 6000) : '(no details yet)'}`,
                 ].filter(Boolean).join('\n\n'),
@@ -722,6 +740,7 @@ export async function completeDraftWithAi(draft, {
                     gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String).filter(Boolean) : draft.gear,
                     ...readSheetEntries(u, sectionSpec, draft),
                     ...aiSpells(u, draft, casts),
+                    ...aiTrackers(u, trackerSpec),
                     source: `${draft.sourceType || 'card'}_sorted`,
                 },
                 aiUsed: true,
@@ -729,7 +748,7 @@ export async function completeDraftWithAi(draft, {
             };
         }
         // mode 'fill'
-        const next = { ...draft };
+        const next = { ...draft, ...(empty.trackers ? aiTrackers(u, trackerSpec) : {}) };
         for (const k of empty.fields) {
             const v = str(u[k]);
             if (v) {
@@ -773,6 +792,7 @@ export async function buildCharacterDraftFromSource({
     maxTokens = 1800,
     knownClasses = [],
     sectionSpec = null,
+    trackerSpec = null,
     sortWithAi = false,
 } = {}) {
     let baseDraft;
@@ -830,12 +850,16 @@ export async function buildCharacterDraftFromSource({
     }
 
     if (mode === 'as_is' && sortWithAi && baseDraft.sourceText && typeof sendLlmRequest === 'function') {
-        const r = await completeDraftWithAi(baseDraft, { mode: 'sort', sourceText: baseDraft.sourceText, schema, sectionSpec, knownClasses, profileId, maxTokens });
-        return { ...r.draft, fromStPersona };
+        const r = await completeDraftWithAi(baseDraft, { mode: 'sort', sourceText: baseDraft.sourceText, schema, sectionSpec, knownClasses, profileId, maxTokens, trackerSpec });
+        return withInferredTrackers({ ...r.draft, fromStPersona }, trackerSpec);
     }
     if (mode !== 'fit_story' || typeof sendLlmRequest !== 'function') {
-        return { ...baseDraft, fromStPersona };
+        return withInferredTrackers({ ...baseDraft, fromStPersona }, trackerSpec);
     }
+
+    // Trackers saved with a library character are kept as they are.
+    const askTrackers = baseDraft.trackers === undefined ? trackerSpec : null;
+    const trk = trackerPromptBits(askTrackers);
 
     try {
         const attrKeys = Object.keys(baseDraft.attributes || baseDraft.stats || { STR: 10, DEX: 10, CON: 10, INT: 10, WIS: 10, CHA: 10 });
@@ -849,7 +873,8 @@ export async function buildCharacterDraftFromSource({
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
                         sectionPromptBits(sectionSpec).line,
-                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${rulesetHasSpells(schema) ? ', "cantrips": ["..."], "spells": { "1": ["..."] }' : ''}${sectionPromptBits(sectionSpec).tail} }`,
+                        `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${rulesetHasSpells(schema) ? ', "cantrips": ["..."], "spells": { "1": ["..."] }' : ''}${sectionPromptBits(sectionSpec).tail}${trk.tail} }`,
+                        trk.line,
                         rulesetHasSpells(schema) ? 'Spells: keep the source\'s spells (renamed to fit the setting if needed); give spells only to characters who cast magic, otherwise return empty "cantrips" and "spells".' : '',
                         ABILITY_RULES,
                     ].filter(Boolean).join('\n'),
@@ -884,7 +909,7 @@ export async function buildCharacterDraftFromSource({
             const mergedAttrs = (u.attributes && typeof u.attributes === 'object')
                 ? { ...(baseDraft.attributes || baseDraft.stats), ...u.attributes }
                 : (baseDraft.attributes || baseDraft.stats);
-            return {
+            return withInferredTrackers({
                 ...baseDraft,
                 name: String(u.name || baseDraft.name).trim(),
                 species: String(u.species ?? baseDraft.species ?? '').trim(),
@@ -899,13 +924,14 @@ export async function buildCharacterDraftFromSource({
                 gear: Array.isArray(u.gear) && u.gear.length ? u.gear.map(String) : baseDraft.gear,
                 ...readSheetEntries(u, sectionSpec, baseDraft),
                 ...aiSpells(u, baseDraft, rulesetHasSpells(schema)),
+                ...aiTrackers(u, askTrackers),
                 source: 'ai_adapted',
                 fromStPersona,
-            };
+            }, trackerSpec);
         }
     } catch { /* fallback to deterministic draft */ }
 
-    return { ...baseDraft, fromStPersona };
+    return withInferredTrackers({ ...baseDraft, fromStPersona }, trackerSpec);
 }
 
 export async function adaptLibraryNpcWithAi({
@@ -984,15 +1010,29 @@ export async function adaptLibraryNpcWithAi({
 
 const normCantrips = (list) => (Array.isArray(list) ? list : []).map(c => spellEntry(c, 'Cantrip'));
 
+/** Seeds the draft's own trackers; a new PC also archives the ones seeded for the previous PC. */
+function seedCharacterTrackers(store, cfg, draft, { ownerRole, seed }) {
+    if (!cfg.modules?.customTrackers) return;
+    const owner = String(draft.name || (ownerRole === 'pc' ? 'Hero' : 'Ally'));
+    const delta = buildTrackerSeedDelta(seed ? draft.trackers : [], { owner, ownerRole, state: store.getState('customTrackers'), config: cfg });
+    if (!delta) return;
+    const n = delta.spawnTrackers.length + Object.keys(delta.trackers).length;
+    store.recordUserEdit('customTrackers', {
+        delta,
+        summary: n ? `Seeded ${n} tracker(s) for ${owner}` : 'Archived the previous character\'s trackers',
+    });
+}
+
 /**
  * Commits an edited character draft to rpgSheet (PC or Party), classSystem (class + race + companion),
- * economy (starting gear), optional Global Character Library, and optional ST Persona sync
+ * economy (starting gear), customTrackers (the character's own trackers), optional Global Character Library, and optional ST Persona sync
  * (or, for drafts built from an ST card, an empty same-name persona that gets selected).
  */
 export async function commitCharacterDraftToRuntime(runtime, draft, {
     target = 'pc',
     seedClassSystem = true,
     seedEconomyGear = true,
+    seedTrackers = true,
     syncStPersona = false,
     preservePersonaDesc = false,
     createCardPersona = false,
@@ -1094,6 +1134,7 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
                 runtime.raceDrafts?.compileDrafts().catch(() => {});
             }
         }
+        seedCharacterTrackers(store, cfg, draft, { ownerRole: 'party', seed: seedTrackers });
         runtime.refreshAllUi?.();
         return { ok: true, target: 'party', libraryId };
     }
@@ -1182,6 +1223,8 @@ export async function commitCharacterDraftToRuntime(runtime, draft, {
             summary: `Seeded ${draft.gear.length} starting gear item(s)`,
         });
     }
+
+    seedCharacterTrackers(store, cfg, draft, { ownerRole: 'pc', seed: seedTrackers });
 
     if (syncStPersona && draft.name) {
         await activateSillyTavernPersona(draft.name, {

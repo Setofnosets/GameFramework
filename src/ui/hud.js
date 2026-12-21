@@ -515,7 +515,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 return `
                     <div class="gf-card">
                         <div class="gf-card-title">
-                            <span>${s.locked ? '🔒 ' : ''}${esc(s.name)} ${s.origin === 'dynamic' ? '<span class="gf-badge">Dynamic</span>' : ''}</span>
+                            <span>${s.locked ? '🔒 ' : ''}${esc(s.name)} ${s.origin === 'dynamic' ? '<span class="gf-badge">Dynamic</span>' : ''}${s.owner ? `<span class="gf-badge">${esc(s.owner)}</span>` : ''}</span>
                             <div class="gf-chips" style="margin:0;">
                                 ${!isArch ? `<button type="button" class="gf-btn-xs gf-ct-prom" data-id="${esc(s.id)}" data-next="${s.scope === 'temporary' ? 'permanent' : 'temporary'}" title="Switch Permanent/Temporary">${s.scope === 'temporary' ? '↑ Perm' : '↓ Temp'}</button>` : ''}
                                 <button type="button" class="gf-btn-xs gf-ct-lock" data-id="${esc(s.id)}" title="Lock">${s.locked ? '<i class="fa-solid fa-lock-open" aria-hidden="true"></i>' : '<i class="fa-solid fa-lock" aria-hidden="true"></i>'}</button>

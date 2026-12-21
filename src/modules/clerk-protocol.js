@@ -304,7 +304,7 @@ export function buildClerkMessages({
         const active = resolveAllTrackers(state.customTrackers, config).filter(t => t.status !== 'archived');
         if (active.length) {
             snapshot.customTrackers = active.map(t => ({
-                id: t.id, name: t.name, scope: t.scope, kind: t.kind,
+                id: t.id, name: t.name, ...(t.owner ? { owner: t.owner } : {}), scope: t.scope, kind: t.kind,
                 values: state.customTrackers.values?.[t.id],
             }));
         }
