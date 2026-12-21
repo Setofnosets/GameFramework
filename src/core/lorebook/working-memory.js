@@ -5,7 +5,7 @@
  */
 
 import { estimateTokens } from '../prompt/budgeter.js';
-import { mergeLorebookConfig } from './schema.js';
+import { DEFAULT_LOREBOOK_CONFIG, mergeLorebookConfig } from './schema.js';
 
 function normPart(val) {
     return String(val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -392,7 +392,7 @@ export function budgetLoreEntries({
     anchors = [],
     working = [],
     stubs = [],
-    maxLoreTokens = 1800,
+    maxLoreTokens = DEFAULT_LOREBOOK_CONFIG.maxLoreTokens,
     maxActivations = 12,
     nativeActiveIds = [],
     coexistence = 'supplement',

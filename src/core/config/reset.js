@@ -7,7 +7,7 @@
 
 import { deepClone } from '../store/json-patch.js';
 import { RULESET_PACKS } from '../rulesets/rulesets.js';
-import { TAB_CONFIG_KEYS } from './blueprints.js';
+import { TAB_CONFIG_KEYS, TAB_SUBKEYS } from './blueprints.js';
 
 /** Per tab: config paths holding user-made content, and how to name them in the dialog. */
 export const TAB_USER_CONTENT = {
@@ -15,6 +15,8 @@ export const TAB_USER_CONTENT = {
         { path: ['workers', 'defaultClerkProfileId'], label: 'default connection profile' },
         { path: ['workers', 'overrides'], label: 'per-worker connection profiles' },
         { path: ['decisions', 'apiKey'], label: 'Decisions API key' },
+    ],
+    decisions: [
         { path: ['decisions', 'customList'], label: 'custom decisions list' },
         { path: ['decisions', 'tasks', 'branchResolution', 'steeringNotes'], label: 'branch steering house rules' },
         { path: ['decisions', 'tasks', 'branchResolution', 'proposalGuidance'], label: 'branch proposal guidance' },
@@ -26,14 +28,16 @@ export const TAB_USER_CONTENT = {
     npcs: [
         { path: ['npcs', 'cardSections'], label: 'NPC card section customizations' },
     ],
+    lorebook: [
+        { path: ['lorebook', 'campaignPrefix'], label: 'campaign lorebook prefix' },
+        { path: ['lorebook', 'managedBooks'], label: 'managed lorebooks' },
+    ],
     writing: [
         { path: ['writingCraft', 'customStyle'], label: 'custom style notes' },
         { path: ['writingCraft', 'customBannedPhrases'], label: 'custom banned phrases' },
     ],
     rpgCombat: [
         { path: ['rpg', 'customSchemas'], label: 'custom rulesets' },
-        { path: ['combat', 'combatApiProfileId'], label: 'combat connection profile' },
-        { path: ['lorebook', 'campaignPrefix'], label: 'campaign lorebook prefix' },
     ],
     scripts: [
         { path: ['scripts', 'library'], label: 'scripts' },
@@ -107,7 +111,22 @@ export function buildTabPatch(target, source, tabIds, { replaceContent = false, 
     const patch = {};
     for (const tabId of tabIds) {
         for (const key of TAB_CONFIG_KEYS[tabId] || []) {
-            if (source?.[key] !== undefined) patch[key] = deepClone(source[key]);
+            if (source?.[key] === undefined) continue;
+            const subkeys = TAB_SUBKEYS[tabId]?.[key];
+            if (Array.isArray(subkeys)) {
+                if (!patch[key] || typeof patch[key] !== 'object') {
+                    patch[key] = deepClone(target?.[key] && typeof target[key] === 'object' ? target[key] : {});
+                }
+                for (const sk of subkeys) {
+                    if (source[key]?.[sk] !== undefined) {
+                        patch[key][sk] = deepClone(source[key][sk]);
+                    } else {
+                        delete patch[key][sk];
+                    }
+                }
+            } else {
+                patch[key] = deepClone(source[key]);
+            }
         }
         if (replaceContent) continue;
         for (const { path } of TAB_USER_CONTENT[tabId] || []) {

@@ -5,6 +5,7 @@
 
 import { getContext } from '../host/st.js';
 import { BLUEPRINTS } from '../core/config/blueprints.js';
+import { DEFAULT_LOREBOOK_CONFIG } from '../core/lorebook/schema.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 import { renderTrackerBody } from './tracker-render.js';
@@ -900,7 +901,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             const pinned = new Set(runtime.lorebook.getPinnedIds());
             const stats = runtime.lorebook.getLastTurnStats?.() || null;
             const totalTok = (stats?.staticTokens || 0) + (stats?.dynamicTokens || 0);
-            const maxTok = stats?.maxLoreTokens || cfg.lorebook?.maxLoreTokens || 1800;
+            const maxTok = stats?.maxLoreTokens || cfg.lorebook?.maxLoreTokens || DEFAULT_LOREBOOK_CONFIG.maxLoreTokens;
             const tierBadge = (e) => {
                 if (e.tier === 'anchor') return e.anchorKind === 'pinned' ? 'Anchor · Pinned' : (e.anchorKind === 'constant' ? 'Anchor · Const' : 'Anchor');
                 if (e.source === 'tool') return 'Tool';

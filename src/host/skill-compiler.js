@@ -20,6 +20,7 @@ export async function compileSkillWithAi({
     existing = {},
     schema = null,
     lorebookFilter = [],
+    lorebooksEnabled = true,
     profileId = '',
     maxTokens = 3000,
 }) {
@@ -27,7 +28,7 @@ export async function compileSkillWithAi({
     if (!name) return { ok: false, error: 'Missing skill name' };
 
     try {
-        const entries = await loadSelectedLorebookEntries(lorebookFilter);
+        const entries = await loadSelectedLorebookEntries(lorebookFilter, lorebooksEnabled);
         const lorebookText = scoreLorebookEntries(entries, [name, existing?.brief || '', ...(existing?.tags || [])], 3500);
         const messages = buildSkillCompilerMessages({ skillName: name, existing, schema, lorebookText });
 
@@ -104,6 +105,7 @@ export async function compilePendingSkills({
     registry,
     schema = null,
     lorebookFilter = [],
+    lorebooksEnabled = true,
     profileId = '',
     maxTokens = 3000,
     limit = 6,
@@ -121,6 +123,7 @@ export async function compilePendingSkills({
             existing: sk,
             schema,
             lorebookFilter,
+            lorebooksEnabled,
             profileId,
             maxTokens,
         });

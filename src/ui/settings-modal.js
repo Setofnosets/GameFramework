@@ -1,7 +1,7 @@
 /**
- * Unified 8-Tab Settings Modal:
+ * Unified 13-Tab Settings Modal:
  * Top bar: Master Power, Active Blueprint, Live Token Counter, Per-Tab Scope (This Character / Global), Analyze Card & Bootstrap.
- * Tabs: Blueprints & Modules, Workers & Connections, Trackers & World, NPC Registry, Writing & Rules, CYOA, Prompt & Token X-Ray, Appearance & Themes.
+ * Groups: Setup | AI & Automation | World & Narrative | RPG & Modules | System.
  */
 
 import { confirmProgressionSystemSwitch } from './point-allocation-modal.js';
@@ -10,6 +10,11 @@ import {
     MODULE_CATALOG,
     applyBlueprintToConfig,
 } from '../core/config/blueprints.js';
+import {
+    DEFAULT_LOREBOOK_CONFIG,
+    mergeLorebookConfig,
+    applyLorebookStrategyPreset,
+} from '../core/lorebook/schema.js';
 import { TIME_FORMATS } from '../core/time/clock.js';
 import { CYOA_SLOT_TYPES, STARTER_CYOA_CONTEXT_SLOTS } from '../core/prompt/cyoa.js';
 import { STORY_CONFIG_PRESETS, STORY_CONFIG_FIELDS, WRITING_STYLES, scanChatSlop, addCustomBannedPhrase, removeCustomBannedPhrase } from '../modules/writing-craft.js';
@@ -45,20 +50,22 @@ import { THEMES } from './themes.js';
 import { attachScrollFade, revealInStrip } from './scroll-fade.js';
 import { openTabResetDialog } from './tab-reset-dialog.js';
 import { cardSectionsSettingsHtml, bindCardSectionsSettings, mutateCardSectionsConfig } from './card-sections-settings.js';
-import { alertDialog } from './dialogs.js';
+import { alertDialog, confirmDialog } from './dialogs.js';
 
 const TABS = [
-    { id: 'blueprints', label: 'Blueprints & Modules', short: 'Blueprints' },
-    { id: 'workers', label: 'Workers & Connections', short: 'Workers' },
-    { id: 'trackers', label: 'Trackers & World', short: 'Trackers' },
-    { id: 'npcs', label: 'NPC Registry', short: 'NPCs' },
-    { id: 'writing', label: 'Writing & Rules', short: 'Writing' },
-    { id: 'cyoa', label: 'CYOA', short: 'CYOA' },
-    { id: 'rpgCombat', label: 'RPG, Classes & Combat', short: 'RPG & Combat' },
-    { id: 'scripts', label: 'Scripts & MVU', short: 'Scripts' },
-    { id: 'mapsVisuals', label: 'Maps & Visuals', short: 'Maps' },
-    { id: 'xray', label: 'Prompt & Token X-Ray', short: 'X-Ray' },
-    { id: 'appearance', label: 'Appearance & Themes', short: 'Appearance' },
+    { id: 'blueprints', label: 'Blueprints & Modules', short: 'Blueprints', group: 'Setup' },
+    { id: 'workers', label: 'Workers & Connections', short: 'Workers', group: 'AI & Automation' },
+    { id: 'decisions', label: 'Decisions', short: 'Decisions', group: 'AI & Automation' },
+    { id: 'trackers', label: 'Trackers & World', short: 'Trackers', group: 'World & Narrative' },
+    { id: 'npcs', label: 'NPC Registry', short: 'NPCs', group: 'World & Narrative' },
+    { id: 'lorebook', label: 'Lorebook', short: 'Lorebook', group: 'World & Narrative' },
+    { id: 'writing', label: 'Writing & Rules', short: 'Writing', group: 'World & Narrative' },
+    { id: 'cyoa', label: 'CYOA', short: 'CYOA', group: 'World & Narrative' },
+    { id: 'rpgCombat', label: 'RPG, Classes & Combat', short: 'RPG & Combat', group: 'RPG & Modules' },
+    { id: 'scripts', label: 'Scripts & MVU', short: 'Scripts', group: 'RPG & Modules' },
+    { id: 'mapsVisuals', label: 'Maps & Visuals', short: 'Maps', group: 'RPG & Modules' },
+    { id: 'xray', label: 'Prompt & Token X-Ray', short: 'X-Ray', group: 'System' },
+    { id: 'appearance', label: 'Appearance & Themes', short: 'Appearance', group: 'System' },
 ];
 
 function esc(s) {
@@ -77,6 +84,38 @@ export function createSettingsModalController(runtime) {
         updateScopedConfig(tabId, runtime.getCharKey(), fn);
         runtime.refreshAllUi();
         if (backdropEl) renderTabBody();
+    }
+
+    function applyBlueprintAcrossScopes(blueprintId) {
+        const bp = BLUEPRINTS[blueprintId];
+        if (!bp) return;
+        const charKey = runtime.getCharKey();
+        updateScopedConfig('blueprints', charKey, (t) => {
+            const next = applyBlueprintToConfig(t, blueprintId);
+            t.blueprintId = next.blueprintId;
+            t.modules = next.modules;
+        });
+        updateScopedConfig('xray', charKey, (t) => {
+            t.tokenBudget = bp.tokenBudget;
+        });
+        updateScopedConfig('rpgCombat', charKey, (t) => {
+            t.diceStrictness = bp.diceStrictness;
+        });
+        updateScopedConfig('writing', charKey, (t) => {
+            t.writingCraft = { ...(t.writingCraft || {}), enabled: Boolean(bp.modules?.writingCraft) };
+        });
+        runtime.refreshAllUi();
+        if (backdropEl) renderTabBody();
+    }
+
+    function switchTab(tabId) {
+        if (!TABS.some(t => t.id === tabId)) return;
+        activeTab = tabId;
+        if (!backdropEl) return;
+        backdropEl.querySelectorAll('.gf-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+        const activeBtn = backdropEl.querySelector(`.gf-nav-btn[data-tab="${activeTab}"]`);
+        if (activeBtn) revealInStrip(backdropEl.querySelector('.gf-settings-nav'), activeBtn);
+        renderTabBody();
     }
 
     function openReset(tabs, from = 'defaults') {
@@ -109,9 +148,7 @@ export function createSettingsModalController(runtime) {
         modal.querySelectorAll('.gf-close').forEach(b => b.addEventListener('click', () => modal.remove()));
         modal.querySelector('.gf-apply').addEventListener('click', () => {
             if (preview.recommendedBlueprint && BLUEPRINTS[preview.recommendedBlueprint]) {
-                mutate('blueprints', (target) => {
-                    Object.assign(target, applyBlueprintToConfig(target, preview.recommendedBlueprint));
-                });
+                applyBlueprintAcrossScopes(preview.recommendedBlueprint);
             }
             if (preview.world) {
                 runtime.store.recordUserEdit('world', { delta: preview.world, summary: 'Card Analyzer bootstrap' });
@@ -177,27 +214,177 @@ export function createSettingsModalController(runtime) {
             `;
             body.querySelectorAll('.gf-bp-card').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    const id = btn.dataset.bp;
-                    mutate('blueprints', (t) => Object.assign(t, applyBlueprintToConfig(t, id)));
+                    applyBlueprintAcrossScopes(btn.dataset.bp);
                 });
             });
             body.querySelectorAll('input[data-mod]').forEach(cb => {
                 cb.addEventListener('change', () => {
+                    const modId = cb.dataset.mod;
+                    const checked = cb.checked;
+                    if (modId === 'writingCraft') {
+                        updateScopedConfig('writing', runtime.getCharKey(), (t) => {
+                            t.writingCraft = { ...(t.writingCraft || {}), enabled: checked };
+                        });
+                    }
                     mutate('blueprints', (t) => {
-                        t.modules = { ...(t.modules || {}), [cb.dataset.mod]: cb.checked };
+                        t.modules = { ...(t.modules || {}), [modId]: checked };
                     });
                 });
             });
             return;
         }
 
-        // ── 2. Workers & Connections ────────────────────────────────────────
+        // ── 2. Workers & Connections (Global Infrastructure + Decisions Connection) ──
         if (activeTab === 'workers') {
             const profiles = listConnectionProfiles();
             const makeOpts = (selectedId) => `<option value="">(Use Default Clerk / Active ST)</option>` + profiles.map(p =>
                 `<option value="${esc(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${esc(p.name)} (${esc(p.api || 'auto')})</option>`
             ).join('');
             const ov = cfg.workers?.overrides || {};
+            const dCfg = mergeDecisionsConfig(cfg.decisions);
+            const telemetry = runtime.decisions?.getLastTelemetry?.() || {};
+
+            body.innerHTML = `
+                <div class="gf-form-row">
+                    <label>Default Fast Clerk Connection Profile</label>
+                    <select id="gf-clerk-profile" class="gf-input">${makeOpts(cfg.workers?.defaultClerkProfileId || '')}</select>
+                </div>
+                <div class="gf-chips" style="margin-bottom:8px;">
+                    <button type="button" id="gf-test-worker" class="gf-btn-xs gf-btn-primary"><i class="fa-solid fa-plug" aria-hidden="true"></i> Test Connection</button>
+                    <button type="button" id="gf-open-plog" class="gf-btn-xs"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Background Prompt Log</button>
+                    <span id="gf-test-worker-out" class="gf-muted-sm"></span>
+                </div>
+                <div class="gf-section-label">Per-Worker Profile Overrides</div>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row"><label>Lorebook Agent</label><select class="gf-input gf-w-ov" data-k="lorebookAgent">${makeOpts(ov.lorebookAgent || '')}</select></div>
+                    <div class="gf-form-row"><label>World Progression</label><select class="gf-input gf-w-ov" data-k="worldProgression">${makeOpts(ov.worldProgression || '')}</select></div>
+                    <div class="gf-form-row"><label>Combat AI / Architect</label><select class="gf-input gf-w-ov" data-k="combatAi">${makeOpts(ov.combatAi || '')}</select></div>
+                    <div class="gf-form-row"><label>Compilers &amp; Wizards</label><select class="gf-input gf-w-ov" data-k="wizards">${makeOpts(ov.wizards || '')}</select></div>
+                    <div class="gf-form-row"><label>Card Importer (NPC parse, story fit, form fit)</label><select class="gf-input gf-w-ov" data-k="cardParser">${makeOpts(ov.cardParser || '')}</select></div>
+                    <div class="gf-form-row"><label>Off-screen Life (what NPCs do while away)</label><select class="gf-input gf-w-ov" data-k="offscreenLife">${makeOpts(ov.offscreenLife || '')}</select></div>
+                    <div class="gf-form-row"><label>Casting Director (who gets full NPC dossiers)</label><select class="gf-input gf-w-ov" data-k="castingDirector">${makeOpts(ov.castingDirector || '')}</select></div>
+                    <div class="gf-form-row"><label>Spatial Map Updater</label><select class="gf-input gf-w-ov" data-k="maps">${makeOpts(ov.maps || '')}</select></div>
+                </div>
+                <div class="gf-form-row">
+                    <label>Clerk Max Response Tokens</label>
+                    <input id="gf-clerk-maxtok" type="number" class="gf-input" min="256" max="8192" value="${cfg.workers?.maxTokens || 4000}" />
+                </div>
+                <div class="gf-form-row">
+                    <label>Send Guard Wait Timeout (ms)</label>
+                    <input id="gf-clerk-timeout" type="number" class="gf-input" min="2000" max="90000" value="${cfg.workers?.sendGuardTimeoutMs || 30000}" />
+                </div>
+                <label class="gf-toggle-row">
+                    <input id="gf-clerk-autorun" type="checkbox" ${cfg.workers?.autoRunClerk !== false ? 'checked' : ''} />
+                    <span>Automatically run batched Clerk after every assistant reply</span>
+                </label>
+
+                <hr style="border:none;border-top:1px solid var(--gf-border);margin:14px 0;" />
+                <div class="gf-section-label">Decisions Connection (<code>POST /api/v1/decisions</code>)</div>
+                ${telemetry.lastTransport ? `<div class="gf-muted-sm" style="margin-bottom:6px;">Last call: ${esc(telemetry.lastTransport)} (${telemetry.lastLatencyMs || 0}ms)${telemetry.lastError ? ` · Last error: ${esc(telemetry.lastError)}` : ''}</div>` : ''}
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Connection Transport Mode</label>
+                        <select id="gf-dec-mode" class="gf-input">
+                            <option value="hybrid" ${dCfg.mode === 'hybrid' ? 'selected' : ''}>Hybrid: Direct /v1/decisions + ST Profile Fallback</option>
+                            <option value="direct" ${dCfg.mode === 'direct' ? 'selected' : ''}>Direct /v1/decisions Endpoint Only</option>
+                            <option value="profile" ${dCfg.mode === 'profile' ? 'selected' : ''}>ST Connection Profile Emulation Only</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Fallback ST Connection Profile</label>
+                        <select id="gf-dec-fb-profile" class="gf-input">${makeOpts(dCfg.fallbackProfileId || '')}</select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Decisions Endpoint URL</label>
+                        <input id="gf-dec-url" class="gf-input" placeholder="https://openrouter.ai/api/v1/decisions" value="${esc(dCfg.endpointUrl || '')}" />
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Bearer API Key (optional for local SGLang/vLLM)</label>
+                        <input id="gf-dec-key" type="password" class="gf-input" placeholder="sk-or-..." value="${esc(dCfg.apiKey || '')}" />
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Decisions Model Slug</label>
+                        <input id="gf-dec-model" class="gf-input" list="gf-dec-model-list" placeholder="liquid/d1.2" value="${esc(dCfg.model || 'liquid/d1.2')}" />
+                        <datalist id="gf-dec-model-list">
+                            <option value="liquid/d1.2"></option>
+                            <option value="typesafe/jev-1.14"></option>
+                            <option value="cloudflare/clef-flash"></option>
+                            <option value="inception/mercury-decide"></option>
+                            <option value="google/gemini-decision-2"></option>
+                        </datalist>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Request Timeout (ms)</label>
+                        <input id="gf-dec-timeout" type="number" class="gf-input" min="1000" max="30000" value="${dCfg.timeoutMs || 8000}" />
+                    </div>
+                </div>
+                <div class="gf-chips" style="margin-bottom:10px;">
+                    <button type="button" id="gf-dec-test" class="gf-btn-xs gf-btn-primary"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Test Decisions Connection</button>
+                    <button type="button" id="gf-dec-discover" class="gf-btn-xs"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Discover Models</button>
+                    <span id="gf-dec-test-out" class="gf-muted-sm"></span>
+                </div>
+                <div class="gf-card" style="padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span class="gf-muted-sm">Decisions Engine: <strong>${dCfg.enabled ? 'Enabled' : 'Disabled'}</strong> · Policies, branching, and custom watchers live on the dedicated <em>Decisions</em> tab (independently scopeable per character).</span>
+                    <button type="button" id="gf-jump-decisions" class="gf-btn-xs">Configure Decisions Policies &amp; Watchers →</button>
+                </div>
+            `;
+
+            const mutateDecConn = (fn) => mutate('workers', t => {
+                t.decisions = mergeDecisionsConfig(t.decisions);
+                fn(t.decisions);
+            });
+
+            body.querySelector('#gf-clerk-profile').addEventListener('change', (e) => mutate('workers', t => { t.workers.defaultClerkProfileId = e.target.value; }));
+            body.querySelectorAll('.gf-w-ov').forEach(sel => sel.addEventListener('change', () => mutate('workers', t => {
+                t.workers.overrides = { ...(t.workers.overrides || {}), [sel.dataset.k]: sel.value };
+            })));
+            body.querySelector('#gf-test-worker').addEventListener('click', async () => {
+                const out = body.querySelector('#gf-test-worker-out');
+                out.textContent = 'Testing...';
+                const res = await runtime.clerk.testWorkerConnection(cfg.workers?.defaultClerkProfileId || '');
+                out.textContent = res.ok ? `✓ ${res.message || `Connected (${res.ms || 0}ms)`}` : `✗ ${res.message || res.error || 'Failed'}`;
+            });
+            body.querySelector('#gf-open-plog').addEventListener('click', () => openPromptLogModal(runtime));
+            body.querySelector('#gf-clerk-maxtok').addEventListener('change', (e) => mutate('workers', t => { t.workers.maxTokens = Number(e.target.value) || 4000; }));
+            body.querySelector('#gf-clerk-timeout').addEventListener('change', (e) => mutate('workers', t => { t.workers.sendGuardTimeoutMs = Number(e.target.value) || 30000; }));
+            body.querySelector('#gf-clerk-autorun').addEventListener('change', (e) => mutate('workers', t => { t.workers.autoRunClerk = e.target.checked; }));
+
+            // Decisions Connection bindings
+            body.querySelector('#gf-dec-mode')?.addEventListener('change', (e) => mutateDecConn(d => { d.mode = e.target.value; }));
+            body.querySelector('#gf-dec-fb-profile')?.addEventListener('change', (e) => mutateDecConn(d => { d.fallbackProfileId = e.target.value; }));
+            body.querySelector('#gf-dec-url')?.addEventListener('change', (e) => mutateDecConn(d => { d.endpointUrl = e.target.value.trim(); }));
+            body.querySelector('#gf-dec-key')?.addEventListener('change', (e) => mutateDecConn(d => { d.apiKey = e.target.value.trim(); }));
+            body.querySelector('#gf-dec-model')?.addEventListener('change', (e) => mutateDecConn(d => { d.model = e.target.value.trim() || 'liquid/d1.2'; }));
+            body.querySelector('#gf-dec-timeout')?.addEventListener('change', (e) => mutateDecConn(d => { d.timeoutMs = Number(e.target.value) || 8000; }));
+
+            body.querySelector('#gf-dec-test')?.addEventListener('click', async () => {
+                const out = body.querySelector('#gf-dec-test-out');
+                out.textContent = 'Testing...';
+                const res = await runtime.decisions.testDecisionsConnection(runtime.getConfig().decisions);
+                out.textContent = res.ok ? `✓ ${res.message}` : `✗ ${res.message || 'Failed'}`;
+            });
+
+            body.querySelector('#gf-dec-discover')?.addEventListener('click', async () => {
+                const out = body.querySelector('#gf-dec-test-out');
+                const cur = mergeDecisionsConfig(runtime.getConfig().decisions);
+                out.textContent = 'Discovering decision models...';
+                const res = await discoverDecisionModels({ endpointUrl: cur.endpointUrl, apiKey: cur.apiKey, timeoutMs: cur.timeoutMs });
+                if (!res.ok || !res.models.length) {
+                    out.textContent = `✗ ${res.error || 'No models returned'}`;
+                    return;
+                }
+                const dl = body.querySelector('#gf-dec-model-list');
+                if (dl) {
+                    dl.innerHTML = res.models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+                }
+                out.textContent = `✓ Found ${res.models.length} decision model(s) in dropdown list`;
+            });
+            body.querySelector('#gf-jump-decisions')?.addEventListener('click', () => switchTab('decisions'));
+            return;
+        }
+
+        // ── 3. Decisions (Policies, Branching & Watchers — Character-Scopeable) ──
+        if (activeTab === 'decisions') {
             const dCfg = mergeDecisionsConfig(cfg.decisions);
             const dt = dCfg.tasks;
             const customList = (dCfg.customList || []).map((w, i) => normalizeCustomDecisionWatcher(w, i));
@@ -337,6 +524,20 @@ export function createSettingsModalController(runtime) {
                 </div>
             `;
 
+            const loreExpExtra = `
+                <details class="gf-details" style="margin-top:4px;">
+                    <summary class="gf-muted-sm">Edit Expansion Prompt Instructions</summary>
+                    <div class="gf-form-row" style="margin-top:6px;">
+                        <label>Entity Extraction Instructions</label>
+                        <textarea class="gf-input gf-dec-task-prop" data-task="lorebookExpansion" data-prop="entityInstructions" rows="2" style="width:100%;">${esc(dt.lorebookExpansion?.entityInstructions || '')}</textarea>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Concept Extraction Instructions</label>
+                        <textarea class="gf-input gf-dec-task-prop" data-task="lorebookExpansion" data-prop="conceptInstructions" rows="2" style="width:100%;">${esc(dt.lorebookExpansion?.conceptInstructions || '')}</textarea>
+                    </div>
+                </details>
+            `;
+
             const castExtra = `
                 <div class="gf-form-row" style="margin-top:4px;">
                     <label>Max Auto-Cast NPC Candidates Scored Per Turn</label>
@@ -345,91 +546,21 @@ export function createSettingsModalController(runtime) {
             `;
 
             body.innerHTML = `
-                <div class="gf-form-row">
-                    <label>Default Fast Clerk Connection Profile</label>
-                    <select id="gf-clerk-profile" class="gf-input">${makeOpts(cfg.workers?.defaultClerkProfileId || '')}</select>
-                </div>
-                <div class="gf-chips" style="margin-bottom:8px;">
-                    <button type="button" id="gf-test-worker" class="gf-btn-xs gf-btn-primary"><i class="fa-solid fa-plug" aria-hidden="true"></i> Test Connection</button>
-                    <button type="button" id="gf-open-plog" class="gf-btn-xs"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Background Prompt Log</button>
-                    <span id="gf-test-worker-out" class="gf-muted-sm"></span>
-                </div>
-                <div class="gf-section-label">Per-Worker Profile Overrides</div>
-                <div class="gf-form-grid">
-                    <div class="gf-form-row"><label>Lorebook Agent</label><select class="gf-input gf-w-ov" data-k="lorebookAgent">${makeOpts(ov.lorebookAgent || '')}</select></div>
-                    <div class="gf-form-row"><label>World Progression</label><select class="gf-input gf-w-ov" data-k="worldProgression">${makeOpts(ov.worldProgression || '')}</select></div>
-                    <div class="gf-form-row"><label>Combat AI / Architect</label><select class="gf-input gf-w-ov" data-k="combatAi">${makeOpts(ov.combatAi || '')}</select></div>
-                    <div class="gf-form-row"><label>Compilers & Wizards</label><select class="gf-input gf-w-ov" data-k="wizards">${makeOpts(ov.wizards || '')}</select></div>
-                    <div class="gf-form-row"><label>Card Importer (NPC parse, story fit, form fit)</label><select class="gf-input gf-w-ov" data-k="cardParser">${makeOpts(ov.cardParser || '')}</select></div>
-                    <div class="gf-form-row"><label>Off-screen Life (what NPCs do while away)</label><select class="gf-input gf-w-ov" data-k="offscreenLife">${makeOpts(ov.offscreenLife || '')}</select></div>
-                    <div class="gf-form-row"><label>Casting Director (who gets full NPC dossiers)</label><select class="gf-input gf-w-ov" data-k="castingDirector">${makeOpts(ov.castingDirector || '')}</select></div>
-                </div>
-                <div class="gf-form-row">
-                    <label>Clerk Max Response Tokens</label>
-                    <input id="gf-clerk-maxtok" type="number" class="gf-input" min="256" max="8192" value="${cfg.workers?.maxTokens || 4000}" />
-                </div>
-                <div class="gf-form-row">
-                    <label>Send Guard Wait Timeout (ms)</label>
-                    <input id="gf-clerk-timeout" type="number" class="gf-input" min="2000" max="90000" value="${cfg.workers?.sendGuardTimeoutMs || 30000}" />
-                </div>
-                <label class="gf-toggle-row">
-                    <input id="gf-clerk-autorun" type="checkbox" ${cfg.workers?.autoRunClerk !== false ? 'checked' : ''} />
-                    <span>Automatically run batched Clerk after every assistant reply</span>
-                </label>
-
-                <hr style="border:none;border-top:1px solid var(--gf-border);margin:14px 0;" />
-                <div class="gf-section-label">Decisions Connection (<code>POST /api/v1/decisions</code>)</div>
-                <label class="gf-toggle-row">
+                <label class="gf-toggle-row" style="margin-bottom:8px;">
                     <input id="gf-dec-enable" type="checkbox" ${dCfg.enabled ? 'checked' : ''} />
                     <span><strong>Enable Decisions API Engine</strong> (fast single-pass typed judgments, probabilities &amp; gating)</span>
                 </label>
-                ${telemetry.lastTransport ? `<div class="gf-muted-sm" style="margin-bottom:6px;">Last call: ${esc(telemetry.lastTransport)} (${telemetry.lastLatencyMs || 0}ms)${telemetry.lastError ? ` · Last error: ${esc(telemetry.lastError)}` : ''}</div>` : ''}
-                <div class="gf-form-grid">
-                    <div class="gf-form-row">
-                        <label>Connection Transport Mode</label>
-                        <select id="gf-dec-mode" class="gf-input">
-                            <option value="hybrid" ${dCfg.mode === 'hybrid' ? 'selected' : ''}>Hybrid: Direct /v1/decisions + ST Profile Fallback</option>
-                            <option value="direct" ${dCfg.mode === 'direct' ? 'selected' : ''}>Direct /v1/decisions Endpoint Only</option>
-                            <option value="profile" ${dCfg.mode === 'profile' ? 'selected' : ''}>ST Connection Profile Emulation Only</option>
-                        </select>
+                <div class="gf-card" style="padding:8px 10px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <div class="gf-muted-sm">
+                        <strong>Connection:</strong> mode <code>${esc(dCfg.mode || 'hybrid')}</code> · model <code>${esc(dCfg.model || 'liquid/d1.2')}</code>${dCfg.endpointUrl ? ` · ${esc(dCfg.endpointUrl)}` : ''}${telemetry.lastTransport ? ` · last call: ${esc(telemetry.lastTransport)} (${telemetry.lastLatencyMs || 0}ms)` : ''}${telemetry.lastError ? ` · error: ${esc(telemetry.lastError)}` : ''}
                     </div>
-                    <div class="gf-form-row">
-                        <label>Fallback ST Connection Profile</label>
-                        <select id="gf-dec-fb-profile" class="gf-input">${makeOpts(dCfg.fallbackProfileId || '')}</select>
-                    </div>
-                    <div class="gf-form-row">
-                        <label>Decisions Endpoint URL</label>
-                        <input id="gf-dec-url" class="gf-input" placeholder="https://openrouter.ai/api/v1/decisions" value="${esc(dCfg.endpointUrl || '')}" />
-                    </div>
-                    <div class="gf-form-row">
-                        <label>Bearer API Key (optional for local SGLang/vLLM)</label>
-                        <input id="gf-dec-key" type="password" class="gf-input" placeholder="sk-or-..." value="${esc(dCfg.apiKey || '')}" />
-                    </div>
-                    <div class="gf-form-row">
-                        <label>Decisions Model Slug</label>
-                        <input id="gf-dec-model" class="gf-input" list="gf-dec-model-list" placeholder="liquid/d1.2" value="${esc(dCfg.model || 'liquid/d1.2')}" />
-                        <datalist id="gf-dec-model-list">
-                            <option value="liquid/d1.2"></option>
-                            <option value="typesafe/jev-1.14"></option>
-                            <option value="cloudflare/clef-flash"></option>
-                            <option value="inception/mercury-decide"></option>
-                            <option value="google/gemini-decision-2"></option>
-                        </datalist>
-                    </div>
-                    <div class="gf-form-row">
-                        <label>Request Timeout (ms)</label>
-                        <input id="gf-dec-timeout" type="number" class="gf-input" min="1000" max="30000" value="${dCfg.timeoutMs || 8000}" />
-                    </div>
-                </div>
-                <div class="gf-chips" style="margin-bottom:10px;">
-                    <button type="button" id="gf-dec-test" class="gf-btn-xs gf-btn-primary"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Test Decisions Connection</button>
-                    <button type="button" id="gf-dec-discover" class="gf-btn-xs"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Discover Models</button>
-                    <span id="gf-dec-test-out" class="gf-muted-sm"></span>
+                    <button type="button" id="gf-jump-workers" class="gf-btn-xs">Edit Connection in Workers →</button>
                 </div>
 
                 <div class="gf-section-label">Built-In Decisions Policy Table</div>
                 <div id="gf-dec-policy-list">
                     ${policyThreshold('branchResolution', BUILT_IN_DECISIONS.branchResolution.label, branchExtra)}
+                    ${policyThreshold('lorebookExpansion', BUILT_IN_DECISIONS.lorebookExpansion.label, loreExpExtra)}
                     ${policyThreshold('lorebookActivation', BUILT_IN_DECISIONS.lorebookActivation.label, loreExtra)}
                     ${policyThreshold('lorebookChronicleGate', BUILT_IN_DECISIONS.lorebookChronicleGate.label)}
                     ${policyThreshold('cyoaTuning', BUILT_IN_DECISIONS.cyoaTuning.label)}
@@ -501,62 +632,25 @@ export function createSettingsModalController(runtime) {
                 <button type="button" id="gf-dec-add-custom" class="gf-btn">+ Add Decision Watcher</button>
             `;
 
-            const mutateDec = (fn) => mutate('workers', t => {
+            const mutateDec = (fn) => mutate('decisions', t => {
                 t.decisions = mergeDecisionsConfig(t.decisions);
                 fn(t.decisions);
             });
 
-            body.querySelector('#gf-clerk-profile').addEventListener('change', (e) => mutate('workers', t => { t.workers.defaultClerkProfileId = e.target.value; }));
-            body.querySelectorAll('.gf-w-ov').forEach(sel => sel.addEventListener('change', () => mutate('workers', t => {
-                t.workers.overrides = { ...(t.workers.overrides || {}), [sel.dataset.k]: sel.value };
-            })));
-            body.querySelector('#gf-test-worker').addEventListener('click', async () => {
-                const out = body.querySelector('#gf-test-worker-out');
-                out.textContent = 'Testing...';
-                const res = await runtime.clerk.testWorkerConnection(cfg.workers?.defaultClerkProfileId || '');
-                out.textContent = res.ok ? `✓ ${res.message || `Connected (${res.ms || 0}ms)`}` : `✗ ${res.message || res.error || 'Failed'}`;
-            });
-            body.querySelector('#gf-open-plog').addEventListener('click', () => openPromptLogModal(runtime));
-            body.querySelector('#gf-clerk-maxtok').addEventListener('change', (e) => mutate('workers', t => { t.workers.maxTokens = Number(e.target.value) || 4000; }));
-            body.querySelector('#gf-clerk-timeout').addEventListener('change', (e) => mutate('workers', t => { t.workers.sendGuardTimeoutMs = Number(e.target.value) || 30000; }));
-            body.querySelector('#gf-clerk-autorun').addEventListener('change', (e) => mutate('workers', t => { t.workers.autoRunClerk = e.target.checked; }));
-
-            // Decisions Connection bindings
             body.querySelector('#gf-dec-enable')?.addEventListener('change', (e) => mutateDec(d => { d.enabled = e.target.checked; }));
-            body.querySelector('#gf-dec-mode')?.addEventListener('change', (e) => mutateDec(d => { d.mode = e.target.value; }));
-            body.querySelector('#gf-dec-fb-profile')?.addEventListener('change', (e) => mutateDec(d => { d.fallbackProfileId = e.target.value; }));
-            body.querySelector('#gf-dec-url')?.addEventListener('change', (e) => mutateDec(d => { d.endpointUrl = e.target.value.trim(); }));
-            body.querySelector('#gf-dec-key')?.addEventListener('change', (e) => mutateDec(d => { d.apiKey = e.target.value.trim(); }));
-            body.querySelector('#gf-dec-model')?.addEventListener('change', (e) => mutateDec(d => { d.model = e.target.value.trim() || 'liquid/d1.2'; }));
-            body.querySelector('#gf-dec-timeout')?.addEventListener('change', (e) => mutateDec(d => { d.timeoutMs = Number(e.target.value) || 8000; }));
-
-            body.querySelector('#gf-dec-test')?.addEventListener('click', async () => {
-                const out = body.querySelector('#gf-dec-test-out');
-                out.textContent = 'Testing...';
-                const res = await runtime.decisions.testDecisionsConnection(runtime.getConfig().decisions);
-                out.textContent = res.ok ? `✓ ${res.message}` : `✗ ${res.message || 'Failed'}`;
-            });
-
-            body.querySelector('#gf-dec-discover')?.addEventListener('click', async () => {
-                const out = body.querySelector('#gf-dec-test-out');
-                const cur = mergeDecisionsConfig(runtime.getConfig().decisions);
-                out.textContent = 'Discovering decision models...';
-                const res = await discoverDecisionModels({ endpointUrl: cur.endpointUrl, apiKey: cur.apiKey, timeoutMs: cur.timeoutMs });
-                if (!res.ok || !res.models.length) {
-                    out.textContent = `✗ ${res.error || 'No models returned'}`;
-                    return;
-                }
-                const dl = body.querySelector('#gf-dec-model-list');
-                if (dl) {
-                    dl.innerHTML = res.models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
-                }
-                out.textContent = `✓ Found ${res.models.length} decision model(s) in dropdown list`;
-            });
+            body.querySelector('#gf-jump-workers')?.addEventListener('click', () => switchTab('workers'));
 
             // Built-in Policy Table bindings
-            body.querySelectorAll('.gf-dec-task-en').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
-                d.tasks[cb.dataset.task].enabled = cb.checked;
-            })));
+            body.querySelectorAll('.gf-dec-task-en').forEach(cb => cb.addEventListener('change', () => {
+                if (cb.dataset.task === 'lorebookExpansion') {
+                    updateScopedConfig('lorebook', runtime.getCharKey(), t => {
+                        t.lorebook = { ...mergeLorebookConfig(t.lorebook), decisionsExpansionEnabled: cb.checked };
+                    });
+                }
+                mutateDec(d => {
+                    d.tasks[cb.dataset.task].enabled = cb.checked;
+                });
+            }));
             body.querySelectorAll('.gf-dec-task-bool').forEach(cb => cb.addEventListener('change', () => mutateDec(d => {
                 d.tasks[cb.dataset.task][cb.dataset.prop] = cb.checked;
             })));
@@ -627,7 +721,7 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 3. Trackers & World ─────────────────────────────────────────────
+        // ── 4. Trackers & World ─────────────────────────────────────────────
         if (activeTab === 'trackers') {
             body.innerHTML = `
                 <div class="gf-form-row">
@@ -639,6 +733,16 @@ export function createSettingsModalController(runtime) {
                 <div class="gf-form-row">
                     <label>Auto-evict unmentioned cast to offscreen after N turns</label>
                     <input id="gf-stale-turns" type="number" class="gf-input" min="2" max="50" value="${cfg.world?.staleAfterTurns ?? 8}" />
+                </div>
+                <div class="gf-section-label">World Progression</div>
+                ${!cfg.modules?.worldProgression ? '<div class="gf-muted-sm" style="margin-bottom:4px;color:var(--gf-warn);">The Clock-Driven World Progression module is off in Blueprints, so progression ticks will not run.</div>' : ''}
+                <label class="gf-toggle-row">
+                    <input id="gf-wp-autorun" type="checkbox" ${cfg.worldProgression?.autoRun !== false ? 'checked' : ''} />
+                    <span>Auto-run World Progression after turns</span>
+                </label>
+                <div class="gf-form-row">
+                    <label>World Progression Interval (in-world hours)</label>
+                    <input id="gf-wp-hrs" type="number" class="gf-input" min="1" max="168" value="${cfg.worldProgression?.intervalHours ?? 24}" />
                 </div>
                 <div class="gf-section-label">Bond Axis Packs</div>
                 <div class="gf-mod-grid">
@@ -674,6 +778,8 @@ export function createSettingsModalController(runtime) {
             `;
             body.querySelector('#gf-time-fmt').addEventListener('change', e => mutate('trackers', t => { t.world.timeFormat = e.target.value; }));
             body.querySelector('#gf-stale-turns').addEventListener('change', e => mutate('trackers', t => { t.world.staleAfterTurns = Number(e.target.value) || 8; }));
+            body.querySelector('#gf-wp-autorun')?.addEventListener('change', e => mutate('trackers', t => { t.worldProgression = { ...(t.worldProgression || {}), autoRun: e.target.checked }; }));
+            body.querySelector('#gf-wp-hrs')?.addEventListener('change', e => mutate('trackers', t => { t.worldProgression = { ...(t.worldProgression || {}), intervalHours: Math.max(1, Number(e.target.value) || 24) }; }));
             body.querySelectorAll('input[data-pack]').forEach(cb => {
                 cb.addEventListener('change', () => mutate('trackers', t => {
                     const set = new Set(t.bonds.packs || []);
@@ -708,9 +814,11 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 4. NPC Registry ─────────────────────────────────────────────────
+        // ── 5. NPC Registry ─────────────────────────────────────────────────
         if (activeTab === 'npcs') {
             const npcs = Object.values(runtime.store.getState('npcs')?.records || {});
+            const dCfg = mergeDecisionsConfig(cfg.decisions);
+            const decCastActive = Boolean(dCfg.enabled && dCfg.tasks?.npcCasting?.enabled);
             body.innerHTML = `
                 <div class="gf-form-row">
                     <label>Full NPC dossiers per turn (pinned &amp; on-screen NPCs always get one)</label>
@@ -721,6 +829,12 @@ export function createSettingsModalController(runtime) {
                     <input id="gf-npc-stubs" type="number" class="gf-input" min="0" max="40" value="${cfg.npcs?.maxStubs ?? 10}" />
                 </div>
                 <div class="gf-section-label">Casting Director (AI picks who gets the free full slots)</div>
+                ${decCastActive ? `
+                    <div class="gf-card" style="padding:8px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-color:var(--gf-accent);">
+                        <span class="gf-muted-sm"><i class="fa-solid fa-bolt" aria-hidden="true"></i> <strong>Instant Decisions Casting</strong> is active and overriding the periodic LLM Casting Director timer below.</span>
+                        <button type="button" id="gf-npc-jump-dec" class="gf-btn-xs">Configure in Decisions →</button>
+                    </div>
+                ` : ''}
                 <label class="gf-toggle-row"><input id="gf-cast-on" type="checkbox" ${cfg.npcs?.casting?.enabled ? 'checked' : ''}> <span>Enable the casting director (uses the "Casting Director" worker profile)</span></label>
                 <div class="gf-form-grid gf-field-grid">
                     <div class="gf-form-row">
@@ -757,6 +871,7 @@ export function createSettingsModalController(runtime) {
                 </div>
             `;
             bindCardSectionsSettings(body, cfg, (fn) => mutate('npcs', t => mutateCardSectionsConfig(t, fn)));
+            body.querySelector('#gf-npc-jump-dec')?.addEventListener('click', () => switchTab('decisions'));
             body.querySelector('#gf-npc-limit').addEventListener('change', e => mutate('npcs', t => { t.npcs.injectionLimit = Number(e.target.value) || 3; }));
             const castCfg = (t) => { t.npcs.casting = { enabled: false, everyTurns: 4, onSceneChange: true, ...(t.npcs.casting || {}) }; return t.npcs.casting; };
             body.querySelector('#gf-npc-stubs').addEventListener('change', e => mutate('npcs', t => { t.npcs.maxStubs = Math.max(0, Number(e.target.value) || 0); }));
@@ -778,17 +893,233 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 5. Writing & Rules ──────────────────────────────────────────────
+        // ── 6. Lorebook ─────────────────────────────────────────────────────
+        if (activeTab === 'lorebook') {
+            const loreCfg = mergeLorebookConfig(cfg.lorebook);
+            const dCfg = mergeDecisionsConfig(cfg.decisions);
+            const loreModOn = Boolean(cfg.modules?.lorebookAgent);
+            const strategy = loreCfg.strategy || 'hybrid_expansion';
+            const isZeroApi = strategy === 'bm25_graph';
+            const wantsDecisions = strategy === 'hybrid_expansion' || strategy === 'full_stack';
+            const overBudget = (loreCfg.maxLoreTokens ?? DEFAULT_LOREBOOK_CONFIG.maxLoreTokens) > (cfg.tokenBudget || 1600);
+            const availBooks = runtime.listLorebooks?.() || [];
+            const existingCampaignBooks = runtime.lorebook?.getExistingCampaignBookNames?.() || [];
+            const managedSet = new Set(loreCfg.managedBooks || []);
+            const decChronicleActive = Boolean(dCfg.enabled && dCfg.tasks?.lorebookChronicleGate?.enabled);
+
+            body.innerHTML = `
+                ${!loreModOn ? `
+                    <div class="gf-card" style="padding:8px 10px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-color:var(--gf-warn);">
+                        <span class="gf-muted-sm"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> The <strong>Lorebook Agent &amp; External Indexer</strong> module is currently off in Blueprints.</span>
+                        <button type="button" id="gf-lore-enable-mod" class="gf-btn-xs gf-btn-primary">Enable Lorebook Agent</button>
+                    </div>
+                ` : ''}
+                <div class="gf-section-label">Retrieval Strategy &amp; Budget</div>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Lorebook Strategy</label>
+                        <select id="gf-lore-strategy" class="gf-input">
+                            ${[
+                                ['hybrid_expansion', 'Lean Semantic Hybrid — A+C+E (Recommended)'],
+                                ['bm25_graph', 'Local BM25 + Working Memory — A+C (Zero-API)'],
+                                ['full_stack', 'Full Stack + Narrator Tools'],
+                                ['legacy', 'Legacy Keyword + Agent'],
+                            ].map(([v, l]) => `<option value="${v}" ${strategy === v ? 'selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Native ST World Info Coexistence</label>
+                        <select id="gf-lore-coex" class="gf-input">
+                            ${[
+                                ['supplement', 'Supplement & Dedupe Native WI (Recommended)'],
+                                ['gf_managed', 'GF-Managed Primary'],
+                                ['independent', 'Independent'],
+                            ].map(([v, l]) => `<option value="${v}" ${(loreCfg.nativeCoexistence || 'supplement') === v ? 'selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+                ${wantsDecisions && !dCfg.enabled ? `
+                    <div class="gf-card" style="padding:8px 10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <span class="gf-muted-sm">This strategy uses the Decisions Engine for query expansion / reranking, which is currently disabled (falling back to local BM25 + Working Memory).</span>
+                        <button type="button" id="gf-lore-jump-dec" class="gf-btn-xs">Enable Decisions →</button>
+                    </div>
+                ` : ''}
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Scene Anchor Placement</label>
+                        <select id="gf-lore-anchor" class="gf-input">
+                            <option value="static_tail" ${(loreCfg.anchorPlacement || 'static_tail') === 'static_tail' ? 'selected' : ''}>Static Zone Tail (Prompt-Cache Friendly)</option>
+                            <option value="static_head" ${loreCfg.anchorPlacement === 'static_head' ? 'selected' : ''}>Static Zone Head (Maximum Cache Prefix)</option>
+                            <option value="dynamic" ${loreCfg.anchorPlacement === 'dynamic' ? 'selected' : ''}>Dynamic Zone (Per-Turn Budgeted)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Lorebook Max Activations</label>
+                        <input id="gf-lore-max" type="number" class="gf-input" min="2" max="30" value="${loreCfg.maxActivations ?? 12}" />
+                    </div>
+                </div>
+                <div class="gf-form-row">
+                    <label>Max Lore Tokens</label>
+                    <input id="gf-lore-tokens" type="number" class="gf-input" min="200" max="64000" step="100" value="${loreCfg.maxLoreTokens ?? DEFAULT_LOREBOOK_CONFIG.maxLoreTokens}" />
+                </div>
+                ${overBudget ? `
+                    <div class="gf-card" style="padding:8px 10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-color:var(--gf-warn);">
+                        <span class="gf-muted-sm"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Max Lore Tokens (<strong>${loreCfg.maxLoreTokens}</strong>) exceeds your Smart Context Budget Ceiling (<strong>${cfg.tokenBudget || 1600}</strong> tok). Static anchors can squeeze the Dynamic Zone.</span>
+                        <button type="button" id="gf-lore-jump-xray" class="gf-btn-xs">Open X-Ray Budget →</button>
+                    </div>
+                ` : ''}
+                <label class="gf-toggle-row"><input id="gf-lore-tools" type="checkbox" ${loreCfg.narratorToolsEnabled ? 'checked' : ''} /> <span>Narrator Lookup Tools (SearchLorebook / ReadLoreEntry)</span></label>
+
+                <div class="gf-section-label">Chronicle &amp; Campaign Books</div>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Campaign Lorebook Prefix</label>
+                        <input id="gf-lore-prefix" type="text" class="gf-input" placeholder="Auto (character name)" value="${esc(loreCfg.campaignPrefix || '')}" />
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Chronicle Pass Interval (turns)</label>
+                        <input id="gf-lore-every" type="number" class="gf-input" min="1" max="20" value="${loreCfg.runEveryTurns ?? 2}" />
+                        ${decChronicleActive ? '<span class="gf-field-help">Decisions Chronicle Gate is active; this interval is only used as a fallback.</span>' : ''}
+                    </div>
+                </div>
+                <label class="gf-toggle-row"><input id="gf-lore-disabled" type="checkbox" ${loreCfg.includeDisabledInManaged !== false ? 'checked' : ''} /> <span>Include Disabled Entries in Managed/Campaign Books</span></label>
+                <div class="gf-form-row">
+                    <label>Campaign Lorebook Cleanup on New Chat</label>
+                    <select id="gf-lore-cleanup" class="gf-input">
+                        <option value="off" ${(loreCfg.cleanupOnNewChat || 'off') === 'off' ? 'selected' : ''}>Keep Campaign Lorebooks (Default)</option>
+                        <option value="on_chat_delete" ${loreCfg.cleanupOnNewChat === 'on_chat_delete' ? 'selected' : ''}>Delete when current chat file is deleted (New Chat → Also delete current chat)</option>
+                        <option value="on_new_chat" ${loreCfg.cleanupOnNewChat === 'on_new_chat' ? 'selected' : ''}>Delete on every New Chat (and when current chat is deleted)</option>
+                    </select>
+                </div>
+                <div class="gf-chips" style="margin-bottom:8px;align-items:center;">
+                    <button type="button" id="gf-lore-del-campaign" class="gf-btn-xs gf-btn-danger" ${existingCampaignBooks.length ? '' : 'disabled'}>Delete Existing Campaign Lorebooks Now (${existingCampaignBooks.length})</button>
+                    ${existingCampaignBooks.length ? `<span class="gf-muted-sm">${existingCampaignBooks.map(esc).join(', ')}</span>` : '<span class="gf-muted-sm">No GF_* campaign lorebooks found for this prefix.</span>'}
+                </div>
+                <div class="gf-form-row">
+                    <label>Managed Lorebooks (${managedSet.size} selected)</label>
+                    <div class="gf-chips" style="max-height:110px;overflow:auto;">
+                        ${availBooks.length
+                            ? availBooks.map(b => `<label class="gf-chip" style="cursor:pointer;"><input type="checkbox" class="gf-lore-managed-pick" value="${esc(b)}" ${managedSet.has(b) ? 'checked' : ''} /> ${esc(b)}</label>`).join('')
+                            : '<span class="gf-muted-sm">No SillyTavern lorebooks detected.</span>'}
+                    </div>
+                </div>
+
+                <details class="gf-card" style="margin-top:8px;">
+                    <summary class="gf-card-title" style="cursor:pointer;">Advanced Lorebook Tuning</summary>
+                    <div style="margin-top:8px;">
+                        <label class="gf-toggle-row"><input id="gf-lore-exp" type="checkbox" ${loreCfg.decisionsExpansionEnabled !== false ? 'checked' : ''} ${isZeroApi ? 'disabled' : ''} /> <span>Decisions O(1) Query Expansion (Proposal E)${isZeroApi ? ' <em>(off in Zero-API mode)</em>' : ''}</span></label>
+                        <div class="gf-form-grid" style="align-items:center;">
+                            <label class="gf-toggle-row"><input id="gf-lore-rerank" type="checkbox" ${loreCfg.ambiguityRerankEnabled !== false ? 'checked' : ''} ${isZeroApi ? 'disabled' : ''} /> <span>Pass-2 Ambiguity Rerank (Proposal E)</span></label>
+                            <div class="gf-form-row"><label>Ambiguity Rerank Cap</label><input id="gf-lore-rerank-cap" type="number" class="gf-input" min="2" max="12" value="${loreCfg.ambiguityRerankCap ?? 10}" /></div>
+                        </div>
+                        <div class="gf-form-grid" style="align-items:center;">
+                            <label class="gf-toggle-row"><input id="gf-lore-tax" type="checkbox" ${loreCfg.taxonomyEnabled ? 'checked' : ''} /> <span>Hierarchical 2-Stage Taxonomy</span></label>
+                            <div class="gf-form-row"><label>Max Open Folders</label><input id="gf-lore-folders" type="number" class="gf-input" min="1" max="10" value="${loreCfg.maxFoldersOpen ?? 3}" /></div>
+                        </div>
+                        <div class="gf-form-row">
+                            <label>Folder Routing Threshold</label>
+                            <input id="gf-lore-folder-thresh" type="number" class="gf-input" min="0.1" max="0.95" step="0.05" value="${loreCfg.folderThreshold ?? 0.5}" />
+                        </div>
+                        <label class="gf-toggle-row"><input id="gf-lore-channels" type="checkbox" ${loreCfg.useStateChannels !== false ? 'checked' : ''} /> <span>Use State Query Channels (location, cast, quests, factions)</span></label>
+                        <div class="gf-form-grid" style="align-items:center;">
+                            <label class="gf-toggle-row"><input id="gf-lore-graph" type="checkbox" ${loreCfg.useCrossRefGraph !== false ? 'checked' : ''} /> <span>Use Cross-Reference Graph (1-hop)</span></label>
+                            <div class="gf-form-row"><label>Graph Damping (0-1)</label><input id="gf-lore-damping" type="number" class="gf-input" min="0" max="1" step="0.05" value="${loreCfg.graphDamping ?? 0.35}" /></div>
+                        </div>
+                        <label class="gf-toggle-row"><input id="gf-lore-wm" type="checkbox" ${loreCfg.workingMemoryEnabled !== false ? 'checked' : ''} /> <span>Enable Working Memory &amp; Hysteresis</span></label>
+                        <div class="gf-form-grid" style="margin-top:6px;">
+                            <div class="gf-form-row"><label>Sticky Turns</label><input id="gf-lore-sticky" type="number" class="gf-input" min="1" max="12" value="${loreCfg.stickyTurns ?? 3}" /></div>
+                            <div class="gf-form-row"><label>Max Index Stubs</label><input id="gf-lore-stubs" type="number" class="gf-input" min="0" max="30" value="${loreCfg.maxStubs ?? 10}" /></div>
+                            <div class="gf-form-row"><label>Activate Threshold</label><input id="gf-lore-act-thresh" type="number" class="gf-input" min="0.1" max="0.95" step="0.05" value="${loreCfg.activateThreshold ?? 0.60}" /></div>
+                            <div class="gf-form-row"><label>Retain Threshold</label><input id="gf-lore-ret-thresh" type="number" class="gf-input" min="0.05" max="0.9" step="0.05" value="${loreCfg.retainThreshold ?? 0.35}" /></div>
+                        </div>
+                    </div>
+                </details>
+            `;
+
+            const mutateLore = (fn) => mutate('lorebook', t => {
+                t.lorebook = mergeLorebookConfig(t.lorebook);
+                fn(t.lorebook);
+            });
+
+            body.querySelector('#gf-lore-enable-mod')?.addEventListener('click', () => {
+                mutate('blueprints', t => { t.modules = { ...(t.modules || {}), lorebookAgent: true }; });
+            });
+            body.querySelector('#gf-lore-jump-dec')?.addEventListener('click', () => switchTab('decisions'));
+            body.querySelector('#gf-lore-jump-xray')?.addEventListener('click', () => switchTab('xray'));
+            body.querySelector('#gf-lore-strategy')?.addEventListener('change', e => {
+                const nextStrat = e.target.value;
+                const expOn = nextStrat === 'hybrid_expansion' || nextStrat === 'full_stack';
+                updateScopedConfig('decisions', runtime.getCharKey(), t => {
+                    t.decisions = mergeDecisionsConfig(t.decisions);
+                    t.decisions.tasks.lorebookExpansion.enabled = expOn;
+                });
+                mutate('lorebook', t => {
+                    t.lorebook = applyLorebookStrategyPreset(t.lorebook, nextStrat);
+                });
+            });
+            body.querySelector('#gf-lore-coex')?.addEventListener('change', e => mutateLore(l => { l.nativeCoexistence = e.target.value; }));
+            body.querySelector('#gf-lore-anchor')?.addEventListener('change', e => mutateLore(l => { l.anchorPlacement = e.target.value; }));
+            body.querySelector('#gf-lore-max')?.addEventListener('change', e => mutateLore(l => { l.maxActivations = Math.max(2, Math.min(30, Number(e.target.value) || 12)); }));
+            body.querySelector('#gf-lore-tokens')?.addEventListener('change', e => mutateLore(l => { l.maxLoreTokens = Math.max(200, Math.min(64000, Number(e.target.value) || DEFAULT_LOREBOOK_CONFIG.maxLoreTokens)); }));
+            body.querySelector('#gf-lore-cleanup')?.addEventListener('change', e => mutateLore(l => { l.cleanupOnNewChat = e.target.value; }));
+            body.querySelector('#gf-lore-del-campaign')?.addEventListener('click', async () => {
+                const targets = runtime.lorebook?.getExistingCampaignBookNames?.() || [];
+                if (!targets.length) return;
+                const ok = await confirmDialog(
+                    `Permanently delete ${targets.length} GameFramework campaign lorebook(s)?\n\n${targets.join('\n')}`,
+                    { title: 'Delete Campaign Lorebooks', confirmLabel: 'Delete Lorebooks', danger: true }
+                );
+                if (!ok) return;
+                await runtime.lorebook.deleteCampaignBooks({ bookNames: targets });
+                runtime.refreshAllUi();
+                renderTabBody();
+            });
+            body.querySelector('#gf-lore-tools')?.addEventListener('change', e => mutateLore(l => { l.narratorToolsEnabled = e.target.checked; }));
+            body.querySelector('#gf-lore-prefix')?.addEventListener('change', e => mutateLore(l => { l.campaignPrefix = e.target.value.trim(); }));
+            body.querySelector('#gf-lore-every')?.addEventListener('change', e => mutateLore(l => { l.runEveryTurns = Math.max(1, Math.min(20, Number(e.target.value) || 2)); }));
+            body.querySelector('#gf-lore-disabled')?.addEventListener('change', e => mutateLore(l => { l.includeDisabledInManaged = e.target.checked; }));
+            body.querySelectorAll('.gf-lore-managed-pick').forEach(cb => cb.addEventListener('change', () => mutateLore(l => {
+                const next = new Set(l.managedBooks || []);
+                if (cb.checked) next.add(cb.value); else next.delete(cb.value);
+                l.managedBooks = [...next];
+            })));
+            body.querySelector('#gf-lore-exp')?.addEventListener('change', e => {
+                const checked = e.target.checked;
+                updateScopedConfig('decisions', runtime.getCharKey(), t => {
+                    t.decisions = mergeDecisionsConfig(t.decisions);
+                    t.decisions.tasks.lorebookExpansion.enabled = checked;
+                });
+                mutateLore(l => { l.decisionsExpansionEnabled = checked; });
+            });
+            body.querySelector('#gf-lore-rerank')?.addEventListener('change', e => mutateLore(l => { l.ambiguityRerankEnabled = e.target.checked; }));
+            body.querySelector('#gf-lore-rerank-cap')?.addEventListener('change', e => mutateLore(l => { l.ambiguityRerankCap = Math.max(2, Math.min(12, Number(e.target.value) || 10)); }));
+            body.querySelector('#gf-lore-tax')?.addEventListener('change', e => mutateLore(l => { l.taxonomyEnabled = e.target.checked; }));
+            body.querySelector('#gf-lore-folders')?.addEventListener('change', e => mutateLore(l => { l.maxFoldersOpen = Math.max(1, Math.min(10, Number(e.target.value) || 3)); }));
+            body.querySelector('#gf-lore-folder-thresh')?.addEventListener('change', e => mutateLore(l => { l.folderThreshold = Math.max(0.1, Math.min(0.95, Number(e.target.value) || 0.5)); }));
+            body.querySelector('#gf-lore-channels')?.addEventListener('change', e => mutateLore(l => { l.useStateChannels = e.target.checked; }));
+            body.querySelector('#gf-lore-graph')?.addEventListener('change', e => mutateLore(l => { l.useCrossRefGraph = e.target.checked; }));
+            body.querySelector('#gf-lore-damping')?.addEventListener('change', e => mutateLore(l => { const n = Number(e.target.value); l.graphDamping = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.35)); }));
+            body.querySelector('#gf-lore-wm')?.addEventListener('change', e => mutateLore(l => { l.workingMemoryEnabled = e.target.checked; }));
+            body.querySelector('#gf-lore-sticky')?.addEventListener('change', e => mutateLore(l => { l.stickyTurns = Math.max(1, Math.min(12, Number(e.target.value) || 3)); }));
+            body.querySelector('#gf-lore-stubs')?.addEventListener('change', e => mutateLore(l => { l.maxStubs = Math.max(0, Math.min(30, Number(e.target.value) || 0)); }));
+            body.querySelector('#gf-lore-act-thresh')?.addEventListener('change', e => mutateLore(l => { l.activateThreshold = Math.max(0.1, Math.min(0.95, Number(e.target.value) || 0.6)); }));
+            body.querySelector('#gf-lore-ret-thresh')?.addEventListener('change', e => mutateLore(l => { l.retainThreshold = Math.max(0.05, Math.min(0.9, Number(e.target.value) || 0.35)); }));
+            return;
+        }
+
+        // ── 7. Writing & Rules ──────────────────────────────────────────────
         if (activeTab === 'writing') {
             const wc = cfg.writingCraft || {};
-            const wcInactive = !cfg.modules?.writingCraft
-                ? 'The Writing Craft module is off in Blueprints, so none of these settings (including POV) are sent to the narrator.'
-                : !wc.enabled ? 'Writing Craft is disabled below, so none of these settings (including POV) are sent to the narrator.' : '';
+            const wcModOn = Boolean(cfg.modules?.writingCraft);
+            const wcFlagOn = Boolean(wc.enabled);
+            const wcActive = wcModOn && wcFlagOn;
+            const wcOutOfSync = wcModOn !== wcFlagOn;
+            const customBanned = Array.isArray(wc.customBannedPhrases) ? wc.customBannedPhrases : [];
             body.innerHTML = `
-                ${wcInactive ? `<div class="gf-muted-sm" style="margin-bottom:6px;color:var(--SmartThemeQuoteColor, #e0a040);">⚠ ${esc(wcInactive)}</div>` : ''}
+                ${wcOutOfSync ? `<div class="gf-muted-sm" style="margin-bottom:6px;color:var(--SmartThemeQuoteColor, #e0a040);">⚠ Writing Craft module state and tab toggle are out of sync. Toggle below to synchronize both.</div>` : ''}
                 <label class="gf-toggle-row">
-                    <input id="gf-wc-enable" type="checkbox" ${wc.enabled ? 'checked' : ''} />
-                    <span>Enable Opt-In Writing Craft, Story Config & Anti-Slop Rules</span>
+                    <input id="gf-wc-enable" type="checkbox" ${wcActive ? 'checked' : ''} />
+                    <span>Enable Opt-In Writing Craft, Story Config &amp; Anti-Slop Rules</span>
                 </label>
                 <div class="gf-section-label">Story Config Presets</div>
                 <div class="gf-chips">
@@ -821,10 +1152,43 @@ export function createSettingsModalController(runtime) {
                     <label class="gf-toggle-row"><input type="checkbox" data-addon="immersiveHtml" ${wc.addons?.immersiveHtml ? 'checked' : ''} /><span>Immersive HTML Docs</span></label>
                     <label class="gf-toggle-row"><input type="checkbox" data-addon="thinkingCap" ${wc.addons?.thinkingCap ? 'checked' : ''} /><span>Thinking Cap Nudge</span></label>
                 </div>
+                <div class="gf-section-label">Custom Banned Phrases (${customBanned.length})</div>
+                <div class="gf-form-inline" style="margin-bottom:6px;">
+                    <input id="gf-wc-ban-input" type="text" class="gf-input" placeholder="Add phrase or cliché to ban..." style="flex:1;" />
+                    <button type="button" id="gf-wc-ban-add" class="gf-btn">Add</button>
+                </div>
+                <div class="gf-chips" id="gf-wc-ban-chips" style="margin-bottom:8px;">
+                    ${customBanned.length
+                        ? customBanned.map(p => `<span class="gf-chip">${esc(p)} <button type="button" class="gf-btn-xs gf-wc-ban-del" data-phrase="${esc(p)}" title="Remove banned phrase" style="padding:0 4px;margin-left:2px;">×</button></span>`).join('')
+                        : '<span class="gf-muted-sm">No custom banned phrases yet.</span>'}
+                </div>
                 <button type="button" id="gf-scan-slop" class="gf-btn">Scan Current Chat for Repeated Slop</button>
                 <div id="gf-slop-results" class="gf-muted-sm"></div>
             `;
-            body.querySelector('#gf-wc-enable').addEventListener('change', e => mutate('writing', t => { t.writingCraft.enabled = e.target.checked; }));
+            body.querySelector('#gf-wc-enable').addEventListener('change', e => {
+                const on = e.target.checked;
+                updateScopedConfig('blueprints', runtime.getCharKey(), t => {
+                    t.modules = { ...(t.modules || {}), writingCraft: on };
+                });
+                mutate('writing', t => { t.writingCraft.enabled = on; });
+            });
+            const addBanFromInput = () => {
+                const inp = body.querySelector('#gf-wc-ban-input');
+                const val = inp?.value.trim();
+                if (!val) return;
+                mutate('writing', t => {
+                    t.writingCraft.customBannedPhrases = addCustomBannedPhrase(t.writingCraft.customBannedPhrases || [], val);
+                });
+            };
+            body.querySelector('#gf-wc-ban-add')?.addEventListener('click', addBanFromInput);
+            body.querySelector('#gf-wc-ban-input')?.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); addBanFromInput(); }
+            });
+            body.querySelectorAll('.gf-wc-ban-del').forEach(btn => btn.addEventListener('click', () => {
+                mutate('writing', t => {
+                    t.writingCraft.customBannedPhrases = removeCustomBannedPhrase(t.writingCraft.customBannedPhrases || [], btn.dataset.phrase);
+                });
+            }));
             body.querySelectorAll('[data-sc-preset]').forEach(btn => {
                 btn.addEventListener('click', () => mutate('writing', t => {
                     t.writingCraft.storyConfig = { ...t.writingCraft.storyConfig, ...STORY_CONFIG_PRESETS[btn.dataset.scPreset].values };
@@ -857,10 +1221,11 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 6. CYOA ─────────────────────────────────────────────────────────
+        // ── 8. CYOA ─────────────────────────────────────────────────────────
         if (activeTab === 'cyoa') {
             const slots = cfg.cyoa?.slots || [];
             const dCfg = mergeDecisionsConfig(cfg.decisions);
+            const cyoaDecOn = Boolean(dCfg.enabled && dCfg.tasks?.cyoaTuning?.enabled);
             const targetCount = cfg.cyoa?.targetCount ?? dCfg.tasks?.cyoaTuning?.targetCount ?? 4;
             body.innerHTML = `
                 <div class="gf-form-grid">
@@ -870,13 +1235,16 @@ export function createSettingsModalController(runtime) {
                     </div>
                     <div class="gf-form-row">
                         <label>Target Active Choices Per Turn (Pinned + Decision-Triggered)</label>
-                        <input id="gf-cyoa-target" type="number" class="gf-input" min="1" max="10" value="${targetCount}" />
+                        <input id="gf-cyoa-target" type="number" class="gf-input" min="1" max="10" value="${targetCount}" ${cyoaDecOn ? '' : 'disabled'} />
                     </div>
                 </div>
-                <div class="gf-muted-sm" style="margin-bottom:8px;">
-                    ${dCfg.enabled && dCfg.tasks?.cyoaTuning?.enabled
-                        ? 'Decisions CYOA Tuning is ON: <strong>Always Pinned</strong> slots always appear; remaining slots up to Target Active Choices are filled by the highest-scoring <strong>Decision-Triggered</strong> slots.'
-                        : 'Enable Decisions API Engine &amp; Context-Aware CYOA Tuning in <em>Workers &amp; Connections</em> to dynamically filter Decision-Triggered slots per turn.'}
+                <div class="gf-card" style="padding:8px 10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span class="gf-muted-sm">
+                        ${cyoaDecOn
+                            ? 'Decisions CYOA Tuning is ON: <strong>Always Pinned</strong> slots always appear; remaining slots up to Target Active Choices are filled by the highest-scoring <strong>Decision-Triggered</strong> slots.'
+                            : 'Decisions CYOA Tuning is OFF: only <strong>Always Pinned</strong> slots are sent directly (Target Active Choices applies when Decisions is enabled).'}
+                    </span>
+                    <button type="button" id="gf-cyoa-jump-dec" class="gf-btn-xs">Open Decisions →</button>
                 </div>
                 <div class="gf-section-label">Choice Slot Pool (${slots.length})</div>
                 <div id="gf-cyoa-slots">
@@ -895,6 +1263,11 @@ export function createSettingsModalController(runtime) {
                                     </select>
                                     <button type="button" class="gf-btn-xs" data-slot-del="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                                 </div>
+                                ${s.type === 'PREFIX' ? `
+                                    <div style="margin-top:4px;">
+                                        <input class="gf-input" data-slot-prefix="${i}" placeholder="Custom prefix text (e.g. [Whisper] ...)" value="${esc(s.prefix || '')}" style="width:100%;" />
+                                    </div>
+                                ` : ''}
                                 ${!pinned ? `
                                     <div style="margin-top:4px;">
                                         <input class="gf-input" data-slot-trigger="${i}" placeholder="Decision condition (e.g. Stealth, lying, combat danger, romance...)" value="${esc(s.trigger || '')}" style="width:100%;" />
@@ -909,10 +1282,12 @@ export function createSettingsModalController(runtime) {
                     <button type="button" id="gf-cyoa-add-starter" class="gf-btn">+ Add Context-Triggered Starter Slots</button>
                 </div>
             `;
+            body.querySelector('#gf-cyoa-jump-dec')?.addEventListener('click', () => switchTab('decisions'));
             body.querySelector('#gf-cyoa-keep').addEventListener('change', e => mutate('cyoa', t => { t.cyoa.keepLastTurns = Number(e.target.value) || 4; }));
             body.querySelector('#gf-cyoa-target').addEventListener('change', e => mutate('cyoa', t => { t.cyoa.targetCount = Math.max(1, Math.min(10, Number(e.target.value) || 4)); }));
             body.querySelectorAll('[data-slot-type]').forEach(sel => sel.addEventListener('change', () => mutate('cyoa', t => { t.cyoa.slots[Number(sel.dataset.slotType)].type = sel.value; })));
             body.querySelectorAll('[data-slot-label]').forEach(inp => inp.addEventListener('change', () => mutate('cyoa', t => { t.cyoa.slots[Number(inp.dataset.slotLabel)].label = inp.value; })));
+            body.querySelectorAll('[data-slot-prefix]').forEach(inp => inp.addEventListener('change', () => mutate('cyoa', t => { t.cyoa.slots[Number(inp.dataset.slotPrefix)].prefix = inp.value; })));
             body.querySelectorAll('[data-slot-mode]').forEach(sel => sel.addEventListener('change', () => mutate('cyoa', t => {
                 const idx = Number(sel.dataset.slotMode);
                 const slot = t.cyoa.slots[idx];
@@ -935,8 +1310,11 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 7. RPG, Classes & Combat ────────────────────────────────────────
+        // ── 9. RPG, Classes & Combat ────────────────────────────────────────
         if (activeTab === 'rpgCombat') {
+            const availBooks = runtime.listLorebooks?.() || [];
+            const loreGroundOn = cfg.classSystem?.lorebooksEnabled !== false;
+            const loreFilterSet = new Set(cfg.classSystem?.lorebookFilter || []);
             body.innerHTML = `
                 <div class="gf-form-row">
                     <label>Dice Strictness Dial</label>
@@ -952,13 +1330,19 @@ export function createSettingsModalController(runtime) {
                         ${Object.values({ ...RULESET_PACKS, ...(cfg.rpg?.customSchemas || {}) }).map(r => `<option value="${r.id}" ${cfg.rpg?.rulesetId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
                     </select>
                 </div>
-                <div class="gf-form-row">
-                    <label>Primary Combat Style</label>
-                    <select id="gf-combat-style" class="gf-input">
-                        <option value="tactical" ${cfg.combat?.style === 'tactical' ? 'selected' : ''}>Tactical Grid (Burst/Cone/Line AOE, LOS, Terrain)</option>
-                        <option value="traditional" ${cfg.combat?.style === 'traditional' ? 'selected' : ''}>Traditional Turn-Based (JRPG / SMT)</option>
-                        <option value="narration" ${cfg.combat?.style === 'narration' ? 'selected' : ''}>Narration Combat (RNG Queue)</option>
-                    </select>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Primary Combat Style</label>
+                        <select id="gf-combat-style" class="gf-input">
+                            <option value="tactical" ${cfg.combat?.style === 'tactical' ? 'selected' : ''}>Tactical Grid (Burst/Cone/Line AOE, LOS, Terrain)</option>
+                            <option value="traditional" ${cfg.combat?.style === 'traditional' ? 'selected' : ''}>Traditional Turn-Based (JRPG / SMT)</option>
+                            <option value="narration" ${cfg.combat?.style === 'narration' ? 'selected' : ''}>Narration Combat (RNG Queue)</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Tactical Grid Size (6-20)</label>
+                        <input id="gf-combat-grid" type="number" class="gf-input" min="6" max="20" value="${cfg.combat?.gridSize ?? 10}" />
+                    </div>
                 </div>
                 <label class="gf-toggle-row" title="Narration Combat only: the Clerk records each fight's enemies (HP, defense, key stats, skills, statuses) and the Combat tab shows them. The narrator also gets the current numbers so the fight stays consistent.">
                     <input id="gf-nc-tracker" type="checkbox" ${cfg.combat?.narratedTracker !== false ? 'checked' : ''} />
@@ -968,12 +1352,22 @@ export function createSettingsModalController(runtime) {
                     <input id="gf-lewd-enable" type="checkbox" ${cfg.combat?.lewdEnabled ? 'checked' : ''} />
                     <span>Enable Opt-In Secondary Lewd Combat Board</span>
                 </label>
-                <div class="gf-form-row">
-                    <label>Lewd Combat Trigger Mode</label>
-                    <select id="gf-lewd-trig" class="gf-input">
-                        <option value="competitions" ${cfg.combat?.lewdTriggerMode === 'competitions' ? 'selected' : ''}>Competitions Only (Default)</option>
-                        <option value="always" ${cfg.combat?.lewdTriggerMode === 'always' ? 'selected' : ''}>Always</option>
-                    </select>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Lewd Combat Trigger Mode</label>
+                        <select id="gf-lewd-trig" class="gf-input">
+                            <option value="competitions" ${cfg.combat?.lewdTriggerMode === 'competitions' ? 'selected' : ''}>Competitions Only (Default)</option>
+                            <option value="always" ${cfg.combat?.lewdTriggerMode === 'always' ? 'selected' : ''}>Always</option>
+                        </select>
+                    </div>
+                    <div class="gf-form-row">
+                        <label>Lewd Combat Control Mode</label>
+                        <select id="gf-lewd-ctrl" class="gf-input">
+                            <option value="auto" ${(cfg.combat?.lewdControlMode || 'auto') === 'auto' ? 'selected' : ''}>Auto</option>
+                            <option value="player-all" ${cfg.combat?.lewdControlMode === 'player-all' ? 'selected' : ''}>Player Controls All</option>
+                            <option value="ai-others" ${cfg.combat?.lewdControlMode === 'ai-others' ? 'selected' : ''}>AI Controls Others</option>
+                        </select>
+                    </div>
                 </div>
                 ${(() => {
                     const warn = combatVitalsWarning(cfg, runtime.getActiveSchema?.());
@@ -1009,6 +1403,7 @@ export function createSettingsModalController(runtime) {
                 <div class="gf-mod-grid">
                     <label class="gf-toggle-row" title="Class, race, form and discovery compilers see this chat's PC sheet, party and NPC Bank entries that mention the target or own it."><input id="gf-cs-records" type="checkbox" ${cfg.classSystem?.campaignRecords !== false ? 'checked' : ''} /><span>Use Campaign Records (PC, party &amp; NPC Bank)</span></label>
                     <label class="gf-toggle-row" title="Also send selected SillyTavern character cards to every class-system compiler. With none ticked, only this chat's card is used."><input id="gf-cs-cards" type="checkbox" ${cfg.classSystem?.injectCharacterCards ? 'checked' : ''} /><span>Inject Character Cards</span></label>
+                    <label class="gf-toggle-row" title="Ground AI class, race, form, and skill compilers in active SillyTavern lorebooks."><input id="gf-cs-lorebooks" type="checkbox" ${loreGroundOn ? 'checked' : ''} /><span>Ground in Lorebooks</span></label>
                 </div>
                 <div id="gf-cs-cards-sub" style="${cfg.classSystem?.injectCharacterCards ? '' : 'display:none;'}margin:4px 0 8px 14px;border-left:2px solid rgba(255,255,255,0.12);padding-left:10px;">
                     <div class="gf-muted-sm" style="margin-bottom:4px;">Cards to inject (none ticked = this chat's card only):</div>
@@ -1022,62 +1417,20 @@ export function createSettingsModalController(runtime) {
                         })()}
                     </div>
                 </div>
+                <div id="gf-cs-lore-sub" style="${loreGroundOn ? '' : 'display:none;'}margin:4px 0 8px 14px;border-left:2px solid rgba(255,255,255,0.12);padding-left:10px;">
+                    <div class="gf-muted-sm" style="margin-bottom:4px;">Lorebooks to ground compilers in (none ticked = all active lorebooks):</div>
+                    <div class="gf-chips" style="max-height:120px;overflow:auto;">
+                        ${availBooks.length
+                            ? availBooks.map(b => `<label class="gf-chip" style="cursor:pointer;"><input type="checkbox" class="gf-cs-lore-pick" value="${esc(b)}" ${loreFilterSet.has(b) ? 'checked' : ''} /> ${esc(b)}</label>`).join('')
+                            : '<span class="gf-muted-sm">No SillyTavern lorebooks detected.</span>'}
+                    </div>
+                </div>
                 <div class="gf-form-row">
                     <label>Class Mastery Speed Multiplier</label>
                     <select id="gf-cs-speed" class="gf-input">
                         ${[0.5, 1, 1.5, 2].map(v => `<option value="${v}" ${(cfg.classSystem?.masterySpeed ?? 1) === v ? 'selected' : ''}>${v}x${v === 1 ? ' (Combat-Multihog Default)' : ''}</option>`).join('')}
                     </select>
                 </div>
-                <div class="gf-form-grid">
-                    <div class="gf-form-row"><label>Lorebook Max Activations</label><input id="gf-lore-max" type="number" class="gf-input" min="2" max="30" value="${cfg.lorebook?.maxActivations ?? 12}" /></div>
-                    <div class="gf-form-row"><label>Max Lore Tokens</label><input id="gf-lore-tokens" type="number" class="gf-input" min="200" max="12000" step="100" value="${cfg.lorebook?.maxLoreTokens ?? 2400}" /></div>
-                </div>
-                <div class="gf-form-grid">
-                    <div class="gf-form-row">
-                        <label>Lorebook Strategy</label>
-                        <select id="gf-lore-strategy" class="gf-input">
-                            ${[
-                                ['hybrid_expansion', 'Lean Semantic Hybrid — A+C+E (Recommended)'],
-                                ['bm25_graph', 'Local BM25 + Working Memory — A+C (Zero-API)'],
-                                ['full_stack', 'Full Stack + Narrator Tools'],
-                                ['legacy', 'Legacy Keyword + Agent'],
-                            ].map(([v, l]) => `<option value="${v}" ${(cfg.lorebook?.strategy || 'hybrid_expansion') === v ? 'selected' : ''}>${l}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div class="gf-form-row">
-                        <label>Native ST World Info Coexistence</label>
-                        <select id="gf-lore-coex" class="gf-input">
-                            ${[
-                                ['supplement', 'Supplement & Dedupe Native WI (Recommended)'],
-                                ['gf_managed', 'GF-Managed Primary'],
-                                ['independent', 'Independent'],
-                            ].map(([v, l]) => `<option value="${v}" ${(cfg.lorebook?.nativeCoexistence || 'supplement') === v ? 'selected' : ''}>${l}</option>`).join('')}
-                        </select>
-                    </div>
-                </div>
-                <div class="gf-form-grid">
-                    <div class="gf-form-row">
-                        <label>Scene Anchor Placement</label>
-                        <select id="gf-lore-anchor" class="gf-input">
-                            <option value="static_tail" ${(cfg.lorebook?.anchorPlacement || 'static_tail') === 'static_tail' ? 'selected' : ''}>Static Zone Tail (Prompt-Cache Friendly)</option>
-                            <option value="dynamic" ${cfg.lorebook?.anchorPlacement === 'dynamic' ? 'selected' : ''}>Dynamic Zone</option>
-                        </select>
-                    </div>
-                    <div class="gf-form-row"><label>World Progression Interval (hrs)</label><input id="gf-wp-hrs" type="number" class="gf-input" min="1" max="168" value="${cfg.worldProgression?.intervalHours ?? 24}" /></div>
-                </div>
-                <label class="gf-check"><input id="gf-lore-tools" type="checkbox" ${cfg.lorebook?.narratorToolsEnabled ? 'checked' : ''} /> <span>Narrator Lookup Tools (SearchLorebook / ReadLoreEntry)</span></label>
-                <details class="gf-card">
-                    <summary class="gf-card-title" style="cursor:pointer;">Advanced Lorebook Tuning</summary>
-                    <div style="margin-top:8px;">
-                        <label class="gf-check"><input id="gf-lore-exp" type="checkbox" ${cfg.lorebook?.decisionsExpansionEnabled !== false ? 'checked' : ''} /> <span>Decisions O(1) Query Expansion (Proposal E)</span></label>
-                        <label class="gf-check"><input id="gf-lore-rerank" type="checkbox" ${cfg.lorebook?.ambiguityRerankEnabled !== false ? 'checked' : ''} /> <span>Pass-2 Ambiguity Rerank (Proposal E)</span></label>
-                        <label class="gf-check"><input id="gf-lore-tax" type="checkbox" ${cfg.lorebook?.taxonomyEnabled ? 'checked' : ''} /> <span>Hierarchical 2-Stage Taxonomy (Experimental / Tight-Budget)</span></label>
-                        <div class="gf-form-grid" style="margin-top:6px;">
-                            <div class="gf-form-row"><label>Sticky Turns</label><input id="gf-lore-sticky" type="number" class="gf-input" min="1" max="12" value="${cfg.lorebook?.stickyTurns ?? 3}" /></div>
-                            <div class="gf-form-row"><label>Max Index Stubs</label><input id="gf-lore-stubs" type="number" class="gf-input" min="0" max="30" value="${cfg.lorebook?.maxStubs ?? 10}" /></div>
-                        </div>
-                    </div>
-                </details>
             `;
             body.querySelector('#gf-dice-strict').addEventListener('change', e => mutate('rpgCombat', t => { t.diceStrictness = e.target.value; }));
             body.querySelector('#gf-ruleset-sel').addEventListener('change', async e => {
@@ -1088,22 +1441,17 @@ export function createSettingsModalController(runtime) {
                 mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), rulesetId: e.target.value }; });
             });
             body.querySelector('#gf-combat-style').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), style: e.target.value }; }));
+            body.querySelector('#gf-combat-grid')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), gridSize: Math.max(6, Math.min(20, Number(e.target.value) || 10)) }; }));
             body.querySelector('#gf-nc-tracker')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), narratedTracker: e.target.checked }; }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
+            body.querySelector('#gf-lewd-ctrl')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdControlMode: e.target.value }; }));
             body.querySelector('#gf-auto-pcard')?.addEventListener('change', e => mutate('rpgCombat', t => { t.rpg = { ...(t.rpg || {}), autoPlayerCard: e.target.checked }; }));
-            body.querySelector('#gf-lore-max').addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxActivations: Number(e.target.value) || 12 }; }));
-            body.querySelector('#gf-lore-tokens')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxLoreTokens: Number(e.target.value) || 2400 }; }));
-            body.querySelector('#gf-lore-strategy')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), strategy: e.target.value }; }));
-            body.querySelector('#gf-lore-coex')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), nativeCoexistence: e.target.value }; }));
-            body.querySelector('#gf-lore-anchor')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), anchorPlacement: e.target.value }; }));
-            body.querySelector('#gf-lore-tools')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), narratorToolsEnabled: e.target.checked }; }));
-            body.querySelector('#gf-lore-exp')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), decisionsExpansionEnabled: e.target.checked }; }));
-            body.querySelector('#gf-lore-rerank')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), ambiguityRerankEnabled: e.target.checked }; }));
-            body.querySelector('#gf-lore-tax')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), taxonomyEnabled: e.target.checked }; }));
-            body.querySelector('#gf-lore-sticky')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), stickyTurns: Math.max(1, Number(e.target.value) || 3) }; }));
-            body.querySelector('#gf-lore-stubs')?.addEventListener('change', e => mutate('rpgCombat', t => { t.lorebook = { ...(t.lorebook || {}), maxStubs: Math.max(0, Number(e.target.value) || 0) }; }));
-            body.querySelector('#gf-wp-hrs').addEventListener('change', e => mutate('rpgCombat', t => { t.worldProgression = { ...(t.worldProgression || {}), intervalHours: Number(e.target.value) || 24 }; }));
+            body.querySelector('#gf-cs-lorebooks')?.addEventListener('change', e => mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), lorebooksEnabled: e.target.checked }; }));
+            body.querySelectorAll('.gf-cs-lore-pick').forEach(cb => cb.addEventListener('change', () => {
+                const picked = [...body.querySelectorAll('.gf-cs-lore-pick:checked')].map(x => x.value);
+                mutate('rpgCombat', t => { t.classSystem = { ...(t.classSystem || {}), lorebookFilter: picked }; });
+            }));
             body.querySelector('#gf-open-rb').addEventListener('click', () => {
                 openRulesetBuilder({
                     runtime,
@@ -1147,7 +1495,7 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 8. Scripts & MVU ────────────────────────────────────────────────
+        // ── 10. Scripts & MVU ───────────────────────────────────────────────
         if (activeTab === 'scripts') {
             const lib = cfg.scripts?.library || [];
             const collisions = detectScriptCollisions(lib);
@@ -1237,20 +1585,29 @@ export function createSettingsModalController(runtime) {
             return;
         }
 
-        // ── 9. Maps & Visuals ───────────────────────────────────────────────
+        // ── 11. Maps & Visuals ──────────────────────────────────────────────
         if (activeTab === 'mapsVisuals') {
+            const autoTrig = cfg.visuals?.autoTrigger || 'manual';
             body.innerHTML = `
                 <div class="gf-form-row">
                     <label>Map Evolution Interval (in-world hours)</label>
                     <input id="gf-map-evo-hrs" type="number" class="gf-input" min="1" max="168" value="${cfg.maps?.evolutionIntervalHours ?? 12}" />
                 </div>
-                <div class="gf-form-row">
-                    <label>Auto-Image Generation Trigger</label>
-                    <select id="gf-vis-trig" class="gf-input">
-                        <option value="manual" ${cfg.visuals?.autoTrigger === 'manual' ? 'selected' : ''}>Manual Only (Recommended)</option>
-                        <option value="on_change" ${cfg.visuals?.autoTrigger === 'on_change' ? 'selected' : ''}>On Outfit / Location Change</option>
-                        <option value="every_n" ${cfg.visuals?.autoTrigger === 'every_n' ? 'selected' : ''}>Every N Turns</option>
-                    </select>
+                <div class="gf-form-grid">
+                    <div class="gf-form-row">
+                        <label>Auto-Image Generation Trigger</label>
+                        <select id="gf-vis-trig" class="gf-input">
+                            <option value="manual" ${autoTrig === 'manual' ? 'selected' : ''}>Manual Only (Recommended)</option>
+                            <option value="on_change" ${autoTrig === 'on_change' ? 'selected' : ''}>On Outfit / Location Change</option>
+                            <option value="every_n" ${autoTrig === 'every_n' ? 'selected' : ''}>Every N Turns</option>
+                        </select>
+                    </div>
+                    ${autoTrig === 'every_n' ? `
+                        <div class="gf-form-row">
+                            <label>Auto-Generate Every N Turns</label>
+                            <input id="gf-vis-everyn" type="number" class="gf-input" min="1" max="50" value="${cfg.visuals?.everyNTurns ?? 3}" />
+                        </div>
+                    ` : ''}
                 </div>
                 <div class="gf-form-row">
                     <label>Visual Style Prefix</label>
@@ -1263,19 +1620,29 @@ export function createSettingsModalController(runtime) {
             `;
             body.querySelector('#gf-map-evo-hrs').addEventListener('change', e => mutate('mapsVisuals', t => { t.maps = { ...(t.maps || {}), evolutionIntervalHours: Number(e.target.value) || 12 }; }));
             body.querySelector('#gf-vis-trig').addEventListener('change', e => mutate('mapsVisuals', t => { t.visuals = { ...(t.visuals || {}), autoTrigger: e.target.value }; }));
+            body.querySelector('#gf-vis-everyn')?.addEventListener('change', e => mutate('mapsVisuals', t => { t.visuals = { ...(t.visuals || {}), everyNTurns: Math.max(1, Math.min(50, Number(e.target.value) || 3)) }; }));
             body.querySelector('#gf-vis-prefix').addEventListener('change', e => mutate('mapsVisuals', t => { t.visuals = { ...(t.visuals || {}), stylePrefix: e.target.value }; }));
             body.querySelector('#gf-vis-quiet').addEventListener('change', e => mutate('mapsVisuals', t => { t.visuals = { ...(t.visuals || {}), sdQuiet: e.target.checked }; }));
             return;
         }
 
-        // ── 10. Prompt & Token X-Ray ────────────────────────────────────────
+        // ── 12. Prompt & Token X-Ray ────────────────────────────────────────
         if (activeTab === 'xray') {
             const xray = runtime.computeDryRunXray();
+            const curBudget = Math.max(300, Number(cfg.tokenBudget) || 1600);
+            const sliderMax = 16000;
+            const presets = [1600, 4000, 8000, 16000, 32000];
             const pct = Math.min(100, Math.round((xray.totalTokens / Math.max(1, xray.budget)) * 100));
             body.innerHTML = `
                 <div class="gf-form-row">
-                    <label>Smart Context Budget Ceiling (tokens): <strong>${cfg.tokenBudget}</strong></label>
-                    <input id="gf-budget-slider" type="range" min="300" max="4000" step="100" value="${cfg.tokenBudget || 1600}" />
+                    <label>Smart Context Budget Ceiling (tokens): <strong id="gf-budget-val">${curBudget}</strong> tok</label>
+                    <div class="gf-form-inline" style="gap:8px;align-items:center;">
+                        <input id="gf-budget-slider" type="range" min="300" max="${sliderMax}" step="100" value="${Math.min(sliderMax, curBudget)}" style="flex:1;" />
+                        <input id="gf-budget-input" type="number" class="gf-input" min="300" max="128000" step="100" value="${curBudget}" style="width:104px;" aria-label="Custom Smart Context Budget Ceiling" />
+                    </div>
+                    <div class="gf-chips" style="margin-top:6px;">
+                        ${presets.map(p => `<button type="button" class="gf-btn-xs gf-budget-preset ${curBudget === p ? 'gf-btn-primary' : ''}" data-budget="${p}">${p.toLocaleString()}</button>`).join('')}
+                    </div>
                 </div>
                 <div class="gf-card">
                     <div class="gf-kv"><span>Static Zone (Cached)</span><strong>${xray.staticTokens} tok</strong></div>
@@ -1292,11 +1659,27 @@ export function createSettingsModalController(runtime) {
                 <details class="gf-details"><summary>Preview Static Zone</summary><pre class="gf-pre">${esc(xray.staticText || '(empty)')}</pre></details>
                 <details class="gf-details"><summary>Preview Dynamic Zone</summary><pre class="gf-pre">${esc(xray.dynamicText || '(empty)')}</pre></details>
             `;
-            body.querySelector('#gf-budget-slider').addEventListener('input', e => mutate('xray', t => { t.tokenBudget = Number(e.target.value); }));
+            const sliderEl = body.querySelector('#gf-budget-slider');
+            const inputEl = body.querySelector('#gf-budget-input');
+            const valEl = body.querySelector('#gf-budget-val');
+            sliderEl?.addEventListener('input', (e) => {
+                const v = Math.max(300, Number(e.target.value) || 1600);
+                if (valEl) valEl.textContent = String(v);
+                if (inputEl) inputEl.value = String(v);
+            });
+            sliderEl?.addEventListener('change', (e) => mutate('xray', t => {
+                t.tokenBudget = Math.max(300, Number(e.target.value) || 1600);
+            }));
+            inputEl?.addEventListener('change', (e) => mutate('xray', t => {
+                t.tokenBudget = Math.max(300, Math.min(128000, Math.round(Number(e.target.value) || 1600)));
+            }));
+            body.querySelectorAll('.gf-budget-preset').forEach(btn => btn.addEventListener('click', () => mutate('xray', t => {
+                t.tokenBudget = Number(btn.dataset.budget);
+            })));
             return;
         }
 
-        // ── 8. Appearance & Themes ──────────────────────────────────────────
+        // ── 13. Appearance & Themes ─────────────────────────────────────────
         if (activeTab === 'appearance') {
             body.innerHTML = `
                 <div class="gf-form-row">
@@ -1374,7 +1757,16 @@ export function createSettingsModalController(runtime) {
                 </div>
                 <div class="gf-settings-shell">
                     <div class="gf-settings-nav">
-                        ${TABS.map(t => `<button type="button" class="gf-nav-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}" title="${esc(t.label)}"><span class="gf-nav-long">${esc(t.label)}</span><span class="gf-nav-short">${esc(t.short || t.label)}</span></button>`).join('')}
+                        ${(() => {
+                            let lastGroup = '';
+                            return TABS.map(t => {
+                                const header = t.group && t.group !== lastGroup
+                                    ? `<div class="gf-nav-group">${esc(t.group)}</div>`
+                                    : '';
+                                lastGroup = t.group || lastGroup;
+                                return `${header}<button type="button" class="gf-nav-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}" title="${esc(t.label)}"><span class="gf-nav-long">${esc(t.label)}</span><span class="gf-nav-short">${esc(t.short || t.label)}</span></button>`;
+                            }).join('');
+                        })()}
                     </div>
                     <div class="gf-settings-body"></div>
                 </div>
@@ -1420,12 +1812,7 @@ export function createSettingsModalController(runtime) {
         });
 
         backdropEl.querySelectorAll('.gf-nav-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                activeTab = btn.dataset.tab;
-                backdropEl.querySelectorAll('.gf-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
-                revealInStrip(backdropEl.querySelector('.gf-settings-nav'), btn);
-                renderTabBody();
-            });
+            btn.addEventListener('click', () => switchTab(btn.dataset.tab));
         });
 
         document.body.appendChild(backdropEl);

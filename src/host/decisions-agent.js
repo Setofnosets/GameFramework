@@ -295,7 +295,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
     } = {}) {
         const cfg = getConfig();
         const dCfg = mergeDecisionsConfig(cfg.decisions);
-        if (!cfg.enabled || !dCfg.enabled || cfg.lorebook?.ambiguityRerankEnabled === false) {
+        if (!cfg.enabled || !dCfg.enabled || cfg.lorebook?.ambiguityRerankEnabled === false || cfg.lorebook?.strategy === 'bm25_graph' || cfg.lorebook?.strategy === 'legacy') {
             return { ok: true, skipped: true, selectedIds: [], scores: {}, ranked: [] };
         }
 

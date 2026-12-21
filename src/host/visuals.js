@@ -6,7 +6,7 @@
 
 import { getContext, saveMetadataDebounced } from './st.js';
 import { whoIs } from '../core/entities/names.js';
-import { composePortraitPrompt, composeScenePrompt } from '../core/visuals/image-prompt.js';
+import { composePortraitPrompt, composeScenePrompt, shouldAutoGenerateVisual } from '../core/visuals/image-prompt.js';
 
 export function createVisualsController({ store, getConfig, onUpdated }) {
     function getSceneCache() {
@@ -86,11 +86,29 @@ export function createVisualsController({ store, getConfig, onUpdated }) {
         return res;
     }
 
+    async function maybeAutoGenerateScene(turnCount = 0) {
+        const cfg = getConfig();
+        const triggerMode = cfg.visuals?.autoTrigger || 'manual';
+        if (triggerMode === 'manual') return null;
+        const { fingerprint } = previewScenePrompt();
+        const cache = getSceneCache();
+        const shouldRun = shouldAutoGenerateVisual({
+            triggerMode,
+            lastFingerprint: cache.lastFingerprint || '',
+            nextFingerprint: fingerprint,
+            turnCount,
+            everyNTurns: cfg.visuals?.everyNTurns ?? 3,
+        });
+        if (!shouldRun) return null;
+        return await generateSceneImage();
+    }
+
     return {
         getSceneCache,
         previewScenePrompt,
         previewPortraitPrompt,
         generateSceneImage,
         generateNpcPortrait,
+        maybeAutoGenerateScene,
     };
 }

@@ -268,6 +268,11 @@
     width: 200px; background: rgba(0, 0, 0, 0.2); border-right: 1px solid var(--gf-border);
     padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
+.gf-nav-group {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--gf-muted); padding: 10px 10px 2px; opacity: 0.8; user-select: none;
+}
+.gf-nav-group:first-child { padding-top: 4px; }
 .gf-nav-btn {
     text-align: left; background: transparent; border: none; color: var(--gf-muted);
     padding: 8px 10px; border-radius: var(--gf-radius-md); cursor: pointer; font-size: var(--gf-fs-md);
@@ -684,6 +689,7 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
         border-right: none; border-bottom: 1px solid var(--gf-border); scrollbar-width: none;
     }
     .gf-settings-nav::-webkit-scrollbar { display: none; }
+    .gf-nav-group { display: none; }
     .gf-nav-btn { flex: none; white-space: nowrap; padding: 7px 10px; }
 
     .gf-bp-grid, .gf-mod-grid { grid-template-columns: minmax(0, 1fr); }
