@@ -477,6 +477,7 @@ export function createSettingsModalController(runtime) {
                 </div>
                 <div class="gf-form-grid" style="margin-top:6px;">
                     <label class="gf-toggle-row" style="margin:0;"><input type="checkbox" class="gf-dec-task-bool" data-task="branchResolution" data-prop="enforceTierSpread" ${dt.branchResolution.enforceTierSpread !== false ? 'checked' : ''} /><span>Enforce Tier Spread Guardrail</span></label>
+                    <label class="gf-toggle-row" style="margin:0;" title="Reject proposals that leave out a real failure"><input type="checkbox" class="gf-dec-task-bool" data-task="branchResolution" data-prop="requireFailureBranch" ${dt.branchResolution.requireFailureBranch !== false ? 'checked' : ''} /><span>Require a Failure Branch</span></label>
                     <label class="gf-toggle-row" style="margin:0;"><input id="gf-dec-branch-momentum" type="checkbox" ${dt.branchResolution.pacingMomentum ? 'checked' : ''} /><span>Pacing Momentum (Streak Balancer)</span></label>
                 </div>
                 <div class="gf-form-row" style="margin-top:6px;">

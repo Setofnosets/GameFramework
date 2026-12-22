@@ -20,6 +20,7 @@ import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
 import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { projectPlayerCard } from '../../modules/player-card.js';
 import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
+import { combatAftermathOrders } from './verdict-orders.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
 /**
@@ -323,7 +324,7 @@ export function composePromptZones({
             label: 'Combat Outcome Handoff',
             priority: 10,
             required: true,
-            fullText: `<Combat_Outcome>${pendingCombatOutcome.narratorSummary}\nNarrate the immediate aftermath cleanly without re-rolling combat.</Combat_Outcome>`,
+            fullText: `<Combat_Outcome>${pendingCombatOutcome.narratorSummary}\n${combatAftermathOrders(pendingCombatOutcome.outcome)}</Combat_Outcome>`,
         });
     }
 

@@ -33,6 +33,9 @@ import { planNpcInjection, normalizeInjection } from '../core/entities/npc-casti
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 
 export function createDecisionsController({ store, getConfig, logPrompt = null, onBranchHistoryChanged = null } = {}) {
+    // Set while a swipe or regeneration rewrites a turn: the tiers from before that turn.
+    let rewriteBase = null;
+
     let lastDecisionsState = {
         updatedAt: 0,
         hostDecisions: {},
@@ -406,9 +409,16 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
 
         const validation = validateProposedBranches(branches, {
             enforceTierSpread: brCfg.enforceTierSpread !== false,
+            requireFailureBranch: brCfg.requireFailureBranch !== false,
         });
         if (!validation.ok) {
             return { ok: false, error: validation.error, rejectedByGuardrail: true };
+        }
+
+        // The rewritten turn gets a new verdict, so the one it replaces no longer counts.
+        if (rewriteBase) {
+            lastDecisionsState.branchHistory = [...rewriteBase];
+            rewriteBase = null;
         }
 
         const characterSummary = resolveBranchActorSummary({
@@ -608,6 +618,8 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         verifyCombatToolCall,
         chooseCombatTurn,
         testDecisionsConnection,
+        /** Call when a generation starts; pass the earlier tiers when it rewrites a turn, else null. */
+        setBranchRewriteBase: (tiers) => { rewriteBase = Array.isArray(tiers) ? [...tiers] : null; },
         getBranchHistory: () => [...lastDecisionsState.branchHistory],
         setBranchHistory: (arr) => { lastDecisionsState.branchHistory = Array.isArray(arr) ? arr.map(String).slice(-10) : []; },
         getLastDecisionsState: () => lastDecisionsState.hostDecisions,
