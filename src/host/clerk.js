@@ -82,7 +82,7 @@ function estimateTokens(messages) {
     return Math.ceil(chars / 4);
 }
 
-export function createClerkController({ store, getConfig, onStateChanged, preparePostTurn = null }) {
+export function createClerkController({ store, getConfig, onStateChanged, preparePostTurn = null, onReport = null }) {
     let queueTail = Promise.resolve();
     let activeAbort = null;
     let pendingCount = 0;
@@ -275,6 +275,8 @@ export function createClerkController({ store, getConfig, onStateChanged, prepar
                     });
                     if (entry) recorded.push(entry);
                 }
+
+                onReport?.({ updates, msgIndex, swipe: targetSwipe });
 
                 // Compact old journal entries if needed and offload to gzip archive
                 const compacted = store.compact();

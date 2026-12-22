@@ -20,6 +20,7 @@ import { hasFightingPlayer } from '../../modules/rpg-sheet.js';
 import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { projectPlayerCard } from '../../modules/player-card.js';
 import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
+import { DEFEAT_CYOA_NOTE, DEFEAT_CYOA_SLOTS, buildDefeatLock, isDefeatOn } from '../../modules/defeat.js';
 import { combatAftermathOrders } from './verdict-orders.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
@@ -54,6 +55,10 @@ export function composePromptZones({
     const staticParts = [];
     const dynamicCandidates = [];
     const breakdown = [];
+
+    const defeat = isDefeatOn(config) && state.defeat?.active ? state.defeat : null;
+    // Only the aftermath is open to new fights: before it the loss still has to land.
+    const defeatBlocksCombat = Boolean(defeat && defeat.phase !== 'aftermath');
 
     // ── STATIC ZONE (Prompt-Cache Stable) ──────────────────────────────────
     if (enabled.world || enabled.bonds || enabled.npcs || enabled.notebook) {
@@ -102,7 +107,7 @@ export function composePromptZones({
         }
     }
     const fightingAlive = !enabled.rpgSheet || hasFightingPlayer(state.rpgSheet);
-    if (enabled.combat && fightingAlive) {
+    if (enabled.combat && fightingAlive && !defeatBlocksCombat) {
         const style = config?.combat?.style || 'tactical';
         const modeHint = style === 'tactical'
             ? 'Tactical Grid Combat is enabled. Call StartTacticalCombat when concrete hostilities begin; never adjudicate grid combat math in prose.'
@@ -338,8 +343,10 @@ export function composePromptZones({
         });
     }
 
-    if (enabled.cyoa) {
-        const cyoaText = buildCyoaDirective(config.cyoa, activeCyoaSlots);
+    if (enabled.cyoa && defeat?.phase !== 'ended') {
+        const cyoaText = defeat
+            ? buildCyoaDirective(config.cyoa, DEFEAT_CYOA_SLOTS, DEFEAT_CYOA_NOTE)
+            : buildCyoaDirective(config.cyoa, activeCyoaSlots);
         if (cyoaText) {
             dynamicCandidates.push({
                 id: 'cyoa',
@@ -360,6 +367,19 @@ export function composePromptZones({
             tokens: estimateTokens(thinkingCapNudge, tokenizer),
             status: 'included',
             reason: 'Appended to the end of the dynamic zone',
+        });
+    }
+
+    // Defeat State: outside the budget and near the end, so a loss is never trimmed away or outweighed.
+    const defeatLock = buildDefeatLock(defeat, { userName });
+    if (defeatLock) {
+        breakdown.push({
+            id: 'defeat_state',
+            label: 'Defeat State',
+            zone: 'dynamic',
+            tokens: estimateTokens(defeatLock, tokenizer),
+            status: 'included',
+            reason: 'Holds the loss until the story earns a way out',
         });
     }
 
@@ -414,6 +434,7 @@ export function composePromptZones({
         dynamicSections.push(...otherDynamic);
     }
     if (thinkingCapNudge) dynamicSections.push(thinkingCapNudge);
+    if (defeatLock) dynamicSections.push(defeatLock);
     if (povLock) dynamicSections.push(povLock);
 
     const dynamicText = dynamicSections.join('\n\n');

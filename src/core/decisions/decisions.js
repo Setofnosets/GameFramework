@@ -9,6 +9,7 @@ import { extractJsonObject } from '../prompt/json-extract.js';
 import { chebyshevDistance, hasLineOfSight } from '../combat/aoe.js';
 import { whoIs, nameWords } from '../entities/names.js';
 import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
+import { defeatCheckQuestion, defeatCheckState, isDefeatOn, pendingDefeatCheck } from '../../modules/defeat.js';
 import { narrativeUnitView } from '../../modules/player-card.js';
 
 export const BUILT_IN_DECISIONS = {
@@ -1083,6 +1084,7 @@ export function buildPostTurnDecisionQuestions({
         combatChecked: false,
         lewdChecked: false,
         chronicleChecked: false,
+        defeatCheck: combatBoardActive ? '' : pendingDefeatCheck(config, state.defeat),
     };
 
     // 1. Clerk Module Gatekeeper
@@ -1104,8 +1106,9 @@ export function buildPostTurnDecisionQuestions({
         }
     }
 
-    // 2. Post-Turn Combat / Lewd Detection
-    if (enabledMods.combat && tasks.combatDetection.enabled && tasks.combatDetection.postTurnAction !== 'off' && !combatBoardActive) {
+    // 2. Post-Turn Combat / Lewd Detection (not while a defeat still has to land)
+    const defeatPending = isDefeatOn(config) && state.defeat?.active && state.defeat.phase !== 'aftermath';
+    if (enabledMods.combat && tasks.combatDetection.enabled && tasks.combatDetection.postTurnAction !== 'off' && !combatBoardActive && !defeatPending) {
         meta.combatChecked = true;
         questions.combat__post_turn = {
             type: 'noul',
@@ -1150,7 +1153,12 @@ export function buildPostTurnDecisionQuestions({
         questions[qKey] = q;
     });
 
+    // 5. Defeat State check (one question, for the phase it is in)
+    if (meta.defeatCheck) questions.defeat__check = { type: 'noul', instructions: defeatCheckQuestion(meta.defeatCheck) };
+
+    const defeat = meta.defeatCheck ? defeatCheckState(state.defeat) : null;
     const requestState = {
+        ...(defeat ? { defeat } : {}),
         location: state.world?.location || '',
         time: state.world?.time || '',
         recentContext: String(recentText || '').slice(-1500),
@@ -1251,7 +1259,13 @@ export function applyPostTurnDecisionAnswers({ answers = {}, config = {}, meta =
         }
     }
 
+    const defeatAnswer = answers.defeat__check;
+    const defeatVerdict = meta.defeatCheck && defeatAnswer?.type === 'noul'
+        ? { check: meta.defeatCheck, probability: defeatAnswer.noul }
+        : null;
+
     return {
+        defeatVerdict,
         triggeredClerkModules,
         shouldSkipClerk,
         combatTrigger,

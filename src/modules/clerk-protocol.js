@@ -19,6 +19,7 @@ import { resolveCardProfile, isBlockOn, pruneRpgSheetClerkSchema, clerkUnitSnaps
 import { resolveSectionLayout, aiSectionSpec } from '../core/entities/card-sections.js';
 import { playerCardClerkPart } from './player-card.js';
 import { isPlaceholderClassName } from '../core/class-system/engine.js';
+import { defeatClerkPart } from './defeat.js';
 import { isNarratedCombatOn, narratedCombatClerkPart, narratedCombatClerkSnapshot } from './narrated-combat.js';
 
 /** "none" for an empty or placeholder class ("N/A", "None", ...), else the class name. */
@@ -208,6 +209,9 @@ export function buildClerkMessages({
         schemaParts.push(narratedCombatPart.schemaText);
     }
 
+    const defeatPart = config._combatBoardActive ? null : defeatClerkPart(config, state.defeat);
+    if (defeatPart?.schemaText) schemaParts.push(defeatPart.schemaText);
+
     if (isModOn('maps')) {
         schemaParts.push(`"maps": {
   "transactions": [{ "op": "create_node|move_pc|connect_nodes|discover_node|set_note", "id": "string", "label": "string", "from": "string", "to": "string", "note": "string" }]
@@ -258,6 +262,7 @@ export function buildClerkMessages({
             '- Tracker looks: each field may set "display" (meter: bar|orbs|slots|pill|colored; number: plain|pill|colored|orbs|slots; text: plain|pill|colored; list/checklist: plain|pills) and "color" (accent|red|orange|amber|green|teal|blue|purple|pink|gray|heat|vital; heat goes green to red as it rises, vital red to green). Use orbs or slots for small meters (max 8 or less), heat for danger, vital for health or integrity.',
         ] : []),
         ...(narratedCombatPart ? narratedCombatPart.rules : []),
+        ...(defeatPart ? defeatPart.rules : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',
         '',
         'Expected JSON schema (all top-level keys optional):',
@@ -295,6 +300,7 @@ export function buildClerkMessages({
             } : {}),
         };
     }
+    if (defeatPart?.snapshot) snapshot.defeat = defeatPart.snapshot;
     if (narratedCombatPart) {
         const nc = narratedCombatClerkSnapshot(state.narratedCombat);
         snapshot.narratedCombat = nc || { active: false };
