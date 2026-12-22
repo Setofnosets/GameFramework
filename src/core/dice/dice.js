@@ -243,10 +243,10 @@ export function buildDiceDirectives({ strictness = 'off', branchStrictness = nul
     const useBranchScope = decisionsBranchMode === 'decisions_only' || (strictness === 'off' && effBranchStrict !== 'off');
     const scopeLine = useBranchScope
         ? (effBranchStrict === 'dramatic'
-            ? 'Only call ResolveNarrativeBranch on genuinely uncertain, high-stakes dramatic moments. Routine actions resolve narratively without a tool call.'
+            ? 'Only call ResolveNarrativeBranch on genuinely uncertain, high-stakes dramatic moments. Routine actions resolve narratively without a tool call. Never soften a chosen setback into roundabout success.'
             : 'Enforce full resolution: any contested, risky, or uncertain action must be resolved via ResolveNarrativeBranch. Never invent or fudge outcomes, and never soften a chosen setback into roundabout success.')
         : (strictness === 'dramatic'
-            ? 'Only call for rolls on genuinely uncertain, high-stakes dramatic moments. Routine actions succeed narratively without rolls.'
+            ? 'Only call for rolls on genuinely uncertain, high-stakes dramatic moments. Routine actions succeed narratively without rolls. Never soften a failed check into roundabout success.'
             : 'Enforce full tabletop resolution: any contested, risky, or uncertain action must be resolved by an authentic roll. Never invent or fudge roll results, and never soften a failed check into roundabout success.');
 
     let mechLine;

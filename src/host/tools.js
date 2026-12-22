@@ -7,6 +7,7 @@ import { ToolManager } from './st.js';
 import { resolveCommittedRoll } from '../core/dice/dice.js';
 import { resolveEffectiveBranchConfig } from '../core/decisions/decisions.js';
 import { buildToolDescription, buildToolSchemaFromActions, extractToolArgs } from '../core/scripting/script-schema.js';
+import { branchVerdictOrders, diceVerdictOrders } from '../core/prompt/verdict-orders.js';
 import { hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 
@@ -67,7 +68,7 @@ export function syncNativeTools(runtime) {
                     dc: args?.dc,
                     compare: args?.compare || 'auto',
                 });
-                return res.ok ? res.formatted : `Error: ${res.error}`;
+                return res.ok ? `${res.formatted}\n${diceVerdictOrders(res.verdict)}` : `Error: ${res.error}`;
             },
             formatMessage: (args) => `🎲 Rolling ${args?.formula || '1d20'} vs DC ${args?.dc} for ${args?.who || 'PC'}...`,
         });
@@ -92,7 +93,7 @@ export function syncNativeTools(runtime) {
                     formula: '1d100',
                     dc: args?.dc,
                 });
-                return res.ok ? res.formatted : `Error: ${res.error}`;
+                return res.ok ? `${res.formatted}\n${diceVerdictOrders(res.verdict)}` : `Error: ${res.error}`;
             },
         });
     }
@@ -104,20 +105,23 @@ export function syncNativeTools(runtime) {
         const tierSpreadNote = brCfg.enforceTierSpread !== false
             ? ' Branches must span multiple distinct tiers, including at least one setback/costly tier (mixed, complication, or failure) alongside any positive tier.'
             : '';
+        const failureNote = brCfg.requireFailureBranch !== false
+            ? ' At least one branch must have the tier "failure": a real loss, not a success at a cost.'
+            : '';
 
         ToolManager.registerFunctionTool({
             name: 'ResolveNarrativeBranch',
             displayName: 'Resolve Narrative Branch (Decisions)',
-            description: `Propose ${targetCount} possible outcome paths forward (2-5 accepted) with situational context; the Decision Engine weighs their plausibility and selects the canonical outcome.${tierSpreadNote}`,
+            description: `Propose ${targetCount} possible outcome paths forward (2-5 accepted) with situational context; the Decision Engine weighs their plausibility and selects the canonical outcome.${tierSpreadNote}${failureNote}`,
             parameters: {
                 type: 'object',
                 properties: {
                     who: { type: 'string', description: 'Character attempting the action' },
                     forAction: { type: 'string', description: 'Action or dilemma being resolved' },
-                    context: { type: 'string', description: 'Relevant situational leverage, hazards, stakes, or advantages' },
+                    context: { type: 'string', description: 'Relevant situational leverage, hazards and stakes. List the opposition\'s advantages as fully as the character\'s own.' },
                     branches: {
                         type: 'array',
-                        description: `${targetCount} distinct candidate outcome paths forward (2 to 5 allowed).${tierSpreadNote}`,
+                        description: `${targetCount} distinct candidate outcome paths forward (2 to 5 allowed).${tierSpreadNote}${failureNote}`,
                         items: {
                             type: 'object',
                             properties: {
@@ -139,7 +143,7 @@ export function syncNativeTools(runtime) {
                     context: args?.context || '',
                     branches: args?.branches || [],
                 });
-                return res.ok ? res.formatted : `Error: ${res.error}`;
+                return res.ok ? `${res.formatted}\n${branchVerdictOrders(res.chosen.tier)}` : `Error: ${res.error}`;
             },
             formatMessage: (args) => `⚖️ Evaluating ${Array.isArray(args?.branches) ? args.branches.length : 0} outcome path(s) for ${args?.who || 'PC'} (${args?.forAction || 'action'})...`,
         });

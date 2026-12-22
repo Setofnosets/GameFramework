@@ -79,6 +79,7 @@ import { createVisualsController } from './visuals.js';
 import { createCompanionController } from './companion.js';
 import { diffTimeHours } from '../core/time/clock.js';
 import { createTurnLedger } from '../core/scripting/turn-ledger.js';
+import { advanceBranchTurn, advanceCombatOutcome, restoreCombatOutcome } from '../core/prompt/turn-handoff.js';
 import { createReplyTracker, createScriptTurns, isToolContinuation } from '../core/scripting/script-turns.js';
 import {
     buildHostStateSnapshot,
@@ -133,7 +134,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     let lastScriptWorldTime = loadChatRuntimeSlot('lastScriptWorldTime', '');
     let activeCombat = loadChatRuntimeSlot('activeCombat', null);
     let activeLewdCombat = loadChatRuntimeSlot('activeLewdCombat', null);
-    let pendingCombatOutcome = loadChatRuntimeSlot('pendingCombatOutcome', null);
+    let pendingCombatOutcome = restoreCombatOutcome(loadChatRuntimeSlot('pendingCombatOutcome', null));
+    let branchTurn = loadChatRuntimeSlot('branchTurn', null);
     let lewdCooldownTurns = 0;
     let turnCounter = 0;
     let clerkArmedForChat = false;
@@ -884,7 +886,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 summary: `Narrated fight resolved on the board (${o})`,
             });
         }
-        pendingCombatOutcome = outcome;
+        pendingCombatOutcome = { ...outcome, finishedAt: Date.now() };
         activeCombat = null;
         saveChatRuntimeSlot('activeCombat', null);
         saveChatRuntimeSlot('pendingCombatOutcome', pendingCombatOutcome);
@@ -916,6 +918,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     function finishLewdCombat(board) {
         if (board) activeLewdCombat = board;
         pendingCombatOutcome = {
+            finishedAt: Date.now(),
             narratorSummary: activeLewdCombat?.safeWordTriggered
                 ? 'The intimate scene was paused safely via Safe Word. Resume normal narration calmly.'
                 : `Intimate contest concluded (${activeLewdCombat?.outcome || 'ended'}).`,
@@ -927,6 +930,25 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         syncNativeTools(runtimeApi);
         uiCallbacks.onCombatChanged?.();
         refreshAllUi();
+    }
+
+    /** Drops a fight result once a reply has used it, and tells a rewritten turn from a new one. */
+    function beginTurnHandoff(chat, type) {
+        store.stampAll();
+        scriptTurns.stampLastUser();
+        const outcome = advanceCombatOutcome(pendingCombatOutcome, chat, type);
+        if (outcome !== pendingCombatOutcome) {
+            pendingCombatOutcome = outcome;
+            saveChatRuntimeSlot('pendingCombatOutcome', outcome);
+        }
+        const next = advanceBranchTurn(branchTurn, chat, type, decisions.getBranchHistory());
+        if (!next) return;
+        const { turn, rewrite } = next;
+        decisions.setBranchRewriteBase(rewrite ? turn.base : null);
+        if (turn !== branchTurn) {
+            branchTurn = turn;
+            saveChatRuntimeSlot('branchTurn', turn);
+        }
     }
 
     // ── Pre-Turn Generation Interceptor ─────────────────────────────────────
@@ -954,6 +976,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             }
         }
         const liveChat = getContext()?.chat || [];
+        if (type !== 'impersonate') beginTurnHandoff(liveChat, type);
         const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
         const recentMessages = liveChat.slice(-6);
         const recentText = getRecentText(4);
@@ -1143,7 +1166,6 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         }
 
         if (!eventData.dryRun) {
-            pendingCombatOutcome = null;
             pendingScriptEvents = [];
             pendingDecisionDirectives = [];
             if (store.getState('economy')?.pendingPlayerActions?.length) {
@@ -1322,7 +1344,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             store.reconcile();
             activeCombat = loadChatRuntimeSlot('activeCombat', null);
             activeLewdCombat = loadChatRuntimeSlot('activeLewdCombat', null);
-            pendingCombatOutcome = loadChatRuntimeSlot('pendingCombatOutcome', null);
+            pendingCombatOutcome = restoreCombatOutcome(loadChatRuntimeSlot('pendingCombatOutcome', null));
+            branchTurn = loadChatRuntimeSlot('branchTurn', null);
+            decisions.setBranchRewriteBase(null);
             lewdCooldownTurns = 0;
             lastXray = null;
             lastSentBondKeys = [];

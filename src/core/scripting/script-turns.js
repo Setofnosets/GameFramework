@@ -142,6 +142,13 @@ export function createScriptTurns({ store, getChat }) {
     }
 
     return {
+        /** Gives the last user message its uid, so other per-turn records can point at it. */
+        stampLastUser() {
+            const chat = getChat();
+            const idx = lastUserIndex(chat);
+            if (idx >= 0) stampUser(chat, idx);
+        },
+
         /**
          * Starts (or resumes) the turn of the last user message.
          * `fresh` is false when its scripts already ran: the stored event is reused and nothing runs.

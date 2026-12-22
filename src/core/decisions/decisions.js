@@ -187,6 +187,7 @@ export function createDefaultDecisionsConfig() {
                 pacingMomentum: false,
                 targetBranchCount: 3,
                 enforceTierSpread: true,
+                requireFailureBranch: true,
                 consequenceFocuses: [],
                 proposalGuidance: '',
                 steeringNotes: '',
@@ -1295,9 +1296,12 @@ export function buildNarrativeBranchRubric(branchCfg = {}) {
         `Propose ${targetCount} distinct, concrete outcome branches that meaningfully change the scene (avoid filler duplicates or unearned instant wins).`,
     ];
     if (branchCfg?.enforceTierSpread !== false) {
-        lines.push('Include genuine risk: span at least 2 tiers with at least one positive outcome (triumph/success) AND at least one setback or costly path (mixed, complication, or failure) — single-tier or all-positive branch sets will be rejected.');
+        lines.push('Include genuine risk: span at least 2 tiers with at least one setback or costly path (mixed, complication, or failure) — single-tier or all-positive branch sets will be rejected. Add a positive outcome (triumph/success) only when the character has a realistic path to it; from a lost position, every branch may be a setback.');
     } else {
         lines.push('Vary branch tiers honestly across genuine stakes and risk (triumph, success, mixed, complication, failure).');
+    }
+    if (branchCfg?.requireFailureBranch !== false) {
+        lines.push('Always include at least one "failure" branch: the character does not get what they wanted and loses something concrete (freedom, an ally, an item, ground, status, health or time). "Succeeds at a cost" is mixed, not failure. Write it as a finished event, not a threat or a near miss. Sets without a failure branch will be rejected.');
     }
     if (Array.isArray(branchCfg?.consequenceFocuses)) {
         const parts = branchCfg.consequenceFocuses
@@ -1315,7 +1319,7 @@ export function buildNarrativeBranchRubric(branchCfg = {}) {
     return lines.join('\n');
 }
 
-export function validateProposedBranches(branches = [], { enforceTierSpread = true } = {}) {
+export function validateProposedBranches(branches = [], { enforceTierSpread = true, requireFailureBranch = false } = {}) {
     const norm = normalizeBranches(branches);
     if (norm.length < 2) {
         return { ok: false, branches: norm, error: 'ResolveNarrativeBranch requires at least 2 candidate branches.' };
@@ -1336,6 +1340,13 @@ export function validateProposedBranches(branches = [], { enforceTierSpread = tr
                 error: 'Tier spread guardrail: all proposed branches are positive (triumph/success) with no genuine risk. Re-call ResolveNarrativeBranch including at least one mixed, complication, or failure branch.',
             };
         }
+    }
+    if (requireFailureBranch && !norm.some(b => b.tier === 'failure')) {
+        return {
+            ok: false,
+            branches: norm,
+            error: 'Failure guardrail: no proposed branch has the tier "failure". Re-call ResolveNarrativeBranch with a branch where the character does not get what they wanted and loses something concrete.',
+        };
     }
     return { ok: true, branches: norm };
 }
