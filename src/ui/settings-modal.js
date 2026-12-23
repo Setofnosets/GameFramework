@@ -34,6 +34,7 @@ import {
     BRANCH_TONE_PRESETS,
     BRANCH_CONSEQUENCE_FOCUSES,
     applyBranchTonePreset,
+    applyRealStakes,
     mergeDecisionsConfig,
     normalizeCustomDecisionWatcher,
     isCyoaSlotPinned,
@@ -115,6 +116,28 @@ export function createSettingsModalController(runtime) {
         updateScopedConfig(tabId, runtime.getCharKey(), fn);
         runtime.refreshAllUi();
         if (backdropEl) renderTabBody();
+    }
+
+    /** Real Stakes reaches past the Decisions tab, so it says what it will change first. */
+    async function applyRealStakesPreset() {
+        const cfg = runtime.getConfig();
+        const craftOn = Boolean(cfg.modules?.writingCraft && cfg.writingCraft?.enabled);
+        const ok = await confirmDialog([
+            'This sets the odds, Trigger Frequency (Full, so more tool calls) and Target Branch Count (4), requires a failure branch, and turns on Defeat State and No Plot Armor.',
+            'The recommended text is added after your own Proposal Guidance and House Rules.',
+            ...(cfg.decisions?.enabled ? [] : ['Decisions is off. The odds and text only work once you turn it on.']),
+            ...(craftOn ? [] : ['Writing Craft is off. No Plot Armor only works once you turn it on.']),
+        ].join('\n\n'), { title: 'Apply Real Stakes?', confirmLabel: 'Apply' });
+        if (!ok) return;
+        const charKey = runtime.getCharKey();
+        updateScopedConfig('blueprints', charKey, t => { t.modules = { ...(t.modules || {}), defeat: true }; });
+        updateScopedConfig('writing', charKey, t => {
+            t.writingCraft = { ...(t.writingCraft || {}), addons: { ...(t.writingCraft?.addons || {}), noPlotArmor: true } };
+        });
+        mutate('decisions', t => {
+            t.decisions = mergeDecisionsConfig(t.decisions);
+            t.decisions.tasks.branchResolution = applyRealStakes(t.decisions.tasks.branchResolution);
+        });
     }
 
     function applyBlueprintAcrossScopes(blueprintId) {
@@ -690,9 +713,10 @@ export function createSettingsModalController(runtime) {
                 const rawVal = el.type === 'number' ? Number(el.value) : el.value;
                 d.tasks[el.dataset.task][el.dataset.prop] = rawVal;
             })));
-            body.querySelectorAll('.gf-dec-branch-preset').forEach(btn => btn.addEventListener('click', () => mutateDec(d => {
-                d.tasks.branchResolution = applyBranchTonePreset(d.tasks.branchResolution, btn.dataset.branchPreset);
-            })));
+            body.querySelectorAll('.gf-dec-branch-preset').forEach(btn => btn.addEventListener('click', () => {
+                if (btn.dataset.branchPreset === 'real_stakes') { applyRealStakesPreset(); return; }
+                mutateDec(d => { d.tasks.branchResolution = applyBranchTonePreset(d.tasks.branchResolution, btn.dataset.branchPreset); });
+            }));
             body.querySelector('#gf-dec-branch-bias')?.addEventListener('input', (e) => {
                 const v = Number(e.target.value) || 0;
                 const lbl = body.querySelector('#gf-dec-bias-val');

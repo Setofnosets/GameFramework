@@ -136,6 +136,22 @@ export const BRANCH_TONE_PRESETS = {
         pacingMomentum: false,
         evaluationHint: 'Keep unlikely twists and volatile outcomes live whenever the situation has genuine uncertainty.',
     },
+    real_stakes: {
+        id: 'real_stakes',
+        label: 'Real Stakes',
+        description: 'Losses are offered, chosen and kept. Also fills in the matching guidance, house rules and settings.',
+        bias: 0.5,
+        temperature: 1.0,
+        failForwardBoost: 0,
+        pacingMomentum: false,
+        evaluationHint: 'Weigh the position as it stands. A real loss is a normal result whenever the opposition holds the advantage.',
+    },
+};
+
+/** Text the Real Stakes preset adds to the player's own guidance and house rules. */
+export const REAL_STAKES_TEXT = {
+    proposalGuidance: 'Always include one branch tagged "failure" in which the character does not get what they wanted and loses something concrete: freedom, an ally, an item, ground, status, health or time. "Succeeds at a cost" is mixed, not failure. Write the failure branch as a finished event with a named consequence, not as a threat or a near miss. No branch may contain a rescue, a lucky interruption or a sudden change of heart unless it was already set up in the story. In context, list the opposition\'s advantages as fully as the character\'s own. If the character is beaten, restrained or hopelessly outmatched, the best branch is limiting the loss, not winning.',
+    steeringNotes: 'Judge the position, not the protagonist. Being the player character is not an advantage, and a confident description of an action is not evidence that it works. When the character is outnumbered, injured, exhausted, restrained, unprepared or facing a clearly stronger opponent, failure is the most likely result. Repeating an approach that already failed is less likely to work, not more. Give success the highest probability only when the context names a specific advantage that explains it. Do not prefer mixed as a safe middle choice.',
 };
 
 export const BRANCH_CONSEQUENCE_FOCUSES = {
@@ -281,6 +297,28 @@ export function applyBranchTonePreset(branchCfg = {}, presetId = 'grounded') {
         temperature: preset.temperature,
         failForwardBoost: preset.failForwardBoost,
         pacingMomentum: preset.pacingMomentum,
+    };
+}
+
+/** Adds `text` after what the player wrote, unless it is already there (pasted text may differ in whitespace). */
+function appendOnce(current, text) {
+    const flat = (s) => String(s || '').replace(/\\/g, '').replace(/\s+/g, ' ').trim();
+    if (flat(current).includes(flat(text))) return current;
+    return [String(current || '').trim(), text].filter(Boolean).join('\n\n');
+}
+
+/** Everything the Real Stakes preset sets on branch resolution. The player's own text is kept. */
+export function applyRealStakes(branchCfg = {}) {
+    return {
+        ...applyBranchTonePreset(branchCfg, 'real_stakes'),
+        enabled: true,
+        engineCoexistence: branchCfg?.engineCoexistence === 'decisions_only' ? 'decisions_only' : 'hybrid',
+        triggerFrequency: 'full',
+        targetBranchCount: 4,
+        enforceTierSpread: true,
+        requireFailureBranch: true,
+        proposalGuidance: appendOnce(branchCfg?.proposalGuidance, REAL_STAKES_TEXT.proposalGuidance),
+        steeringNotes: appendOnce(branchCfg?.steeringNotes, REAL_STAKES_TEXT.steeringNotes),
     };
 }
 

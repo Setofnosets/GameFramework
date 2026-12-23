@@ -80,7 +80,7 @@ vi.mock('../src/host/st.js', () => ({
 }));
 
 import { createDefaultConfig } from '../src/core/config/blueprints.js';
-import { buildNarrativeBranchRubric, mergeDecisionsConfig, validateProposedBranches } from '../src/core/decisions/decisions.js';
+import { REAL_STAKES_TEXT, applyRealStakes, buildNarrativeBranchRubric, mergeDecisionsConfig, validateProposedBranches } from '../src/core/decisions/decisions.js';
 import { buildDiceDirectives } from '../src/core/dice/dice.js';
 import { branchVerdictOrders, combatAftermathOrders, diceVerdictOrders } from '../src/core/prompt/verdict-orders.js';
 import { createGameFrameworkRuntime } from '../src/host/lifecycle.js';
@@ -270,5 +270,27 @@ describe('Streaks and swipes', () => {
         await generate('swipe');
         await resolve('win');
         expect(history()).toEqual(['mixed', 'success']);
+    });
+});
+
+describe('Real Stakes preset', () => {
+    it('sets the recommended values and keeps the text the player wrote', () => {
+        const out = applyRealStakes({ proposalGuidance: 'My rule.', steeringNotes: '', engineCoexistence: 'dice_only', pacingMomentum: true, failForwardBoost: 0.5 });
+        expect(out).toMatchObject({
+            tonePreset: 'real_stakes', bias: 0.5, temperature: 1, failForwardBoost: 0, pacingMomentum: false,
+            triggerFrequency: 'full', targetBranchCount: 4, requireFailureBranch: true, engineCoexistence: 'hybrid',
+            steeringNotes: REAL_STAKES_TEXT.steeringNotes,
+        });
+        expect(out.proposalGuidance).toBe(`My rule.\n\n${REAL_STAKES_TEXT.proposalGuidance}`);
+    });
+
+    it('does not add the text twice, also when it was pasted by hand before', () => {
+        const once = applyRealStakes({ steeringNotes: ` ${REAL_STAKES_TEXT.steeringNotes.replace('. ', '.\n')} ` });
+        expect(once.steeringNotes.match(/Judge the position/g)).toHaveLength(1);
+        expect(applyRealStakes(once)).toEqual(once);
+    });
+
+    it('reaches the narrator through the rubric', () => {
+        expect(buildNarrativeBranchRubric(applyRealStakes())).toContain('the best branch is limiting the loss, not winning');
     });
 });
