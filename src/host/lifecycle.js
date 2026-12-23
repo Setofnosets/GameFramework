@@ -44,6 +44,8 @@ import { npcsModule } from '../modules/npcs.js';
 import { customTrackersModule } from '../modules/custom-trackers.js';
 import { chatterModule } from '../modules/chatter.js';
 import { narratedCombatModule } from '../modules/narrated-combat.js';
+import { defeatModule } from '../modules/defeat.js';
+import { createDefeatDirector } from './defeat-director.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
 import { rpgSheetModule, progressionSnapshotOutdated, hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { advancementSnapshotOutdated } from '../core/rulesets/advancement.js';
@@ -111,6 +113,7 @@ function scriptStateChanged(before, after) {
 
 export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     const modules = {
+        defeat: defeatModule,
         world: worldModule,
         notebook: notebookModule,
         bonds: bondsModule,
@@ -182,6 +185,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             customTrackers: customTrackersModule,
             chatter: chatterModule,
             narratedCombat: narratedCombatModule,
+            defeat: defeatModule,
             rpgSheet: rpgSheetModule,
             economy: economyModule,
             factions: factionsModule,
@@ -227,9 +231,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         try { uiCallbacks.onRefresh?.(); } catch (e) { console.error('[GameFramework] UI refresh error:', e); }
     };
 
-    async function handlePostTurnDecisions({ latestAssistantText = '', signal = null } = {}) {
+    async function handlePostTurnDecisions({ latestAssistantText = '', msgIndex = -1, signal = null } = {}) {
         const config = getConfig();
         if (!config.enabled || !config.decisions?.enabled) return null;
+        const chatId = getContext()?.chatId;
+        const swipe = getContext()?.chat?.[msgIndex]?.swipe_id ?? 0;
         const post = await decisions.runPostTurnPass({
             latestAssistantText,
             recentText: getRecentText(4),
@@ -237,6 +243,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             signal,
         });
         if (!post?.ok || post.skipped) return null;
+        if (getContext()?.chatId === chatId) defeat.onDecision(post.defeatVerdict, msgIndex, swipe);
 
         if (post.customDirectives?.length) {
             pendingDecisionDirectives.push(...post.customDirectives);
@@ -244,7 +251,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
         // Stage 3 Post-Turn Combat / Lewd Combat auto-trigger
         const fightingAlive = !config.modules?.rpgSheet || hasFightingPlayer(store.getState('rpgSheet'));
-        if (!activeCombat && !activeLewdCombat && config.modules?.combat && fightingAlive) {
+        if (!activeCombat && !activeLewdCombat && config.modules?.combat && fightingAlive && !defeat.blocksCombat()) {
             const trig = post.combatTrigger;
             if (trig?.startCombat && trig.action !== 'off') {
                 if (trig.action === 'auto_launch') {
@@ -294,6 +301,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         store,
         getConfig: () => ({ ...getConfig(), _combatBoardActive: Boolean(activeCombat || activeLewdCombat) }),
         preparePostTurn: (args) => handlePostTurnDecisions(args),
+        onReport: ({ updates, msgIndex, swipe }) => {
+            if (updates.narratedCombat?.end?.outcome === 'defeat') defeat.onNarratedDefeat(updates.narratedCombat.end.summary, msgIndex, swipe);
+            defeat.onClerkReport(updates.defeat, msgIndex, swipe);
+        },
         onStateChanged: () => {
             refreshAllUi();
             // A Clerk-detected form swap with a "fit to story" link adapts the new form now.
@@ -329,6 +340,15 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         onBranchHistoryChanged: (hist) => saveChatRuntimeSlot('decisionBranchHistory', hist),
     });
     decisions.setBranchHistory(loadChatRuntimeSlot('decisionBranchHistory', []));
+    const defeat = createDefeatDirector({
+        store,
+        getConfig,
+        getRuntime: () => runtimeApi,
+        getRecentText,
+        isBoardActive: () => Boolean(activeCombat || activeLewdCombat),
+        onChanged: () => runtimeApi.refreshAllUi(),
+        onToast: (toast) => uiCallbacks.onToasts?.([toast]),
+    });
     const raceDrafts = createRaceDraftRunner({
         store,
         getConfig,
@@ -627,7 +647,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return units.map(u => `${u.name || 'Ally'} (level ${u.level || 1}${u.className ? ` ${u.className}` : ''}, ${u.maxHp || u.hp || '?'} HP)`).join('; ');
     }
 
-    function startCombatNow({ mode, enemyNames = ['Bandit'], terrainTheme = null, architected = null, ambush = null } = {}) {
+    function startCombatNow({ mode, enemyNames = ['Bandit'], terrainTheme = null, architected = null, ambush = null, stakes = '' } = {}) {
         const cfg = getConfig();
         const rpg = store.getState('rpgSheet');
         const skills = store.getState('skills')?.skills;
@@ -683,6 +703,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             surprise: ambush === 'party' ? 'enemy' : ambush === 'enemy' ? 'ally' : null,
         });
         activeCombat.rosterSource = roster.source;
+        activeCombat.stakes = String(stakes || '').trim().slice(0, 240);
         activeCombat.log.push(`Enemies (${roster.source === 'narrated' ? 'from the narrated fight' : roster.source === 'architect' ? 'from the encounter architect' : 'from their names'}): ${describeRoster(roster.enemies)}.`);
         // Sheet abilities the registry did not know yet become inferred entries the Skill Codex can compile later.
         if (unresolved.size && store.getState('skills')) {
@@ -887,9 +908,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             });
         }
         pendingCombatOutcome = { ...outcome, finishedAt: Date.now() };
+        const stakes = activeCombat.stakes;
         activeCombat = null;
         saveChatRuntimeSlot('activeCombat', null);
         saveChatRuntimeSlot('pendingCombatOutcome', pendingCombatOutcome);
+        defeat.onBoardFinished(outcome.outcome, stakes);
         syncNativeTools(runtimeApi);
         uiCallbacks.onCombatChanged?.();
         refreshAllUi();
@@ -976,7 +999,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             }
         }
         const liveChat = getContext()?.chat || [];
-        if (type !== 'impersonate') beginTurnHandoff(liveChat, type);
+        if (type !== 'impersonate') {
+            beginTurnHandoff(liveChat, type);
+            defeat.checkParty(type);
+            await defeat.settled();
+            syncNativeTools(runtimeApi);
+        }
         const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
         const recentMessages = liveChat.slice(-6);
         const recentText = getRecentText(4);
@@ -1209,6 +1237,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             clerkArmed: clerkArmedForChat,
         });
 
+        // Counted before the post-turn checks read how long the defeat has lasted.
+        if (canAutoRun) defeat.onReply(idx);
         const clerkRuns = config.workers?.autoRunClerk !== false && canAutoRun;
         if (clerkRuns) {
             clerk.enqueueClerkTurn({
@@ -1217,7 +1247,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 reason: 'message_received',
             });
         } else if (canAutoRun && config.decisions?.enabled) {
-            handlePostTurnDecisions({ latestAssistantText: String(msg.mes || '') }).catch(() => {});
+            handlePostTurnDecisions({ latestAssistantText: String(msg.mes || ''), msgIndex: idx }).catch(() => {});
         }
         if (canAutoRun) {
             turnCounter += 1;
@@ -1385,6 +1415,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         store,
         clerk,
         decisions,
+        defeat,
         lorebook,
         worldProg,
         casting,

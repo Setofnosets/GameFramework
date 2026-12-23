@@ -8,6 +8,7 @@ import { resolveCommittedRoll } from '../core/dice/dice.js';
 import { resolveEffectiveBranchConfig } from '../core/decisions/decisions.js';
 import { buildToolDescription, buildToolSchemaFromActions, extractToolArgs } from '../core/scripting/script-schema.js';
 import { branchVerdictOrders, diceVerdictOrders } from '../core/prompt/verdict-orders.js';
+import { areStakesRequired, isDefeatOn, stakesHint } from '../modules/defeat.js';
 import { hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 
@@ -43,6 +44,21 @@ export function syncNativeTools(runtime) {
     const registerDice = !boardActive && effBranch.diceActive;
     const registerBranches = !boardActive && effBranch.branchesActive && Boolean(runtime.decisions);
 
+    // Stakes: with the Defeat State on, the cost of losing is named before anything is resolved.
+    const needStakes = areStakesRequired(cfg);
+    const lossHint = isDefeatOn(cfg) ? stakesHint(runtime.store.getState('defeat')) : '';
+    const stakesParam = (id, description) => (needStakes ? { [id]: { type: 'string', description: `${description}${lossHint}` } } : {});
+    const rollStakes = stakesParam('onFailure', 'What happens if this fails, stated before rolling: one concrete change for the worse, never "nothing happens".');
+    const rollRequired = ['who', 'forAction', 'dc', ...(needStakes ? ['onFailure'] : [])];
+    const missingStakes = (args) => needStakes && !String(args?.onFailure || '').trim()
+        ? 'Error: not rolled. Call again with "onFailure": one concrete thing that happens if this fails.'
+        : '';
+    const rollResult = (res, args) => {
+        if (!res.ok) return `Error: ${res.error}`;
+        const cost = needStakes && ['fail', 'crit_fail'].includes(res.verdict) ? `\nStakes agreed before the roll: ${String(args.onFailure).trim()} This happens now.` : '';
+        return `${res.formatted}${cost}\n${diceVerdictOrders(res.verdict)}`;
+    };
+
     // 1a. Commitment-Protocol Dice Tools (decoupled from ResolveNarrativeBranch)
     if (registerDice) {
         ToolManager.registerFunctionTool({
@@ -57,10 +73,13 @@ export function syncNativeTools(runtime) {
                     formula: { type: 'string', description: 'Dice formula, e.g. 1d20+4' },
                     dc: { type: 'number', description: 'Committed Difficulty Class before rolling' },
                     compare: { type: 'string', enum: ['auto', 'gte', 'lte'], description: 'Comparison mode (auto: d100 roll-under, else gte)' },
+                    ...rollStakes,
                 },
-                required: ['who', 'forAction', 'dc'],
+                required: rollRequired,
             },
             action: async (args) => {
+                const missing = missingStakes(args);
+                if (missing) return missing;
                 const res = resolveCommittedRoll({
                     who: args?.who || 'PC',
                     forAction: args?.forAction || 'Check',
@@ -68,7 +87,7 @@ export function syncNativeTools(runtime) {
                     dc: args?.dc,
                     compare: args?.compare || 'auto',
                 });
-                return res.ok ? `${res.formatted}\n${diceVerdictOrders(res.verdict)}` : `Error: ${res.error}`;
+                return rollResult(res, args);
             },
             formatMessage: (args) => `🎲 Rolling ${args?.formula || '1d20'} vs DC ${args?.dc} for ${args?.who || 'PC'}...`,
         });
@@ -83,17 +102,20 @@ export function syncNativeTools(runtime) {
                     who: { type: 'string' },
                     forAction: { type: 'string' },
                     dc: { type: 'number', description: 'Target threshold' },
+                    ...rollStakes,
                 },
-                required: ['who', 'forAction', 'dc'],
+                required: rollRequired,
             },
             action: async (args) => {
+                const missing = missingStakes(args);
+                if (missing) return missing;
                 const res = resolveCommittedRoll({
                     who: args?.who || 'PC',
                     forAction: args?.forAction || 'Percentile Check',
                     formula: '1d100',
                     dc: args?.dc,
                 });
-                return res.ok ? `${res.formatted}\n${diceVerdictOrders(res.verdict)}` : `Error: ${res.error}`;
+                return rollResult(res, args);
             },
         });
     }
@@ -106,7 +128,7 @@ export function syncNativeTools(runtime) {
             ? ' Branches must span multiple distinct tiers, including at least one setback/costly tier (mixed, complication, or failure) alongside any positive tier.'
             : '';
         const failureNote = brCfg.requireFailureBranch !== false
-            ? ' At least one branch must have the tier "failure": a real loss, not a success at a cost.'
+            ? ` At least one branch must have the tier "failure": a real loss, not a success at a cost.${lossHint}`
             : '';
 
         ToolManager.registerFunctionTool({
@@ -151,7 +173,7 @@ export function syncNativeTools(runtime) {
 
     // 2. Combat Board Launch Tools (PR #35: suppressed during defeat aftermath when !hasFightingPlayer)
     const fightingAlive = !cfg.modules?.rpgSheet || hasFightingPlayer(runtime.store.getState('rpgSheet'));
-    if (cfg.modules?.combat && !boardActive && fightingAlive) {
+    if (cfg.modules?.combat && !boardActive && fightingAlive && !runtime.defeat?.blocksCombat()) {
         const style = cfg.combat?.style || 'tactical';
         const recentScene = runtime.getRecentText?.(4) || '';
         const runCombatGate = async (kind, participants) => {
@@ -171,6 +193,7 @@ export function syncNativeTools(runtime) {
                     properties: {
                         enemies: { type: 'array', items: { type: 'string' }, description: 'Enemy names' },
                         ambush: { type: 'string', enum: ['none', 'party', 'enemy'], description: 'Who struck first by surprise: "party" if the player side ambushed the enemies, "enemy" if the enemies ambushed the party, otherwise "none".' },
+                        ...stakesParam('ifDefeated', 'What the party loses if the enemies win or the party surrenders: one concrete, lasting consequence.'),
                     },
                 },
                 action: async (args) => {
@@ -179,7 +202,7 @@ export function syncNativeTools(runtime) {
                     if (!gate.allowed) {
                         return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): concrete hostilities have not yet begun. Continue narrating the tension.`;
                     }
-                    runtime.startCombat({ mode: 'tactical', enemyNames: enemies, ...(['party', 'enemy'].includes(args?.ambush) ? { ambush: args.ambush } : {}) });
+                    runtime.startCombat({ mode: 'tactical', enemyNames: enemies, ...(['party', 'enemy'].includes(args?.ambush) ? { ambush: args.ambush } : {}), stakes: args?.ifDefeated });
                     return 'Tactical Combat Board opened. Wait for the player to complete combat.';
                 },
             });
@@ -193,6 +216,7 @@ export function syncNativeTools(runtime) {
                     properties: {
                         enemies: { type: 'array', items: { type: 'string' }, description: 'Enemy names' },
                         ambush: { type: 'string', enum: ['none', 'party', 'enemy'], description: 'Who struck first by surprise: "party" if the player side ambushed the enemies, "enemy" if the enemies ambushed the party, otherwise "none".' },
+                        ...stakesParam('ifDefeated', 'What the party loses if the enemies win or the party surrenders: one concrete, lasting consequence.'),
                     },
                 },
                 action: async (args) => {
@@ -201,7 +225,7 @@ export function syncNativeTools(runtime) {
                     if (!gate.allowed) {
                         return `Blocked by Decisions Combat Gate (confidence ${Math.round((gate.probability || 0) * 100)}% < ${Math.round((gate.threshold || 0.7) * 100)}%): concrete hostilities have not yet begun. Continue narrating the tension.`;
                     }
-                    runtime.startCombat({ mode: 'traditional', enemyNames: enemies, ...(['party', 'enemy'].includes(args?.ambush) ? { ambush: args.ambush } : {}) });
+                    runtime.startCombat({ mode: 'traditional', enemyNames: enemies, ...(['party', 'enemy'].includes(args?.ambush) ? { ambush: args.ambush } : {}), stakes: args?.ifDefeated });
                     return 'Traditional Combat Board opened. Wait for the player to complete combat.';
                 },
             });

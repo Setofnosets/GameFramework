@@ -19,7 +19,7 @@ export const STARTER_CYOA_CONTEXT_SLOTS = [
     { type: 'NORMAL', label: 'De-escalate / Parley', mode: 'decision', trigger: 'Heated argument, negotiation, surrender, or persuading hostile or reluctant NPCs' },
 ];
 
-export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null) {
+export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null, note = '') {
     let slots;
     if (Array.isArray(activeSlotsOverride) && activeSlotsOverride.length) {
         slots = activeSlotsOverride;
@@ -44,6 +44,7 @@ export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null) 
         '<CYOA_Instructions>',
         `At the very end of your narrative reply, append exactly ${slots.length} distinct, actionable next-turn choices inside <choices>...</choices>, each wrapped in <button>...</button> (concise, concrete, non-repetitive):`,
         ...slotLines,
+        ...(note ? [note] : []),
         '</CYOA_Instructions>',
     ].join('\n');
 }

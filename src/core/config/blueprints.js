@@ -6,6 +6,7 @@
 import { deepClone } from '../store/json-patch.js';
 import { createDefaultDecisionsConfig } from '../decisions/decisions.js';
 import { mergeLorebookConfig } from '../lorebook/schema.js';
+import { DEFAULT_DEFEAT_CONFIG } from '../../modules/defeat.js';
 
 export const MODULE_CATALOG = {
     world: { id: 'world', label: 'World State & Outfits', phase: 1, category: 'trackers', defaultEnabled: true },
@@ -26,6 +27,7 @@ export const MODULE_CATALOG = {
     economy: { id: 'economy', label: 'Inventory, Economy & Shops', phase: 2, category: 'rpg', defaultEnabled: false },
     combat: { id: 'combat', label: 'Tactical / Traditional / Lewd Combat', phase: 2, category: 'rpg', defaultEnabled: false },
     narratedCombat: { id: 'narratedCombat', label: 'Narrated Combat Tracker (enemy HP, stats, skills)', phase: 2, category: 'rpg', defaultEnabled: false },
+    defeat: { id: 'defeat', label: 'Defeat State (losses that stick)', phase: 2, category: 'narrative', defaultEnabled: false },
     // Phase 3 active module
     scripting: { id: 'scripting', label: 'Two-Tier Card Scripting & EventPacks', phase: 3, category: 'scripting', defaultEnabled: false },
     // Phase 4 active module
@@ -71,6 +73,7 @@ export const BLUEPRINTS = {
             rpgSheet: false,
             economy: false,
             combat: false,
+            defeat: true,
         },
     },
     full_rpg: {
@@ -95,6 +98,7 @@ export const BLUEPRINTS = {
             classSystem: true,
             economy: true,
             combat: true,
+            defeat: true,
             dungeonMaps: true,
         },
     },
@@ -158,7 +162,7 @@ export const TAB_CONFIG_KEYS = {
     lorebook: ['lorebook'],
     writing: ['writingCraft'],
     cyoa: ['cyoa'],
-    rpgCombat: ['diceStrictness', 'rpg', 'classSystem', 'combat'],
+    rpgCombat: ['diceStrictness', 'rpg', 'classSystem', 'combat', 'defeat'],
     scripts: ['scripts'],
     mapsVisuals: ['maps', 'visuals'],
     xray: ['tokenBudget'],
@@ -263,6 +267,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             injectCharacterCards: false,
             characterCardFilter: [],
         },
+        defeat: deepClone(DEFAULT_DEFEAT_CONFIG),
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'
             gridSize: 10,

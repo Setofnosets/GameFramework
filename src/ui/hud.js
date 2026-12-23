@@ -35,6 +35,7 @@ import { extractIdentityFromNpc, extractCharacterFromSheetUnit } from '../core/e
 import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
 import { renderNarratedCombatPanel } from './narrated-combat-panel.js';
+import { renderDefeatBanner, renderDefeatPanel } from './defeat-panel.js';
 import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { normalizeRichEntry, resolveAdvancementRules } from '../modules/rpg-sheet.js';
 import { skillGrowthActive, hasCharacterLevels } from '../core/rulesets/advancement.js';
@@ -940,6 +941,12 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             return container;
         }
 
+        if (moduleId === 'defeat') {
+            container.innerHTML = '';
+            container.append(renderDefeatPanel(runtime.store.getState('defeat'), runtime.defeat, render));
+            return container;
+        }
+
         if (moduleId === 'combat') {
             if (!cfg.modules?.combat) {
                 // Narrated Combat Tracker on its own: no board launchers or dice.
@@ -1371,7 +1378,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         if (bpEl) { bpEl.textContent = bp.name; bpEl.title = bp.name; }
 
         const tabOrder = [
-            ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'npcs', 'customTrackers', 'chatter']
+            ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'defeat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'npcs', 'customTrackers', 'chatter']
                 .filter(id => cfg.modules?.[id] || (id === 'combat' && isNarratedCombatOn(cfg))),
             'sceneView',
         ];
@@ -1382,7 +1389,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         const tabsEl = hudEl.querySelector('.gf-hud-tabs');
         tabsEl.innerHTML = '';
         const labels = {
-            world: 'World', playerCard: 'Card', scripting: 'Scripts', rpgSheet: 'RPG', classSystem: 'Class', economy: 'Inv', combat: 'Combat',
+            world: 'World', playerCard: 'Card', scripting: 'Scripts', rpgSheet: 'RPG', classSystem: 'Class', economy: 'Inv', combat: 'Combat', defeat: 'Defeat',
             dungeonMaps: 'Maps', bonds: 'Bonds', factions: 'Factions', lorebookAgent: 'Lore',
             notebook: 'Notebook', npcs: 'NPCs', customTrackers: 'Custom', chatter: 'Chatter', sceneView: 'Scene',
         };
@@ -1394,6 +1401,10 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             if (id === 'combat' && isNarratedCombatOn(cfg) && runtime.store.getState('narratedCombat')?.active) {
                 btn.classList.add('gf-tab-live');
                 btn.title = 'A fight is in progress';
+            }
+            if (id === 'defeat' && runtime.store.getState('defeat')?.active) {
+                btn.classList.add('gf-tab-live');
+                btn.title = 'A defeat is in force';
             }
             btn.addEventListener('click', () => {
                 activeTab = id;
@@ -1412,6 +1423,10 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         const body = renderModuleContent(activeTab);
         // Fade in only on a tab switch; state refreshes of the same tab flash just what changed.
         if (!sameTab) body.classList.add('gf-tab-enter');
+        const banner = cfg.modules?.defeat && activeTab !== 'defeat'
+            ? renderDefeatBanner(runtime.store.getState('defeat'), runtime.defeat, () => { activeTab = 'defeat'; render(); })
+            : null;
+        if (banner) contentEl.appendChild(banner);
         contentEl.appendChild(body);
         if (before) flashChangedValues(contentEl, before);
         lastRenderedTab = activeTab;

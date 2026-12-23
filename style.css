@@ -968,3 +968,8 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 .gf-nc-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--gf-fs-sm); margin: 2px 0 4px; }
 .gf-nc-enemy .gf-chips { margin-bottom: 3px; }
 .gf-tab-btn.gf-tab-live::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--gf-danger); vertical-align: middle; }
+.gf-defeat-banner { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--gf-danger) 45%, var(--gf-border)); border-radius: var(--gf-radius-sm); background: color-mix(in srgb, var(--gf-danger) 10%, transparent); }
+.gf-defeat-open, .gf-defeat-edit { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.gf-defeat-open { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-defeat-edit .gf-muted-sm { display: block; }
+.gf-defeat-row { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0; border-top: 1px solid var(--gf-border); }

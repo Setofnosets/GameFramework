@@ -122,7 +122,9 @@ export function createReplyPillController(runtime) {
 
         const uid = msg.extra?.gf_uid;
         const swipe = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
-        const entries = uid ? runtime.store.getMessageEntries(uid, swipe) : [];
+        // Defeat bookkeeping (reply counts) is not a change worth listing.
+        const entries = (uid ? runtime.store.getMessageEntries(uid, swipe) : [])
+            .filter(e => !['defeat_tick', 'defeat_held'].includes(e.source));
         // The "Same person as..." picker is about current world state, so show it once, on the latest reply.
         const mergeRows = msgIndex === lastAssistantIndex(chat) ? buildMergeRows() : [];
         if (!entries.length && !mergeRows.length) return;

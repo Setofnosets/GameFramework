@@ -38,6 +38,7 @@ import {
     normalizeCustomDecisionWatcher,
     isCyoaSlotPinned,
 } from '../core/decisions/decisions.js';
+import { resolveDefeatConfig } from '../modules/defeat.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 import {
     updateScopedConfig,
@@ -74,6 +75,36 @@ function esc(s) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+}
+
+function defeatSettingsHtml(cfg) {
+    const d = resolveDefeatConfig(cfg);
+    const trigger = (id, label) => `<label class="gf-toggle-row"><input type="checkbox" class="gf-defeat-trig" value="${id}" ${d.triggers[id] ? 'checked' : ''} /><span>${label}</span></label>`;
+    return `
+        <div class="gf-card">
+            <label class="gf-toggle-row" title="Same switch as 'Defeat State' in Blueprints & Modules. What losing can cost is set per chat in the HUD's Defeat tab.">
+                <input id="gf-defeat-on" type="checkbox" ${cfg.modules?.defeat ? 'checked' : ''} />
+                <span>Defeat State: hold the story to a loss until your character earns a way out</span>
+            </label>
+            <div class="gf-muted-sm">Starts by itself on:</div>
+            ${trigger('hp', 'Party out of the fight (0 HP or a lost board fight)')}
+            ${trigger('surrender', 'Surrender on the combat board')}
+            ${trigger('story', 'A clear defeat in the story')}
+            <label class="gf-toggle-row" title="Dice and combat tools must state the cost of losing before anything is resolved, so it can't be softened afterwards.">
+                <input id="gf-defeat-stakes" type="checkbox" ${d.requireStakes ? 'checked' : ''} />
+                <span>Ask what a loss costs before dice rolls and fights</span>
+            </label>
+            <div class="gf-form-grid">
+                <div class="gf-form-row" title="How sure the Decision model must be that a reply shows a defeat, or a way out of one.">
+                    <label>Certainty needed (%)</label>
+                    <input id="gf-defeat-threshold" type="number" class="gf-input" min="50" max="99" value="${Math.round(d.threshold * 100)}" />
+                </div>
+                <div class="gf-form-row" title="The defeat ends by itself after this many aftermath replies. 0 keeps it until it is earned or you end it.">
+                    <label>Longest aftermath (replies, 0 = no limit)</label>
+                    <input id="gf-defeat-max" type="number" class="gf-input" min="0" max="99" value="${d.maxAftermathReplies}" />
+                </div>
+            </div>
+        </div>`;
 }
 
 export function createSettingsModalController(runtime) {
@@ -1370,6 +1401,7 @@ export function createSettingsModalController(runtime) {
                     <input id="gf-nc-tracker" type="checkbox" ${cfg.modules?.narratedCombat ? 'checked' : ''} />
                     <span>Narrated Combat Tracker: track prose fights in the Combat tab (enemy HP, stats, skills)</span>
                 </label>
+                ${defeatSettingsHtml(cfg)}
                 <label class="gf-toggle-row">
                     <input id="gf-lewd-enable" type="checkbox" ${cfg.combat?.lewdEnabled ? 'checked' : ''} />
                     <span>Enable Opt-In Secondary Lewd Combat Board</span>
@@ -1473,6 +1505,14 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-combat-architect')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), architect: e.target.checked }; }));
             body.querySelector('#gf-combat-grid')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), gridSize: Math.max(6, Math.min(20, Number(e.target.value) || 10)) }; }));
             body.querySelector('#gf-nc-tracker')?.addEventListener('change', e => mutate('blueprints', t => { t.modules = { ...(t.modules || {}), narratedCombat: e.target.checked }; }));
+            const setDefeat = (patch) => mutate('rpgCombat', t => { t.defeat = { ...(t.defeat || {}), ...patch }; });
+            body.querySelector('#gf-defeat-on')?.addEventListener('change', e => mutate('blueprints', t => { t.modules = { ...(t.modules || {}), defeat: e.target.checked }; }));
+            body.querySelectorAll('.gf-defeat-trig').forEach(cb => cb.addEventListener('change', () => {
+                setDefeat({ triggers: Object.fromEntries([...body.querySelectorAll('.gf-defeat-trig')].map(x => [x.value, x.checked])) });
+            }));
+            body.querySelector('#gf-defeat-stakes')?.addEventListener('change', e => setDefeat({ requireStakes: e.target.checked }));
+            body.querySelector('#gf-defeat-threshold')?.addEventListener('change', e => setDefeat({ threshold: Math.max(0.5, Math.min(0.99, (Number(e.target.value) || 75) / 100)) }));
+            body.querySelector('#gf-defeat-max')?.addEventListener('change', e => setDefeat({ maxAftermathReplies: Math.max(0, Math.min(99, Math.round(Number(e.target.value) || 0))) }));
             body.querySelector('#gf-lewd-enable').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdEnabled: e.target.checked }; }));
             body.querySelector('#gf-lewd-trig').addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdTriggerMode: e.target.value }; }));
             body.querySelector('#gf-lewd-ctrl')?.addEventListener('change', e => mutate('rpgCombat', t => { t.combat = { ...(t.combat || {}), lewdControlMode: e.target.value }; }));

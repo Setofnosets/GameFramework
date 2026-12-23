@@ -183,8 +183,9 @@ describe('Verdict writing orders', () => {
         const out = await stMocks.tools.get('ResolveNarrativeBranch').action({ who: 'Alex', forAction: 'Hold', branches: BRANCHES });
         expect(out).toContain('[FAILURE] Lose');
         expect(out).toContain('The goal is not reached');
-        const dice = await stMocks.tools.get('RollTheDice').action({ who: 'Alex', forAction: 'Hold', dc: 99, formula: '1d6' });
-        expect(dice).toContain('FAILURE\nWriting orders');
+        const dice = await stMocks.tools.get('RollTheDice').action({ who: 'Alex', forAction: 'Hold', dc: 99, formula: '1d6', onFailure: 'The guard hears it.' });
+        expect(dice).toContain('FAILURE\nStakes agreed before the roll: The guard hears it.');
+        expect(dice).toContain('Writing orders');
         expect(await stMocks.tools.get('ResolveNarrativeBranch').action({ branches: BRANCHES.slice(0, 2) })).toContain('Failure guardrail');
     });
 });
