@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { runJsHook } from '../src/core/scripting/runner-js.js';
 import { createTurnLedger } from '../src/core/scripting/turn-ledger.js';
-import { normalizeScriptDef, detectScriptCollisions } from '../src/core/scripting/script-schema.js';
+import { normalizeScriptDef, detectScriptCollisions, importScriptJson, needsScriptInit } from '../src/core/scripting/script-schema.js';
+import { createStateStore } from '../src/core/store/store.js';
+import { scriptsModule } from '../src/modules/scripts-module.js';
 import { SCRIPT_TEMPLATES } from '../src/core/scripting/script-templates.js';
 import {
     initializeScriptState,
@@ -82,5 +84,103 @@ describe('TurnLedger & End-to-End Script Engine Lifecycle', () => {
         const b = normalizeScriptDef({ name: 'B', commandPrefix: '!bond', toolEnabled: true, toolName: 'Script_Same' });
         const warnings = detectScriptCollisions([a, b]);
         expect(warnings.length).toBe(2);
+    });
+});
+
+describe('Script Import Guard & Init Loop Protection', () => {
+    it('rejects cartridge, character card, and lorebook JSON in importScriptJson', () => {
+        const cartRes = importScriptJson({
+            format: 'GameFramework.Cartridge',
+            version: 1,
+            name: 'Bundle',
+            groups: ['scripts'],
+            payload: { scripts: { library: [] } },
+        });
+        expect(cartRes.ok).toBe(false);
+        expect(cartRes.error).toMatch(/Cartridge/i);
+
+        const cardV2Res = importScriptJson({ spec: 'chara_card_v2', spec_version: '2.0', data: { name: 'Card' } });
+        expect(cardV2Res.ok).toBe(false);
+        expect(cardV2Res.error).toMatch(/character card/i);
+
+        const cardV3Res = importScriptJson({ spec: 'chara_card_v3', spec_version: '3.0', data: { name: 'Card' } });
+        expect(cardV3Res.ok).toBe(false);
+        expect(cardV3Res.error).toMatch(/character card/i);
+
+        const loreRes = importScriptJson({ name: 'Book', entries: { 0: { content: 'lore' } } });
+        expect(loreRes.ok).toBe(false);
+        expect(loreRes.error).toMatch(/lorebook/i);
+
+        const validRes = importScriptJson({ format: 'GameFramework.Script', name: 'Good', language: 'javascript', code: 'function initState(){ return { x: 1 }; }' });
+        expect(validRes.ok).toBe(true);
+    });
+
+    it('needsScriptInit distinguishes uninitialized scripts from failed or empty-schema ones', () => {
+        expect(needsScriptInit(undefined)).toBe(true);
+        expect(needsScriptInit(null)).toBe(true);
+        expect(needsScriptInit({})).toBe(true);
+        expect(needsScriptInit({ data: {} })).toBe(true);
+        expect(needsScriptInit({ data: { hp: 10 } })).toBe(false);
+        expect(needsScriptInit({ data: {}, lastError: 'timeout' })).toBe(false);
+        expect(needsScriptInit({ data: {}, initialized: true, updatedAt: Date.now() })).toBe(false);
+        expect(needsScriptInit({ data: {}, updatedAt: 12345 })).toBe(false);
+    });
+
+    it('does not loop when initState fails and leaves data empty', async () => {
+        const meta = {};
+        const store = createStateStore({
+            adapter: { getChat: () => [], getMeta: () => meta, saveMeta: () => {} },
+            modules: { scripts: scriptsModule },
+        });
+        const active = [normalizeScriptDef({ id: 'broken', name: 'Broken', language: 'javascript', code: 'function initState() { throw new Error("boom"); }' })];
+        const initializing = new Set();
+        const attempted = new Set();
+        let initCalls = 0;
+        let renders = 0;
+
+        async function ensureInit() {
+            const existing = store.getState('scripts')?.states || {};
+            const batchStates = {};
+            for (const sc of active) {
+                if (initializing.has(sc.id) || attempted.has(sc.id) || !needsScriptInit(existing[sc.id])) continue;
+                initializing.add(sc.id);
+                attempted.add(sc.id);
+                initCalls++;
+                try {
+                    const res = await initializeScriptState(sc, {});
+                    batchStates[sc.id] = {
+                        data: res.data,
+                        memoBlocks: res.memoBlocks || {},
+                        firedEvents: res.firedEvents || [],
+                        portraitUrl: '',
+                        initialized: true,
+                        lastError: res.error || null,
+                        updatedAt: Date.now(),
+                    };
+                } finally {
+                    initializing.delete(sc.id);
+                }
+            }
+            if (Object.keys(batchStates).length) {
+                store.recordUserEdit('scripts', { delta: { batchStates }, summary: 'Initialized card script state' });
+            }
+        }
+
+        function renderTab() {
+            renders++;
+            const states = store.getState('scripts')?.states || {};
+            if (active.some(s => needsScriptInit(states[s.id]))) {
+                ensureInit();
+            }
+        }
+
+        store.subscribe(() => renderTab());
+        renderTab();
+        await new Promise(r => setTimeout(r, 80));
+
+        expect(initCalls).toBe(1);
+        expect(renders).toBe(2);
+        expect(store.getState('scripts').states.broken.lastError).toMatch(/boom/);
+        expect(meta.game_framework_state.journal.length).toBe(1);
     });
 });

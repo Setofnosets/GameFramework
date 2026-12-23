@@ -50,6 +50,7 @@ import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionKvHtml } from './card-sections-ui.js';
 import { isAutoPlayerCardOn } from '../modules/player-card.js';
 import { renderPlayerCardTab } from './player-card.js';
+import { needsScriptInit } from '../core/scripting/script-schema.js';
 
 const SHEET_SNAPS = ['peek', 'half', 'full'];
 
@@ -1007,15 +1008,27 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 container.innerHTML = '<div class="gf-empty">No active card scripts. Open Settings → Scripts & MVU to create or import one.</div>';
                 return container;
             }
-            const needsInit = active.some(s => {
-                const d = scriptStates[s.id]?.data;
-                return !d || typeof d !== 'object' || Object.keys(d).length === 0;
-            });
+            const needsInit = active.some(s => needsScriptInit(scriptStates[s.id]));
             if (needsInit) {
                 runtime.ensureActiveScriptsInitialized?.().catch(() => {});
             }
             for (const script of active) {
                 const stObj = scriptStates[script.id] || {};
+                if (stObj.lastError) {
+                    const errCard = document.createElement('div');
+                    errCard.className = 'gf-card gf-script-error';
+                    errCard.innerHTML = `
+                        <div class="gf-card-title">
+                            <span>${esc(script.icon || '⚙')} ${esc(script.name)}</span>
+                            <button type="button" class="gf-btn-xs gf-retry-script-init">Retry Init</button>
+                        </div>
+                        <div class="gf-muted-sm">Script error: ${esc(stObj.lastError)}</div>
+                    `;
+                    errCard.querySelector('.gf-retry-script-init')?.addEventListener('click', () => {
+                        runtime.ensureActiveScriptsInitialized?.({ forceIds: [script.id] }).catch(() => {});
+                    });
+                    container.appendChild(errCard);
+                }
                 if (!script.hudLayout && Object.values(stObj.memoBlocks || {}).some(Boolean)) {
                     container.appendChild(renderMemoCards({
                         script,

@@ -113,6 +113,30 @@ export function importScriptJson(raw) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return { ok: false, script: null, adaptedFrom: null, error: 'Script JSON must be an object.' };
     }
+    if (parsed.format === 'GameFramework.Cartridge' || (parsed.payload && typeof parsed.payload === 'object' && Array.isArray(parsed.groups))) {
+        return {
+            ok: false,
+            script: null,
+            adaptedFrom: null,
+            error: 'This file is a GameFramework Cartridge (.cartridge.json), not a standalone script. Import it via Settings → Game Cartridges (Export / Import Hub).',
+        };
+    }
+    if (parsed.spec === 'chara_card_v2' || parsed.spec === 'chara_card_v3') {
+        return {
+            ok: false,
+            script: null,
+            adaptedFrom: null,
+            error: 'This file is a SillyTavern character card, not a script.',
+        };
+    }
+    if (parsed.entries && typeof parsed.entries === 'object' && !parsed.code && !parsed.schema && !parsed.eventPacks && !parsed.hudLayout && parsed.format !== 'GameFramework.Script') {
+        return {
+            ok: false,
+            script: null,
+            adaptedFrom: null,
+            error: 'This file looks like a lorebook/World Info file, not a script.',
+        };
+    }
     const isMultihog = Boolean(parsed.lang || parsed.toolActions || parsed.stripCommandFromPrompt !== undefined || parsed.trackerTag);
     const script = normalizeScriptDef(parsed);
     return {
@@ -241,6 +265,19 @@ export function setScriptEnabled(library = [], idx, enabled) {
     if (!Number.isInteger(idx) || idx < 0 || idx >= next.length || !next[idx]) return next;
     next[idx] = { ...next[idx], enabled: Boolean(enabled) };
     return next;
+}
+
+/**
+ * True only when a script has never been initialized yet (no data, no recorded init attempt,
+ * and no recorded error). Prevents infinite init-render loops for failing or empty-schema scripts.
+ */
+export function needsScriptInit(scriptState) {
+    if (!scriptState || typeof scriptState !== 'object') return true;
+    if (scriptState.initialized) return false;
+    if (scriptState.lastError) return false;
+    if (typeof scriptState.updatedAt === 'number' && scriptState.updatedAt > 0) return false;
+    const d = scriptState.data;
+    return !d || typeof d !== 'object' || Object.keys(d).length === 0;
 }
 
 /**
