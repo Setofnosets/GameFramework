@@ -93,7 +93,7 @@ import {
 } from '../core/scripting/script-engine.js';
 import { importMvuCardToScript, detectMvuCard } from '../core/scripting/mvu-importer.js';
 import { draftScriptWithAi } from './script-wizard.js';
-import { filterActiveScripts, parseCommandInvocation } from '../core/scripting/script-schema.js';
+import { filterActiveScripts, needsScriptInit, parseCommandInvocation } from '../core/scripting/script-schema.js';
 import { createEncounter, finalizeEncounter, PACING_PRESETS } from '../core/combat/combat-engine.js';
 import { buildEnemyRoster, describeRoster } from '../core/combat/roster.js';
 import { buildCombatUnitFromSheet, collectSubjectForms } from '../core/combat/unit-builder.js';
@@ -147,6 +147,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     let activeCyoaSlots = null;
     let pendingDecisionDirectives = [];
     const initializingScriptIds = new Set();
+    const attemptedInitIds = new Set();
     const normalizeChatId = (id) => String(id || '').replace(/\.jsonl$/i, '').trim();
     let activeChatId = normalizeChatId(getContext()?.chatId);
     let previousChatId = '';
@@ -410,11 +411,12 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         };
     }
 
-    async function ensureActiveScriptsInitialized() {
+    async function ensureActiveScriptsInitialized({ forceIds = [] } = {}) {
         const cfg = getConfig();
         if (!cfg.enabled || !cfg.modules?.scripting) return;
         const active = getActiveScripts();
         if (!active.length) return;
+        const forceSet = new Set(Array.isArray(forceIds) ? forceIds : []);
         const existingStates = store.getState('scripts')?.states || {};
         const batchStates = {};
         const charName = getContext()?.characters?.[getContext()?.characterId]?.name || '';
@@ -430,9 +432,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
         for (const script of active) {
             const cur = existingStates[script.id];
-            const hasData = cur?.data && typeof cur.data === 'object' && Object.keys(cur.data).length > 0;
-            if (hasData || initializingScriptIds.has(script.id)) continue;
+            const forced = forceSet.has(script.id);
+            if (initializingScriptIds.has(script.id)) continue;
+            if (!forced && (attemptedInitIds.has(script.id) || !needsScriptInit(cur))) continue;
             initializingScriptIds.add(script.id);
+            attemptedInitIds.add(script.id);
             try {
                 const res = await initializeScriptState(
                     script,
@@ -444,6 +448,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                     memoBlocks: res.memoBlocks || {},
                     firedEvents: res.firedEvents || [],
                     portraitUrl: res.portraitUrl || script.portraitUrl || '',
+                    initialized: true,
                     lastError: res.error || null,
                     updatedAt: Date.now(),
                 };
@@ -1364,6 +1369,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             turnCounter = 0;
             replyTracker.reset();
             initializingScriptIds.clear();
+            attemptedInitIds.clear();
             clerk.stopAll('Chat switched');
             lorebook.resetCache();
             decisions.resetSessionState();
