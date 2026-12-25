@@ -75,6 +75,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         sessionId = '',
         signal = null,
         allowFallback = true,
+        maxTokens = 0, // for the fallback model; 0 = the usual limit
     } = {}) {
         const cfg = getConfig();
         const dCfg = mergeDecisionsConfig(cfg.decisions);
@@ -130,7 +131,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             const rawText = await sendLlmRequest({
                 profileId: dCfg.fallbackProfileId || cfg.workers?.defaultClerkProfileId || '',
                 messages,
-                maxTokens: Math.min(2000, Number(cfg.workers?.maxTokens) || 1200),
+                maxTokens: maxTokens || Math.min(2000, Number(cfg.workers?.maxTokens) || 1200),
                 signal,
             });
             const parsed = parseFallbackDecisionResponse(rawText, questions);

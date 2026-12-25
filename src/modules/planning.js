@@ -10,6 +10,7 @@ import { deepClone } from '../core/store/json-patch.js';
 import { whoIs } from '../core/entities/names.js';
 import { normalizeInjection } from '../core/entities/npc-casting.js';
 import { unseenLog } from '../core/entities/npc-life.js';
+import { balancedObjects, extractJsonObject, stripReasoning, tryParse } from '../core/prompt/json-extract.js';
 
 export const PLAN_KINDS = {
     threat: 'Threat',
@@ -175,6 +176,25 @@ export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = 
     ].filter(Boolean).join('\n\n');
 
     return [{ role: 'system', content: system }, { role: 'user', content: user }];
+}
+
+/**
+ * Reads the drafted plans. An answer that hit the token limit still gives the plans it finished.
+ *
+ * @returns {{ plans: object[], cutOff: boolean }}
+ */
+export function readPlanDraft(raw) {
+    const { value } = extractJsonObject(raw, { accept: o => Array.isArray(o.plans) });
+    if (Array.isArray(value?.plans)) return { plans: value.plans, cutOff: false };
+
+    const text = stripReasoning(raw);
+    // Nothing at all, or still thinking when it stopped: plans inside the thinking are not final.
+    if (!text || /<(think|thinking|reasoning)>/i.test(text)) return { plans: [], cutOff: true };
+    const list = [...text.matchAll(/"plans"\s*:\s*\[/g)].at(-1);
+    const plans = [...balancedObjects(list ? text.slice(list.index + list[0].length) : text)]
+        .map(span => tryParse(span).value)
+        .filter(p => p?.kind && p.purpose);
+    return { plans, cutOff: text.includes('{') && !/[}\]]\s*(?:```)?$/.test(text) };
 }
 
 const textList = (v, max, len) => (Array.isArray(v) ? v : [])

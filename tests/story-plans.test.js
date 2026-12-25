@@ -72,6 +72,7 @@ import {
     judgePlans,
     lastPickedKind,
     planningModule,
+    readPlanDraft,
     quoteMatches,
     ratingTally,
 } from '../src/modules/planning.js';
@@ -283,7 +284,7 @@ beforeEach(() => {
 
 describe('planner', () => {
     it('drafts, checks and picks one plan', async () => {
-        expect(await rt.plans.draft()).toEqual({ ok: true, plans: 3, picked: true });
+        expect(await rt.plans.draft()).toEqual({ ok: true, plans: 3, picked: true, cutOff: false });
         const [d] = drafts();
         expect(d.plans.map(p => p.rejected)).toEqual(['', '', '']);
         expect(d.pick).toBe('p2');
@@ -358,6 +359,38 @@ describe('planner', () => {
         expect((await rt.plans.draft()).error).toContain('offline');
         expect(rt.plans.isBusy()).toBe(false);
         expect(drafts()).toHaveLength(0);
+    });
+
+    it('keeps the finished plans of an answer that was cut off', async () => {
+        const full = JSON.stringify({ plans: [plan({ source: 'M4' }), plan({ source: 'M4', kind: 'threat' }), plan({ source: 'M4', kind: 'mystery' })] }, null, 2);
+        const check = stMocks.sendLlmRequest.getMockImplementation();
+        const answerWith = (text) => stMocks.sendLlmRequest.mockImplementation(async (req) => (req.messages[0].content.includes('You plan later beats') ? text : check(req)));
+        answerWith(full.slice(0, Math.floor(full.length * 0.9)));
+        expect(await rt.plans.draft()).toMatchObject({ ok: true, plans: 2, cutOff: true });
+        expect(drafts()[0].plans.map(p => p.kind)).toEqual(readPlanDraft(full).plans.slice(0, 2).map(p => p.kind));
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        for (const text of [full.slice(0, 200), '', `<think>Maybe ${full}`.slice(0, -5)]) {
+            answerWith(text);
+            expect((await rt.plans.draft()).error).toContain('stopped before a plan was finished');
+        }
+        warn.mockRestore();
+        expect(drafts()).toHaveLength(1);
+    });
+
+    it('leaves room for thinking, and uses the usual limit when the model refuses that much', async () => {
+        await rt.plans.draft();
+        const limits = () => stMocks.sendLlmRequest.mock.calls.map(c => c[0].maxTokens);
+        expect(limits()).toEqual([16000, 8000]);
+
+        const answer = stMocks.sendLlmRequest.getMockImplementation();
+        stMocks.sendLlmRequest.mockClear();
+        stMocks.sendLlmRequest.mockImplementation(async (req) => {
+            if (req.maxTokens > 8192) throw new Error('max_tokens is too large');
+            return answer(req);
+        });
+        expect((await rt.plans.draft()).ok).toBe(true);
+        expect(limits()).toEqual([16000, 4000, 8000]);
     });
 
     it('throws the draft away when the chat changed meanwhile', async () => {

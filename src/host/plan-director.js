@@ -9,7 +9,6 @@
 import { getContext, sendLlmRequest, name1 } from './st.js';
 import { createChatCommitGuard } from './pass-affinity.js';
 import { gatherStoryContext } from './story-context.js';
-import { parseClerkResponse } from '../modules/clerk-protocol.js';
 import { drawOutcome } from '../modules/defeat.js';
 import {
     applyPlanCheck,
@@ -22,10 +21,14 @@ import {
     knownPeople,
     lastPickedKind,
     previousPurposes,
+    readPlanDraft,
 } from '../modules/planning.js';
 
 const MODULE = 'planning';
 const MESSAGES_READ = 20;
+/** Three plans take about 1,500 tokens, but a thinking model spends its thinking from the same limit. */
+const DRAFT_TOKENS = 16000;
+const CHECK_TOKENS = 8000;
 
 /** Story text only: no thinking, no offered choices (the player may never have taken them), no markup. */
 function storyText(mes) {
@@ -72,20 +75,34 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
             previous: previousPurposes(state[MODULE]),
         });
         runtime.clerk?.logPrompt?.('plan_draft', draftMessages);
-        const raw = await sendLlmRequest({
+        const ask = (maxTokens) => sendLlmRequest({
             profileId: cfg.workers?.overrides?.planner || cfg.workers?.defaultClerkProfileId || '',
             messages: draftMessages,
-            // Thinking models spend tokens before the JSON; keep headroom like the other workers.
-            maxTokens: Math.max(4000, Number(cfg.workers?.maxTokens) || 0),
+            maxTokens,
+        });
+        const workerTokens = Math.max(4000, Number(cfg.workers?.maxTokens) || 0);
+        // Some models refuse a limit above their own maximum, so a failed call gets one try with the usual one.
+        const raw = await ask(Math.max(DRAFT_TOKENS, workerTokens)).catch((err) => {
+            if (!canCommit()) throw err;
+            return ask(workerTokens);
         });
         if (!canCommit()) return { ok: false, cancelled: true };
-        const judged = judgePlans(parseClerkResponse(raw).updates?.plans, { looseEnds, people, userName, lastKind });
-        if (!judged.length) return { ok: false, error: 'The planner\'s answer could not be read. Try again.' };
+        const { plans: drafted, cutOff } = readPlanDraft(raw);
+        const judged = judgePlans(drafted, { looseEnds, people, userName, lastKind });
+        if (!judged.length) {
+            console.warn('[GameFramework] Story planner answer without a usable plan (spoilers):', raw);
+            return {
+                ok: false,
+                error: cutOff
+                    ? 'The planner\'s answer stopped before a plan was finished. Thinking models can use up their token limit this way. Try again, or pick another model for the Story Planner under Workers & Connections.'
+                    : 'The planner\'s answer could not be read. Try again.',
+            };
+        }
 
         const request = buildPlanCheckRequest(judged, { userName, recentText: messages.slice(-4).map(m => m.text).join('\n') });
         let answers = {};
         if (Object.keys(request.questions).length) {
-            const res = await runtime.decisions.runDecisionsRequest({ job: 'plan_check', ...request, sessionId: chatId });
+            const res = await runtime.decisions.runDecisionsRequest({ job: 'plan_check', ...request, sessionId: chatId, maxTokens: CHECK_TOKENS });
             answers = res?.ok ? res.answers : {};
         }
         if (!canCommit()) return { ok: false, cancelled: true };
@@ -97,7 +114,7 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
         const draft = { id: `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, at, pick: pick?.id || '', plans };
         // Several drafts may hang on the same message, so they must not replace each other.
         store.recordEntry(at, { module: MODULE, source: 'plan_draft', delta: { draft }, summary: 'Drafted story plans', replace: false });
-        return { ok: true, plans: plans.length, picked: Boolean(pick) };
+        return { ok: true, plans: plans.length, picked: Boolean(pick), cutOff };
     }
 
     return {

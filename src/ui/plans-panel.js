@@ -62,6 +62,7 @@ export function renderPlansPanel(state, plans) {
     root.querySelector('.gf-plan-draft').addEventListener('click', async () => {
         const res = await plans.draft();
         if (res?.error) window.toastr?.warning?.(res.error, 'Story plans');
+        else if (res?.cutOff) window.toastr?.info?.(`The answer was cut off, so this draft only has ${plural(res.plans, 'plan')}.`, 'Story plans');
     });
     root.querySelectorAll('.gf-plan-batch').forEach(el => {
         const id = el.dataset.draft;
