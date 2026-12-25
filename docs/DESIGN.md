@@ -119,4 +119,4 @@ GameFramework/
 5. **Defeat State (`modules.defeat`)**:
    - Holds a loss across replies: *decided* (the consequence must reach the page) → *aftermath* (the story lives with it) → released once earned, at the reply limit, or by the player. A final outcome such as death holds the story as *ended*.
    - Starts on party down (once per time), a lost or surrendered board fight, or a defeat shown in a reply (Decision model, or the Clerk when Decisions is off). A defeat caused by a reply hangs on that swipe; one from a finished board fight survives swipes.
-   - Allowed outcomes are drafted per chat from the story's tone and setting and edited in the HUD's Defeat tab. Dice and combat tools must name the cost of losing first (`defeat.requireStakes`).
+   - Allowed outcomes are drafted per chat from the card, the setting and the loss at hand, and edited in the HUD's Defeat tab. When the draft fails, a built-in list stands in until the next defeat. Unless the player edited the list, the scene itself is always one of the choices, and it decides when no answer comes in time. Dice and combat tools must name the cost of losing first (`defeat.requireStakes`).

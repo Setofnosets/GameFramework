@@ -5,16 +5,18 @@
  */
 
 import { getContext, sendLlmRequest } from './st.js';
-import { gatherStoryContext } from './story-context.js';
+import { activeStoryConfig, gatherStoryContext } from './story-context.js';
 import { parseClerkResponse } from '../modules/clerk-protocol.js';
 import {
     DEFEAT_TRIGGERS,
+    SCENE_OUTCOME,
     buildOutcomeDraftMessages,
     buildOutcomePickQuestion,
     drawOutcome,
     fallbackOutcomes,
     isDefeatOn,
     isPartyDown,
+    needsOutcomeDraft,
     normalizeOutcomes,
     pendingDefeatCheck,
     pickableOutcomes,
@@ -22,11 +24,14 @@ import {
 } from '../modules/defeat.js';
 
 const MODULE = 'defeat';
-const CALL_TIMEOUT_MS = 20000;
+const PICK_TIMEOUT_MS = 20000;
+/** Thinking models often need over half a minute. The draft runs while the player reads and writes. */
+const DRAFT_TIMEOUT_MS = 90000;
 const CONFIRM_THRESHOLD = 0.6;
 
 export function createDefeatDirector({ store, getConfig, getRuntime, getRecentText, isBoardActive, onChanged, onToast }) {
     let work = Promise.resolve();
+    let picking = null; // { key, anchor } of the last defeat that had to pick its consequence
     const getChat = () => getContext()?.chat || [];
     const chatId = () => getContext()?.chatId;
     const state = () => store.getState(MODULE);
@@ -47,38 +52,52 @@ export function createDefeatDirector({ store, getConfig, getRuntime, getRecentTe
     }
 
     /** One bounded model call: `null` on error or timeout, so a defeat never blocks the story. */
-    async function attempt(run) {
+    async function attempt(label, timeoutMs, run) {
         const abort = new AbortController();
         let timer;
-        const timeout = new Promise(resolve => { timer = setTimeout(() => { abort.abort(); resolve(null); }, CALL_TIMEOUT_MS); });
+        const timeout = new Promise(resolve => {
+            timer = setTimeout(() => {
+                console.warn(`[GameFramework] Defeat ${label}: no answer within ${timeoutMs / 1000} s`);
+                abort.abort();
+                resolve(null);
+            }, timeoutMs);
+        });
         try {
             return await Promise.race([run(abort.signal), timeout]);
         } catch (err) {
-            console.warn('[GameFramework] Defeat director call failed:', err);
+            console.warn(`[GameFramework] Defeat ${label} failed:`, err);
             return null;
         } finally {
             clearTimeout(timer);
         }
     }
 
-    /** Drafts the allowed outcomes from the story's tone and setting; built-in ones when the call fails. */
-    async function draftOutcomes() {
+    /**
+     * Drafts the allowed outcomes from the card, the setting and the loss in progress; built-in ones
+     * when the call fails. `auto`: a list the player made in the meantime is kept.
+     */
+    async function draftOutcomes({ auto = false } = {}) {
         const cfg = getConfig();
         const owner = chatId();
         const runtime = getRuntime();
-        const storyContext = gatherStoryContext(runtime, { maxChars: 5000, detailed: true });
+        const storyContext = gatherStoryContext(runtime, { maxChars: 8000, detailed: true });
         const lore = (runtime.lorebook?.getActiveEntries?.() || []).slice(0, 6)
             .map(e => `${e.title || e.id}: ${String(e.content || '').slice(0, 300)}`).join('\n');
-        const raw = await attempt(signal => sendLlmRequest({
+        const s = state();
+        const loss = s?.active ? [DEFEAT_TRIGGERS[s.trigger], s.cause].filter(Boolean).join(': ') : '';
+        const messages = buildOutcomeDraftMessages({ storyContext, lore, loss });
+        runtime.clerk?.logPrompt?.('defeat_outcomes', messages);
+        const raw = await attempt('outcome draft', DRAFT_TIMEOUT_MS, signal => sendLlmRequest({
             profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
-            messages: buildOutcomeDraftMessages({ storyContext, lore }),
-            maxTokens: Math.min(2000, Number(cfg.workers?.maxTokens) || 1200),
+            messages,
+            maxTokens: Math.max(3000, Number(cfg.workers?.maxTokens) || 4000), // thinking counts too
             signal,
         }));
-        if (chatId() !== owner) return null;
+        if (chatId() !== owner || (auto && !needsOutcomeDraft(state()))) return null;
         const drafted = raw ? normalizeOutcomes(parseClerkResponse(raw).updates?.outcomes) : [];
         const ai = drafted.length >= 2;
-        const sc = cfg.writingCraft?.enabled ? cfg.writingCraft.storyConfig || {} : {};
+        if (raw !== null && !ai) console.warn('[GameFramework] Defeat outcome draft: the reply held no usable list', raw);
+        const sc = activeStoryConfig(cfg) || {};
         const tone = [sc.tone, sc.genre, sc.difficulty].filter(Boolean).join(' ') || storyContext;
         const menu = { outcomes: ai ? drafted : fallbackOutcomes(tone), source: ai ? 'ai' : 'tone' };
         store.recordUserEdit(MODULE, { delta: { menu }, summary: 'Drafted defeat outcomes' });
@@ -89,14 +108,14 @@ export function createDefeatDirector({ store, getConfig, getRuntime, getRecentTe
     async function pickOutcome(key, anchor) {
         const owner = chatId();
         const stillOpen = () => chatId() === owner && state()?.key === key && !state().outcome;
-        if (!state()?.menu) await draftOutcomes();
+        if (needsOutcomeDraft(state())) await draftOutcomes({ auto: true });
         if (!stillOpen()) return;
         const options = pickableOutcomes(state());
         if (!options.length) return;
         let answer = null;
         if (options.length > 1) {
             const s = state();
-            const res = await attempt(signal => getRuntime().decisions.runDecisionsRequest({
+            const res = await attempt('consequence pick', PICK_TIMEOUT_MS, signal => getRuntime().decisions.runDecisionsRequest({
                 job: 'defeat_outcome',
                 state: { howTheyLost: DEFEAT_TRIGGERS[s.trigger], cause: s.cause, recentScene: String(getRecentText(4) || '').slice(-2400) },
                 questions: { outcome: buildOutcomePickQuestion(options) },
@@ -106,9 +125,29 @@ export function createDefeatDirector({ store, getConfig, getRuntime, getRecentTe
             answer = res?.ok && res.answers?.outcome?.type === 'choice' ? res.answers.outcome : null;
         }
         if (!stillOpen()) return;
-        const outcome = drawOutcome(options, answer);
+        // Without an answer, what the scene points to beats a random entry from the list.
+        recordOutcome(key, anchor, !answer && options.includes(SCENE_OUTCOME) ? SCENE_OUTCOME : drawOutcome(options, answer));
+    }
+
+    function recordOutcome(key, anchor, outcome) {
         record(anchor, 'outcome', { outcome, forKey: key }, `Consequence: ${outcome.label}`);
         onChanged?.();
+    }
+
+    /**
+     * Awaited before a prompt is built, so a new defeat has its consequence. When the draft needs
+     * longer than `maxMs` the scene decides this one, and the list is there for the next defeat.
+     */
+    async function settled(maxMs) {
+        const isOpen = () => isOn() && picking && state()?.key === picking.key && !state().outcome;
+        if (!isOpen()) return;
+        let timer;
+        const late = await Promise.race([
+            work.then(() => false),
+            new Promise(resolve => { timer = setTimeout(() => resolve(true), maxMs); }),
+        ]);
+        clearTimeout(timer);
+        if (late && isOpen()) recordOutcome(picking.key, picking.anchor, SCENE_OUTCOME);
     }
 
     function start({ trigger, cause = '', stakes = '', anchor = null, held }) {
@@ -117,7 +156,10 @@ export function createDefeatDirector({ store, getConfig, getRuntime, getRecentTe
         const outcome = stakes ? { id: 'stakes', label: 'What was at stake', description: stakes } : undefined;
         record(anchor, 'start', { start: { key, trigger, cause, outcome }, ...(held === undefined ? {} : { held }) }, `Defeat: ${DEFEAT_TRIGGERS[trigger]}`);
         if (state()?.key !== key) return false;
-        if (!outcome) work = work.then(() => pickOutcome(key, anchor)).catch(err => console.warn('[GameFramework] Defeat outcome:', err));
+        if (!outcome) {
+            picking = { key, anchor };
+            work = work.then(() => pickOutcome(key, anchor)).catch(err => console.warn('[GameFramework] Defeat outcome:', err));
+        }
         if (trigger !== 'manual') {
             onToast?.({
                 level: 'warning',
@@ -166,8 +208,7 @@ export function createDefeatDirector({ store, getConfig, getRuntime, getRecentTe
     }
 
     return {
-        /** Awaited before a prompt is built, so a new defeat has its consequence. */
-        settled: () => work,
+        settled,
         /** The loss still has to land, or the story is over: no new fight can start. */
         blocksCombat: () => isOn() && Boolean(state()?.active) && state().phase !== 'aftermath',
         checkParty,

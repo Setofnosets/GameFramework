@@ -17,7 +17,7 @@ const PHASE_HINT = {
     ended: 'Your character\'s story is over. Only what follows from it gets written.',
 };
 
-const SOURCE_LABEL = { ai: 'Drafted from this story.', tone: 'Built-in list for this story\'s tone.', user: 'Edited by you.' };
+const SOURCE_LABEL = { ai: 'Drafted from this story.', tone: 'Built-in list: the AI draft for this story failed. The next defeat tries again.', user: 'Edited by you.' };
 
 /** Outcome names are drafted by the AI or typed by the player, so they are always escaped. */
 const outcomeTitle = (state) => esc(state.outcome?.label || 'Choosing a consequence…');
@@ -89,7 +89,7 @@ export function renderDefeatPanel(state, defeat, rerender) {
     menu.className = 'gf-card';
     menu.innerHTML = `
         <div class="gf-card-title">What losing can cost in this story</div>
-        <div class="gf-muted-sm">${outcomes.length ? esc(SOURCE_LABEL[s.menu.source] || '') : 'Drafted from the story\'s tone and setting at the first defeat, or now.'}</div>
+        <div class="gf-muted-sm">${outcomes.length ? esc(SOURCE_LABEL[s.menu.source] || '') : 'Drafted from the character card and the story at the first defeat, or now.'}</div>
         ${outcomes.map((o, i) => `
         <div class="gf-defeat-row" data-i="${i}">
             <input type="checkbox" class="gf-defeat-on" ${o.enabled ? 'checked' : ''} aria-label="Allow ${esc(o.label)}" />

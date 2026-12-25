@@ -16,6 +16,11 @@ function fillMacros(text, charName = '', userName = '') {
         .replace(/\{\{user\}\}/gi, userName || 'the player');
 }
 
+/** The Writing Craft story setup, or `null` while that module is off: its fields may then be left over from another card. */
+export function activeStoryConfig(cfg) {
+    return cfg?.modules?.writingCraft && cfg.writingCraft?.enabled ? cfg.writingCraft.storyConfig || null : null;
+}
+
 /**
  * Returns the formatted story context text. `exclude` = the name of the character being fitted.
  * `detailed` adds the main card's personality and first message and reads more of the chat
@@ -42,7 +47,7 @@ export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000, det
     const cfg = runtime?.getConfig?.() || {};
     const store = runtime?.store;
     return formatStoryContext({
-        storyConfig: cfg.writingCraft?.storyConfig || null,
+        storyConfig: activeStoryConfig(cfg),
         mainCard,
         world: store?.getState?.('world') || null,
         recent,
