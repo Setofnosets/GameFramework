@@ -27,7 +27,6 @@ import {
     validateCartridge,
     applyCartridgeSelective,
 } from '../core/config/cartridges.js';
-import { deepClone } from '../core/store/json-patch.js';
 import { importScriptJson } from '../core/scripting/script-schema.js';
 import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
 import { applyImport, updateScopedConfig } from '../host/storage.js';
@@ -615,14 +614,9 @@ export function openCartridgeModal(runtime = {}) {
     ).join('');
 
     const openKey = runtime.getCharKey?.() || 'default';
-    const onlyLabel = openKey.startsWith('group::') ? 'This group only' : 'This character only';
-    const targetHtml = openKey === 'default'
-        ? '<div class="gf-muted-sm">No character is open, so imported settings are saved for all characters.</div>'
-        : `<div role="radiogroup" aria-label="Save imported settings for">
-                <div style="font-size:12px;opacity:0.85;">Save imported settings for:</div>
-                <label class="gf-toggle-row"><input type="radio" name="gf-cart-target" value="character" checked /> <span>${onlyLabel} (recommended)</span></label>
-                <label class="gf-toggle-row"><input type="radio" name="gf-cart-target" value="global" /> <span>All characters, except where a card has its own settings</span></label>
-            </div>`;
+    const targetText = openKey === 'default'
+        ? 'No character is open, so imported settings are saved for all characters. Cards with their own settings keep them.'
+        : `Imported settings are saved for this ${openKey.startsWith('group::') ? 'group' : 'character'} only. To import for all characters, close the chat first.`;
 
     body.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:10px;">
@@ -634,7 +628,7 @@ export function openCartridgeModal(runtime = {}) {
                 <div style="font-size:12px;margin-bottom:4px;opacity:0.85;">Select Groups (for Export or Selective Import):</div>
                 <div style="display:flex;flex-wrap:wrap;gap:4px;">${groupCheckboxes}</div>
             </div>
-            ${targetHtml}
+            <div class="gf-muted-sm gf-cart-target">${targetText}</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="gf-btn gf-cart-export">Export Cartridge JSON</button>
                 <button type="button" class="gf-btn gf-cart-copy">Copy JSON</button>
@@ -712,15 +706,14 @@ export function openCartridgeModal(runtime = {}) {
         let parsed;
         try { parsed = JSON.parse(raw); } catch (err) { statusEl.textContent = `Invalid JSON: ${err.message}`; return; }
         const charKey = runtime.getCharKey?.() || 'default';
-        const where = charKey === 'default' ? 'global'
-            : (body.querySelector('input[name="gf-cart-target"]:checked')?.value || 'character');
-        const savedFor = where === 'global' ? 'Saved for all characters.' : `Saved for this ${charKey.startsWith('group::') ? 'group' : 'character'} only.`;
+        const hasCard = charKey !== 'default';
+        const savedFor = !hasCard ? 'Saved for all characters.' : `Saved for this ${charKey.startsWith('group::') ? 'group' : 'character'} only.`;
 
         // 1. Auto-detect standalone Script JSON (GameFramework or Combat-Multihog)
         if (!parsed.payload && (parsed.code || parsed.eventPacks || parsed.lang || parsed.toolActions || parsed.format === 'GameFramework.Script')) {
             const res = importScriptJson(parsed);
             if (!res.ok) { statusEl.textContent = res.error; return; }
-            applyImport('scripts', charKey, where, t => {
+            applyImport('scripts', charKey, t => {
                 t.scripts = { ...(t.scripts || {}), library: mergeScriptsIntoLibrary(t.scripts?.library, [parsed]) };
             });
             runtime.refreshAllUi?.();
@@ -735,8 +728,8 @@ export function openCartridgeModal(runtime = {}) {
                 statusEl.textContent = 'Import cancelled.';
                 return;
             }
-            applyImport('rpgCombat', charKey, where, t => {
-                t.rpg = { ...(t.rpg || {}), rulesetId: schema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [schema.id]: deepClone(schema) } };
+            applyImport('rpgCombat', charKey, t => {
+                t.rpg = { ...(t.rpg || {}), rulesetId: schema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [schema.id]: schema } };
             });
             runtime.store?.recordUserEdit?.('rpgSheet', { delta: { applySchema: schema }, summary: `Imported ruleset ${schema.name}` });
             runtime.refreshAllUi?.();
@@ -758,19 +751,22 @@ export function openCartridgeModal(runtime = {}) {
         }
         const { payload } = check.cartridge;
         const chatGroups = applied.appliedGroups.filter(g => g === 'classCodex' || g === 'skillRegistry');
+        const chatNote = hasCard ? 'Saved in this chat' : 'Not imported, because they belong to a chat and none is open';
+        const imported = hasCard ? applied.appliedGroups : applied.appliedGroups.filter(g => !chatGroups.includes(g));
         const notes = [
+            ...(imported.length ? [`Imported ${imported.length} group(s): ${imported.join(', ')}.`] : []),
             ...(applied.appliedGroups.length > chatGroups.length ? [savedFor] : []),
-            ...(chatGroups.length ? [`Saved in this chat: ${chatGroups.join(', ')}.`] : []),
+            ...(chatGroups.length ? [`${chatNote}: ${chatGroups.join(', ')}.`] : []),
         ];
-        importCartridgeSettings(payload, applied.appliedGroups, charKey, where);
-        if (applied.appliedGroups.includes('classCodex') && payload.classCodex) {
+        importCartridgeSettings(payload, applied.appliedGroups, charKey);
+        if (hasCard && chatGroups.includes('classCodex') && payload.classCodex) {
             runtime.store?.recordUserEdit?.('classSystem', { delta: { hydrateCards: payload.classCodex }, summary: 'Imported Class Codex from cartridge' });
         }
-        if (applied.appliedGroups.includes('skillRegistry') && payload.skillRegistry) {
+        if (hasCard && chatGroups.includes('skillRegistry') && payload.skillRegistry) {
             runtime.store?.recordUserEdit?.('skills', { delta: { importJson: payload.skillRegistry, force: true }, summary: 'Imported Skill Registry from cartridge' });
         }
         runtime.refreshAllUi?.();
-        statusEl.textContent = `Imported ${applied.appliedGroups.length} group(s): ${applied.appliedGroups.join(', ')}. ${notes.join(' ')}`;
+        statusEl.textContent = notes.join(' ');
     });
 
     return { close };

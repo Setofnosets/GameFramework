@@ -155,20 +155,9 @@ export function setTabScope(tabId, scope, charKey, { useOlder = false } = {}) {
     saveSettingsDebounced();
 }
 
-/**
- * Writes imported settings where the user asked for them.
- * 'character': this card only; Global and other cards stay as they are.
- * 'global': Global, plus this card's own settings if it has them for the tab, so the import shows here too.
- * `mutator` can run twice, so it must not hand the same object to both targets.
- */
-export function applyImport(tabId, charKey, where, mutator) {
-    if (where === 'character' && isCard(charKey)) {
-        keepTabForCard(tabId, charKey);
-    } else {
-        mutator(ensureSettingsRoot().globalConfig);
-        saveSettingsDebounced();
-        if (getTabTarget(tabId, charKey) === 'global') return;
-    }
+/** Writes imported settings to the open card only, or to Global when no card is open. */
+export function applyImport(tabId, charKey, mutator) {
+    if (isCard(charKey)) keepTabForCard(tabId, charKey);
     updateScopedConfig(tabId, charKey, mutator);
 }
 

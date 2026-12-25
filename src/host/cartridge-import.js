@@ -1,5 +1,5 @@
 /**
- * Writes the settings groups of a Game Cartridge into the config, for this card only or for all cards.
+ * Writes the settings groups of a Game Cartridge into the config of the open card, or into Global without one.
  * classCodex and skillRegistry are chat state, not settings; the import window records those itself.
  */
 
@@ -34,41 +34,37 @@ export function mergeScriptsIntoLibrary(library, incoming) {
 /**
  * @param {Record<string, any>} payload cartridge payload
  * @param {string[]} groups groups to import
- * @param {string} charKey the open card
- * @param {'character' | 'global'} where who gets the settings
+ * @param {string} charKey the open card, or 'default' without one
  */
-export function importCartridgeSettings(payload, groups, charKey, where) {
+export function importCartridgeSettings(payload, groups, charKey) {
     for (const group of groups) {
-        const slice = payload[group];
+        const slice = deepClone(payload[group]);
         if (!slice) continue;
         if (KEYED_GROUPS.includes(group) && isObj(slice)) {
             const byTab = {};
             for (const key of Object.keys(slice)) (byTab[tabForKey(key, group)] ||= []).push(key);
             for (const [tabId, keys] of Object.entries(byTab)) {
-                applyImport(tabId, charKey, where, t => {
+                applyImport(tabId, charKey, t => {
                     for (const k of keys) {
-                        const value = deepClone(slice[k]);
-                        t[k] = MERGED_KEYS.includes(k) ? { ...(t[k] || {}), ...value } : value;
+                        t[k] = MERGED_KEYS.includes(k) ? { ...(t[k] || {}), ...slice[k] } : slice[k];
                     }
                 });
             }
         } else if (group === 'scripts') {
-            applyImport('scripts', charKey, where, t => {
-                const own = deepClone(slice);
-                const incoming = Array.isArray(own) ? own : (Array.isArray(own.library) ? own.library : []);
+            applyImport('scripts', charKey, t => {
+                const incoming = Array.isArray(slice) ? slice : (Array.isArray(slice.library) ? slice.library : []);
                 t.scripts = {
                     ...(t.scripts || {}),
-                    ...(Array.isArray(own) ? {} : own),
+                    ...(Array.isArray(slice) ? {} : slice),
                     library: mergeScriptsIntoLibrary(t.scripts?.library, incoming),
                 };
             });
         } else if (group === 'decisions' && isObj(slice)) {
-            applyImport('decisions', charKey, where, t => {
-                const own = deepClone(slice);
+            applyImport('decisions', charKey, t => {
                 const next = { ...(isObj(t.decisions) ? t.decisions : {}) };
-                if (own.enabled !== undefined) next.enabled = own.enabled;
-                if (isObj(own.tasks)) next.tasks = { ...(next.tasks || {}), ...own.tasks };
-                if (Array.isArray(own.customList)) next.customList = own.customList;
+                if (slice.enabled !== undefined) next.enabled = slice.enabled;
+                if (isObj(slice.tasks)) next.tasks = { ...(next.tasks || {}), ...slice.tasks };
+                if (Array.isArray(slice.customList)) next.customList = slice.customList;
                 t.decisions = next;
             });
         }

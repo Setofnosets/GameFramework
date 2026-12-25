@@ -29,7 +29,7 @@ const B = 'char::other.png';
 const GENRE = 'domestic fantasy companion-sim';
 const copy = (v) => JSON.parse(JSON.stringify(v));
 const genre = (key) => getEffectiveConfig(key).writingCraft.storyConfig.genre;
-const importCart = (where, key = A, payload = CART.payload) => importCartridgeSettings(payload, Object.keys(payload), key, where);
+const importCart = (key = A, payload = CART.payload) => importCartridgeSettings(payload, Object.keys(payload), key);
 
 /** A settings file from before scopes were per card, holding a config for one card. */
 function saveOlderCard(key, change, tabScopes = {}) {
@@ -45,11 +45,11 @@ function saveOlderCard(key, change, tabScopes = {}) {
 
 beforeEach(() => { delete host.extension_settings.game_framework; });
 
-describe('cartridge import for this character only', () => {
+describe('cartridge import with a card open', () => {
     it('leaves Global, the shared scopes and other cards unchanged', () => {
         const before = copy(getSettingsRoot());
         const otherBefore = getEffectiveConfig(B);
-        importCart('character');
+        importCart();
 
         const root = getSettingsRoot();
         expect(root.globalConfig).toEqual(before.globalConfig);
@@ -66,8 +66,13 @@ describe('cartridge import for this character only', () => {
         expect(getTabTarget('writing', B)).toBe('global');
     });
 
+    it('saves to an open group the same way', () => {
+        importCart('group::1');
+        expect([genre('group::1'), genre(A), genre('default')]).toEqual([GENRE, '', '']);
+    });
+
     it('is not copied to a card whose tab is switched to This Character later', () => {
-        importCart('character');
+        importCart();
         setTabScope('writing', 'character', B);
         expect(genre(B)).toBe('');
         expect(getSettingsRoot().charConfigs[B].scripts.library).toEqual([]);
@@ -75,7 +80,7 @@ describe('cartridge import for this character only', () => {
 
     it('does not bring back old settings saved for another card', () => {
         saveOlderCard(B, c => { c.writingCraft.storyConfig.genre = 'old'; });
-        importCart('character');
+        importCart();
         expect(genre(B)).toBe('');
     });
 
@@ -86,7 +91,7 @@ describe('cartridge import for this character only', () => {
         });
         root.globalConfig.scripts.library = [{ id: 'in_use' }];
 
-        importCart('character');
+        importCart();
         expect(getEffectiveConfig(A).bonds).toEqual(root.globalConfig.bonds);
         expect(getEffectiveConfig(A).scripts.library.map(s => s.id)).toEqual(['in_use', CART.payload.scripts.library[0].id]);
         expect(root.replacedCharConfigs[A].trackers.bonds.marker).toBe('old');
@@ -95,14 +100,14 @@ describe('cartridge import for this character only', () => {
 
     it('stays with the card when another card goes back to Global', () => {
         getSettingsRoot().tabScopes.writing = 'character';
-        importCart('character');
+        importCart();
         setTabScope('writing', 'global', B);
         expect(genre(A)).toBe(GENRE);
         expect(genre(B)).toBe('');
     });
 
     it('sends keys to the tab that owns them, so NPC and CYOA settings take effect', () => {
-        importCart('character', A, {
+        importCart(A, {
             trackers: { npcs: { marker: 1 } },
             writing: { cyoa: { targetCount: 6 } },
             rpgCombat: { lorebook: { campaignPrefix: 'X' } },
@@ -118,33 +123,20 @@ describe('cartridge import for this character only', () => {
 
     it('imports decision rules without touching the connection or API key', () => {
         getSettingsRoot().globalConfig.decisions.apiKey = 'mine';
-        importCart('character', A, { decisions: { enabled: true, apiKey: '', customList: [{ id: 'x' }] } });
+        importCart(A, { decisions: { enabled: true, apiKey: '', customList: [{ id: 'x' }] } });
         expect(getEffectiveConfig(A).decisions).toMatchObject({ enabled: true, apiKey: 'mine', customList: [{ id: 'x' }] });
         expect(getSettingsRoot().globalConfig.decisions.enabled).toBe(false);
     });
 });
 
-describe('cartridge import for all characters', () => {
-    it('writes to Global when chosen', () => {
-        importCart('global');
+describe('cartridge import with no card open', () => {
+    it('writes to Global, for every card without its own settings', () => {
+        setTabScope('writing', 'character', B);
+        importCart('default');
         expect(getSettingsRoot().globalConfig.writingCraft.storyConfig.genre).toBe(GENRE);
-        expect(getSettingsRoot().charConfigs).toEqual({});
-        expect(genre(B)).toBe(GENRE);
-    });
-
-    it('also reaches the open card when it has its own settings, without sharing objects', () => {
-        importCart('character', A, { writing: { writingCraft: { storyConfig: { genre: 'first' } } } });
-        importCart('global');
-        expect(genre(A)).toBe(GENRE);
-        const root = getSettingsRoot();
-        expect(root.charConfigs[A].writingCraft).not.toBe(root.globalConfig.writingCraft);
-        expect(root.globalConfig.writingCraft).not.toBe(CART.payload.writing.writingCraft);
-    });
-
-    it('is the only choice when no card is open', () => {
-        importCart('character', 'default');
-        expect(genre('default')).toBe(GENRE);
-        expect(getSettingsRoot().charTabScopes).toEqual({});
+        expect(getSettingsRoot().globalConfig.writingCraft).not.toBe(CART.payload.writing.writingCraft);
+        expect([genre(A), genre(B)]).toEqual([GENRE, '']);
+        expect(getSettingsRoot().charTabScopes).toEqual({ [B]: { writing: 'character' } });
     });
 });
 
@@ -152,7 +144,7 @@ describe('tabs one card keeps for itself', () => {
     const setGenre = (key, value) => updateScopedConfig('writing', key, t => { t.writingCraft.storyConfig.genre = value; });
 
     it('takes later edits and resets on that card only', () => {
-        applyImport('writing', A, 'character', t => { t.writingCraft.storyConfig.genre = 'noir'; });
+        applyImport('writing', A, t => { t.writingCraft.storyConfig.genre = 'noir'; });
         setGenre(A, 'western');
         setGenre(B, 'shared');
         expect([genre(A), genre(B)]).toEqual(['western', 'shared']);
