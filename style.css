@@ -973,3 +973,8 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 .gf-defeat-open { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gf-defeat-edit .gf-muted-sm { display: block; }
 .gf-defeat-row { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0; border-top: 1px solid var(--gf-border); }
+.gf-plan-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
+.gf-plan-row { margin-top: 6px; font-size: var(--gf-fs-md); }
+.gf-plan-row .gf-list { margin: 0 0 0 16px; }
+.gf-plan .gf-chips { margin: 8px 0 0; }
+.gf-plan-draft { margin-top: 6px; }

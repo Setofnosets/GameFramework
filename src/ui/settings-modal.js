@@ -317,6 +317,7 @@ export function createSettingsModalController(runtime) {
                     <div class="gf-form-row"><label>Card Importer (NPC parse, story fit, form fit)</label><select class="gf-input gf-w-ov" data-k="cardParser">${makeOpts(ov.cardParser || '')}</select></div>
                     <div class="gf-form-row"><label>Off-screen Life (what NPCs do while away)</label><select class="gf-input gf-w-ov" data-k="offscreenLife">${makeOpts(ov.offscreenLife || '')}</select></div>
                     <div class="gf-form-row"><label>Casting Director (who gets full NPC dossiers)</label><select class="gf-input gf-w-ov" data-k="castingDirector">${makeOpts(ov.castingDirector || '')}</select></div>
+                    <div class="gf-form-row"><label>Story Planner (drafts story plans)</label><select class="gf-input gf-w-ov" data-k="planner">${makeOpts(ov.planner || '')}</select></div>
                     <div class="gf-form-row"><label>Spatial Map Updater</label><select class="gf-input gf-w-ov" data-k="maps">${makeOpts(ov.maps || '')}</select></div>
                 </div>
                 <div class="gf-form-row">

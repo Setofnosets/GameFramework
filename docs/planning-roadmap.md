@@ -1,0 +1,207 @@
+# Planning Roadmap — Story Plans That Nudge, Never Railroad
+
+Status: draft spec, 2026-12-25. Decided: plans may make the first move (section 5). All numbers are starting guesses, collected in section 11.
+
+Build order: **(1) planner only → (2) one active plan → (3) first moves → (4) waiting plans, new characters, Library casting.**
+
+Progress: step 1 built, waiting for your verdict on real drafts. Drafting is manual for now (HUD, Plans tab, **Draft plans**). The automatic trigger in section 8 comes with step 2, when there is an active slot to fill.
+
+Builds on: the Defeat State pattern (`src/modules/defeat.js`, `src/host/defeat-director.js`), Author's Notebook, World State threads and seeds, NPC Bank, the Decisions passes before and after each reply.
+
+---
+
+## 1. Rules
+
+1. A plan decides what the world brings to the player. It never decides what the player does, feels, or how things turn out.
+2. The narrator never writes, lists or chooses plans. A background worker (the **planner**) does. The narrator gets at most one small step at a time.
+3. A step is optional. The narrator may skip it, and a skipped or missed hint is never repeated louder.
+4. Dice, combat results and Defeat State always win. Nothing from a plan is sent while a fight or a fresh defeat is being resolved.
+5. What is on the page is canon. What is only in a plan is not.
+
+## 2. What a plan holds
+
+| Field | Example | Can it change? |
+|---|---|---|
+| Purpose | The player learns their fixer Tomas is selling them out, and must decide what to do about him | Never. A new purpose is a new plan |
+| Source | `M41`: Tomas knew about the raid too early | Never |
+| Fact | Tomas sells their plans to a buyer | Never |
+| Cast | Tomas; an open role, "a polite buyer who pays too well" | Until that character appears |
+| Hints | Tomas avoids saying where he was last night | Until shown |
+| Routes (at least two) | The player looks into the money, or meets the buyer | Yes |
+| First move | The buyer turns up and asks for Tomas | Until used |
+| Kind | threat, opportunity, relationship, mystery, comfort or consequence | Never |
+| Mood and size | Quiet and sad; medium | Mood only |
+
+A fact is either **borrowed** (it already exists as a Notebook truth, NPC secret or agenda) or **invented** by the planner. An invented fact becomes canon only when the plan opens. If the plan is dropped earlier, the fact is forgotten, the hints stay true, and a later plan may explain them differently.
+
+## 3. Life of a plan
+
+| State | Meaning | Moves on when |
+|---|---|---|
+| Waiting | Drafted, nothing on the page | It gets the active slot |
+| Hinting | Active, placing its hints | Its hints are shown: 1 for small, 2 for medium (a third is optional) |
+| Ready | Hints shown, waiting for an opening | The player takes a route, or the story makes a first move |
+| Open | The situation is on the page | The player has dealt with it, or the reply limit passes |
+| Closed | Done, refused, broken, expired or dropped by the player | — |
+
+The player can open a plan any time after its first hint. Hint counts only hold back the story's own first move.
+
+After a plan closes, the story rests for a few replies before another becomes active.
+
+## 4. What the narrator sees
+
+**Step** (hinting, when one is due):
+
+> If this scene allows it: Tomas avoids saying where he was last night. One passing detail, no emphasis. Skip it if it doesn't fit. Don't offer it as a choice.
+
+**Guard** (from the first shown hint until the plan opens, only while its cast is present or mentioned):
+
+> Unanswered: where Tomas was last night. Don't settle it. If pressed, he dodges.
+
+The guard is needed because the narrator doesn't know the fact. Without it, the narrator would invent an innocent answer as soon as the player asks.
+
+**Opening** (open): the fact, the situation, and one line saying that how it turns out is up to the player. This is the first time the narrator learns the fact.
+
+Placement: outside the token budget, so the budgeter can't drop a step on some replies and not others. It goes before the NPC block, not at the very end like the defeat lock, because the last lines carry the most weight and a hint should stay light.
+
+A step takes the mood of the current scene. The opening uses the plan's mood, drawn from Story Config and set against the last few scenes.
+
+## 5. First moves
+
+The story may open a plan itself. **All** of these must hold:
+
+- The plan is Ready, so the player has already seen at least one hint.
+- The player has had some replies to open it themselves and hasn't.
+- It is a natural break: the location just changed, time jumped, the scene phase is `Breather`, or the player's message only waits or passes time.
+- Nothing is in the way: no fight, no fight result still being told, no defeat, no intimate contest, and the player's message doesn't start something of its own.
+- There has been no other first move recently.
+
+**What it may do:** put something in front of the player, such as a visitor, a message, news, an object or an event nearby.
+
+**What it may not do:** take something from the player, hurt them, trap them, or settle the matter. The player must be able to refuse, ignore it or walk away.
+
+| Allowed | Not allowed |
+|---|---|
+| The buyer knocks and asks for Tomas by name | The buyer's men have already emptied the safehouse |
+| A letter arrives in handwriting the player knows | The letter makes the player remember betraying someone |
+
+**If the narrator skips it:** try again at the next natural break. After two skipped tries, the story stops trying and only the player can open the plan.
+
+**If the player turns it away:** the plan closes as refused. It never gets a second first move. What happened stays true and can feed a later plan after the rest.
+
+## 6. Checks
+
+Small questions added to passes that already exist, all yes/no except the second. Only the ones the current state needs are asked.
+
+| When | Question | Asked |
+|---|---|---|
+| Before the reply | Does the player's message take one of the routes? | From the first shown hint until open |
+| Before the reply | How does it treat the last hint or first move: follows it up, no reaction, or turns it away? | Once, right after a hint or first move is shown |
+| Before the reply | Does it start something that shouldn't be interrupted? | Only when a first move is due |
+| After the reply | Is the step, or the first move, on the page? | Only when one was sent |
+| After the reply | Is the purpose now impossible, or the open question already answered? | While hinting or ready |
+| After the reply | Has the player dealt with the situation? | While open |
+
+- Judging the player's message *before* the reply means the narrator already has the fact when the player confronts Tomas.
+- The pass before a reply is skipped when it has no questions, so with few other Decisions tasks on, a plan can add that call.
+- **Without the Decisions model**, the Clerk answers in its normal pass. Openings are then noticed one reply late, and the guard covers the gap. A first move then relies on the world state alone to find a break.
+- The Clerk gets the steps and routes but never the purpose or the invented fact, because it could record them as if they had happened.
+- The check after a reply currently reads the first 3,000 characters plus a short tail. A hint in the middle of a long reply would be missed and sent again, so the whole reply must be sent when a step was.
+- Code can catch some breaks without a question, such as a cast member deleted from the NPC Bank or a cited record that is gone. NPC records have no "dead" marker, so a death needs the question.
+
+## 7. Changing and dropping
+
+- **Missed hint** (shown, no reaction): costs nothing. Rest, then try a different hint.
+- **Turned away:** twice while hinting or ready drops the plan.
+- **Broken:** purpose impossible, or the narrator settled the open question another way. Drop it, never patch it.
+- **Expired:** the hint window or the opening window ran out.
+- The planner may only rewrite fields marked changeable in section 2. Code discards any other change it returns.
+
+## 8. Making plans
+
+**When:** the active slot is free, the rest is over, and there are at least two loose ends to work with. Also when a hint needs replacing. Never during a fight or defeat.
+
+**Input:** a numbered list of loose ends built by code: threads, seeds, NPC agendas, secrets and hooks, unseen off-screen events, Notebook truths, faction goals, hints left by dropped plans, and recent player choices with their message number. Seeds are already collected by the Clerk but don't reach the narrator while the Notebook is on, so they are free material.
+
+**Output:** three candidates of different kinds. Code rejects a candidate that:
+
+- cites a number that isn't on the list, or quotes words that aren't in that source,
+- repeats the kind of the last plan,
+- has fewer than two routes,
+- needs more than one new person, or
+- fails a yes/no check: it states what the player does, feels or how it ends, or its first move takes, hurts, traps or settles. A plan that could not be checked is rejected too.
+
+**Pick:** ask which one fits the story best, then draw by weight, like `drawOutcome` in Defeat State.
+
+**Cast order:** a known NPC, then someone mentioned but never met, then an archetype. An archetype becomes a person only on entering the story.
+
+**No good candidate** means no plan. Try again after the next rest.
+
+## 9. Several plans
+
+- One active, up to three waiting. The narrator never sees the waiting ones.
+- Code swaps plans, not a model. Before its first shown hint, the active plan can be swapped for a better fit. After that it keeps the slot until it closes.
+- Next plan: hints already on the page first, then fit with the current place and cast, then a different kind from the last one.
+- Waiting plans expire too, and are checked again for sources that no longer hold.
+
+## 10. Facts, storage and spoilers
+
+**Holding facts back.** A borrowed fact already reaches the narrator, so the plan must hold it back until it opens, closes or is paused. The places are:
+
+- Notebook truths (`projectForPrompt` in `src/modules/notebook.js` sends every unrevealed one)
+- `Secrets` and `Agenda` in the NPC dossier, and the agenda in the shorter version (`src/modules/npcs.js`)
+- the one-line roster entry, which falls back to the agenda (`stubLine` in `src/core/entities/npc-casting.js`)
+- `Agenda` for people in the scene, and `Secret` while the Notebook is off (`src/modules/world.js`)
+
+Only the exact item the plan cites is held back.
+
+**Storage.** New module `planning` (`src/modules/planning.js`, `src/host/plan-director.js`), event-sourced:
+
+- Results of a reply hang on that reply, so swiping it undoes a hint.
+- Results of the player's message, and drafts, hang on the player's message. The planner reads only up to there, so swiping a reply doesn't waste a draft.
+- Drafts only fill the waiting list. Starting a plan is its own entry on a reply, because entries replay in message order.
+- Each kind of entry needs its own `source` name. Two entries with the same source on one reply replace each other.
+- Random draws happen before recording, never in `apply`.
+- The planner runs in the background and never holds up a reply.
+
+**Spoilers.**
+
+- No toasts. Plan entries stay out of the reply pill, like Defeat's reply counts.
+- Plan text is blurred in the X-Ray preview and the prompt log until clicked.
+- SillyTavern's own prompt viewer and the model's visible reasoning can't be hidden. They show at most the current step, guard or opening, never a waiting plan.
+- The HUD shows a status without spoilers: "1 plan, 2 hints shown".
+- Controls that work without reading the plan: **Drop it**, **Not this kind**, **Pause**. A separate **Show plan** reveals it.
+
+## 11. Settings
+
+Module off by default in every preset. Own connection profile, like the casting director.
+
+| Setting | Small | Medium |
+|---|---|---|
+| Hints before the plan is Ready | 1 | 2 (up to 3) |
+| Replies to place them | 10 | 30 |
+| Replies to open once Ready | 20 | 20 |
+
+| Setting | Value |
+|---|---|
+| Quiet replies after a shown hint | 3 |
+| Quiet replies after a missed hint | 5 |
+| Tries before replacing a step the narrator skips | 3 |
+| Replies the player gets before a first move | 6 |
+| Replies between first moves | 20 |
+| Longest an open plan lasts | 6 replies |
+| Rest after a plan closes | 5 replies |
+
+## 12. Build steps
+
+1. **Planner only.** Loose-end list, drafts, rejection rules, the pick, and a hidden viewer. Nothing reaches the narrator. *Done when* you have read about 20 drafts from three long chats and would want to play at least half. If not, fix the planner before going on.
+2. **One active plan.** Small and medium, known NPCs only. Steps, guard, player openings, checks, holding facts back, spoiler masking, blind controls. *Done when* a full plan plays through, a swipe undoes a hint, and ignoring everything ends the plan quietly.
+3. **First moves.** Section 5. *Done when* none lands in the middle of something, and turning one away really ends it.
+4. **The rest.** Waiting plans, mentioned and archetype characters, casting from the Character Library with Fit into story.
+
+## Left out for now
+
+- Long plans (four or more hints).
+- Two plans running at once.
+- Plans written or edited by the player.
+- Adopting the player's own theory when it explains the hints better than the plan does. Worth trying after step 4.

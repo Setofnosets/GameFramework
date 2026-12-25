@@ -1,0 +1,386 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const stMocks = vi.hoisted(() => ({
+    sendDecisionsRequest: vi.fn(),
+    sendLlmRequest: vi.fn(),
+    meta: {},
+    chat: [],
+    chatId: 'plans-chat',
+    listeners: new Map(),
+}));
+
+vi.mock('../src/host/st.js', () => ({
+    getContext: () => ({
+        chatId: stMocks.chatId,
+        chat: stMocks.chat,
+        name1: 'Alex',
+        chatMetadata: stMocks.meta,
+        characters: [{ name: 'Harbor', description: 'A port town.' }],
+        characterId: 0,
+    }),
+    getActiveCharacterIdentity: () => 'char::Harbor.png',
+    claimInternalPrompt: () => false,
+    extension_settings: {},
+    saveSettingsDebounced: vi.fn(),
+    saveMetadataDebounced: vi.fn(),
+    saveChat: vi.fn(),
+    getRequestHeaders: () => ({}),
+    event_types: {
+        CHAT_COMPLETION_PROMPT_READY: 'chat_completion_prompt_ready',
+        MESSAGE_RECEIVED: 'message_received',
+        GENERATION_STARTED: 'generation_started',
+        GENERATION_ENDED: 'generation_ended',
+        MESSAGE_SWIPED: 'message_swiped',
+        MESSAGE_SWIPE_DELETED: 'message_swipe_deleted',
+        MESSAGE_DELETED: 'message_deleted',
+        MESSAGE_EDITED: 'message_edited',
+        CHAT_CHANGED: 'chat_changed',
+        CHAT_CREATED: 'chat_created',
+        CHAT_DELETED: 'chat_deleted',
+        GROUP_CHAT_CREATED: 'group_chat_created',
+        GROUP_CHAT_DELETED: 'group_chat_deleted',
+    },
+    eventSource: {
+        on: (evt, fn) => stMocks.listeners.set(evt, [...(stMocks.listeners.get(evt) || []), fn]),
+        emit: vi.fn(),
+    },
+    sendDecisionsRequest: stMocks.sendDecisionsRequest,
+    sendLlmRequest: stMocks.sendLlmRequest,
+    world_names: [],
+    worldInfoModule: {},
+    chat_metadata: stMocks.meta,
+    loadWorldInfo: vi.fn(async () => null),
+    saveWorldInfo: vi.fn(async () => true),
+    createNewWorldInfo: vi.fn(async () => true),
+    createWorldInfoEntry: vi.fn(() => ({})),
+    deleteWorldInfo: vi.fn(async () => true),
+    ToolManager: { registerFunctionTool: vi.fn(), unregisterFunctionTool: vi.fn() },
+    name1: 'Alex',
+}));
+
+import { BLUEPRINTS, blueprintModules, createDefaultConfig } from '../src/core/config/blueprints.js';
+import { createGameFrameworkRuntime } from '../src/host/lifecycle.js';
+import { getSettingsRoot } from '../src/host/storage.js';
+import { buildCompanionMessages } from '../src/modules/companion-protocol.js';
+import {
+    applyPlanCheck,
+    buildPlanCheckRequest,
+    buildPlanDraftMessages,
+    collectLooseEnds,
+    hasEnoughLooseEnds,
+    isPlanJob,
+    judgePlans,
+    lastPickedKind,
+    planningModule,
+    quoteMatches,
+    ratingTally,
+} from '../src/modules/planning.js';
+
+const ALL_ON = { modules: { world: true, notebook: true, npcs: true, factions: true, planning: true } };
+const STATE = {
+    world: {
+        threads: ['Who warned the harbor guard?'],
+        seeds: ['A brass key with no lock'],
+        cast: { tomas: { name: 'Tomas', agenda: 'Keep the crew busy', secret: '' } },
+    },
+    notebook: { truths: [{ id: 'T1', truth: 'The mayor owns the warehouse.', revealed: false }, { id: 'T2', truth: 'Old news.', revealed: true }] },
+    npcs: { records: {
+        tomas: { name: 'Tomas', agenda: 'Keep the crew busy', secrets: ['Owes money to a buyer'], lastSeenSeq: 9 },
+        hidden: { name: 'Nils', agenda: 'Leave town', injection: 'off' },
+    } },
+    factions: { factions: { guard: { name: 'Harbor Guard', goals: 'Close the docks' } } },
+};
+const MESSAGES = [
+    { index: 40, name: 'Alex', isUser: true, text: 'I tell Tomas we were hit.' },
+    { index: 41, name: 'Harbor', isUser: false, text: 'Tomas nods. "The raid at the north pier, yes." You had not said where. Old Mirel watches from the bar.' },
+];
+const ENDS = collectLooseEnds({ config: ALL_ON, state: STATE, messages: MESSAGES });
+const PEOPLE = { n_tomas: { name: 'Tomas' } };
+
+const plan = (over = {}) => ({
+    kind: 'relationship',
+    source: 'M41',
+    quote: 'The raid at the north pier, yes.',
+    purpose: 'Alex learns that Tomas sells them out and must decide what to do about him.',
+    fact: 'Tomas sells the crew\'s plans to a buyer.',
+    factFrom: '',
+    cast: [{ name: 'Tomas', role: 'the fixer' }, { name: '', role: 'a polite buyer who pays too well' }],
+    hints: ['Tomas avoids saying where he was last night.', 'Tomas pays in new coins.'],
+    routes: ['Alex looks into the money.', 'Alex meets the buyer.'],
+    firstMove: 'The buyer knocks and asks for Tomas by name.',
+    mood: 'quiet, sad',
+    ...over,
+});
+const judge = (plans, opts = {}) => judgePlans(plans, { looseEnds: ENDS, people: PEOPLE, userName: 'Alex', ...opts });
+
+describe('loose ends', () => {
+    it('numbers open records and messages, once each', () => {
+        const texts = ENDS.records.map(r => r.text);
+        expect(ENDS.records.map(r => r.id)).toEqual(ENDS.records.map((_, i) => `E${i + 1}`));
+        expect(texts).toEqual(expect.arrayContaining(['Who warned the harbor guard?', 'A brass key with no lock', 'The mayor owns the warehouse.', 'Owes money to a buyer', 'Close the docks']));
+        expect(texts.filter(t => t === 'Keep the crew busy')).toHaveLength(1);
+        expect(ENDS.messages.map(m => m.id)).toEqual(['M40', 'M41']);
+    });
+
+    it('leaves out revealed truths, NPCs kept out of the story and modules that are off', () => {
+        const texts = ENDS.records.map(r => r.text);
+        expect(texts).not.toContain('Old news.');
+        expect(texts).not.toContain('Leave town');
+        const some = collectLooseEnds({ config: { modules: { world: true } }, state: STATE, messages: [] });
+        expect(some.records.map(r => r.text)).toEqual(['Who warned the harbor guard?', 'A brass key with no lock', 'Keep the crew busy']);
+    });
+
+    it('needs more than an opening message', () => {
+        expect(hasEnoughLooseEnds({ records: [], messages: MESSAGES })).toBe(false);
+        expect(hasEnoughLooseEnds(ENDS)).toBe(true);
+    });
+});
+
+describe('judging drafts', () => {
+    it('accepts a sound plan and reads its size from the hints', () => {
+        const [p] = judge([plan()]);
+        expect(p.rejected).toBe('');
+        expect(p.size).toBe('medium');
+        expect(p.source).toMatchObject({ id: 'M41', who: 'Harbor' });
+        expect(judge([plan({ hints: ['One detail.'] })])[0].size).toBe('small');
+    });
+
+    it.each([
+        ['a source that is not on the list', { source: 'M99' }, 'does not exist'],
+        ['a quote the source does not contain', { quote: 'the queen will burn the harbor down' }, 'quote'],
+        ['a two-word quote', { quote: 'the raid' }, 'quote'],
+        ['one way in', { routes: ['Alex looks into the money.'] }, 'one way in'],
+        ['an unknown kind', { kind: 'betrayal' }, 'Unknown kind'],
+        ['no hints', { hints: [] }, 'Incomplete'],
+        ['two new people', { cast: [{ role: 'a buyer' }, { role: 'a rival' }] }, 'new person'],
+    ])('rejects %s', (_label, over, reason) => {
+        expect(judge([plan(over)])[0].rejected).toContain(reason);
+    });
+
+    it('rejects a repeated kind, inside a draft and against the last pick', () => {
+        expect(judge([plan(), plan()]).map(p => p.rejected)).toEqual(['', expect.stringContaining('Same kind')]);
+        expect(judge([plan()], { lastKind: 'relationship' })[0].rejected).toContain('last pick');
+    });
+
+    it('sorts the cast into known, mentioned and new, and never casts the player', () => {
+        const [p] = judge([plan({ cast: [{ name: 'tomas', role: 'fixer' }, { name: 'Old Mirel', role: 'witness' }, { name: 'Viktor Crane', role: 'the buyer' }, { name: 'Alex', role: 'hero' }] })]);
+        expect(p.cast).toEqual([
+            { name: 'Tomas', role: 'fixer', status: 'known' },
+            { name: 'Old Mirel', role: 'witness', status: 'mentioned' },
+            { name: '', role: 'the buyer', status: 'new' },
+        ]);
+    });
+
+    it('survives junk from the model', () => {
+        expect(judge(null)).toEqual([]);
+        expect(judge(['x', null, 5])).toEqual([]);
+        expect(judge([{ cast: 'x', hints: 'y', routes: null }])[0].rejected).not.toBe('');
+    });
+
+    it('matches quotes loosely, also in scripts without spaces', () => {
+        expect(quoteMatches('"The raid, at the north pier" yes', MESSAGES[1].text)).toBe(true);
+        expect(quoteMatches('Tomas nods, the raid at a pier', MESSAGES[1].text)).toBe(true);
+        expect(quoteMatches('北の桟橋の襲撃', '彼は北の桟橋の襲撃を知っていた。')).toBe(true);
+        expect(quoteMatches('', 'text')).toBe(false);
+    });
+});
+
+describe('rule check', () => {
+    const noul = (n) => ({ type: 'noul', noul: n });
+    it('asks only about plans that are still standing', () => {
+        const judged = judge([plan(), plan({ kind: 'threat', source: 'M99' })]);
+        const { questions, state } = buildPlanCheckRequest(judged, { userName: 'Alex' });
+        expect(Object.keys(questions)).toEqual(['railroad__p1', 'harsh__p1']);
+        expect(Object.keys(state.plans)).toEqual(['p1']);
+    });
+
+    it('rejects railroading, a harsh first move, and anything it could not check', () => {
+        const judged = judge([plan(), plan({ kind: 'threat' }), plan({ kind: 'mystery' })]);
+        const out = applyPlanCheck(judged, {
+            railroad__p1: noul(0.9), harsh__p1: noul(0),
+            railroad__p2: noul(0.1), harsh__p2: noul(0.8),
+        });
+        expect(out.map(p => p.rejected)).toEqual(['Decides for the player', 'The first move goes too far', 'Could not be checked']);
+    });
+});
+
+describe('module state', () => {
+    const batch = (id, kind, pick = 'p1') => ({ draft: { id, at: 3, pick, plans: [{ id: 'p1', kind, purpose: `${id} purpose` }] } });
+    const run = (...deltas) => deltas.reduce((s, d) => planningModule.apply(s, d).state, planningModule.empty());
+
+    it('keeps the newest drafts, rates plans and knows the last picked kind', () => {
+        const many = run(...Array.from({ length: 12 }, (_, i) => batch(`d${i}`, 'threat')));
+        expect(many.drafts).toHaveLength(10);
+        const s = run(batch('a', 'threat'), batch('b', 'comfort', ''), { rate: { draft: 'a', plan: 'p1', rating: 'yes' } }, { rate: { draft: 'b', plan: 'p1', rating: 'no' } });
+        expect(ratingTally(s)).toEqual({ yes: 1, rated: 2 });
+        expect(lastPickedKind(s)).toBe('threat');
+        expect(ratingTally(run(batch('a', 'threat'), { rate: { draft: 'gone', plan: 'p1', rating: 'yes' } }))).toEqual({ yes: 0, rated: 0 });
+    });
+
+    it('leaves the last picked kind out of the next draft request', () => {
+        const [sys] = buildPlanDraftMessages({ looseEnds: ENDS, userName: 'Alex', lastKind: 'threat' });
+        expect(sys.content).not.toContain('threat');
+        expect(sys.content).toContain('comfort');
+    });
+
+    it('is off in every preset', () => {
+        for (const id of Object.keys(BLUEPRINTS)) expect(blueprintModules(id).planning).toBe(false);
+    });
+});
+
+// ── With the runtime ───────────────────────────────────────────────────────
+
+let rt;
+let answers;
+const emit = async (evt, ...args) => { for (const fn of stMocks.listeners.get(evt) || []) await fn(...args); };
+const drafts = () => rt.store.getState('planning').drafts;
+const SECRET = 'Tomas sells the crew';
+const jobs = () => rt.clerk.getPromptLog().map(e => e.job);
+const reply = (mes) => ({ is_user: false, name: 'Harbor', mes, swipe_id: 0, swipes: [mes] });
+
+function useModel({ plans = [plan(), plan({ kind: 'threat' }), plan({ kind: 'mystery' })], check = {} } = {}) {
+    answers = { check };
+    stMocks.sendLlmRequest.mockImplementation(async ({ messages }) => {
+        const text = messages.map(m => m.content).join('\n');
+        if (text.includes('You plan later beats')) return JSON.stringify({ plans });
+        if (text.includes('railroad__')) {
+            const out = {};
+            for (const p of ['p1', 'p2', 'p3']) { out[`railroad__${p}`] = 0.05; out[`harsh__${p}`] = 0.05; }
+            return JSON.stringify({ ...out, fit: { type: 'choice', choice: 'p2' }, ...answers.check });
+        }
+        return '{}';
+    });
+}
+async function generate() {
+    await emit('generation_started', 'normal', {}, false);
+    await window.gameFrameworkInterceptor([], 0, null, 'normal');
+    const data = { chat: [{ role: 'user', content: 'x' }], dryRun: false };
+    await emit('chat_completion_prompt_ready', data);
+    return data.chat.map(m => m.content).join('\n');
+}
+
+beforeEach(() => {
+    vi.stubGlobal('window', globalThis.window || {});
+    stMocks.listeners.clear();
+    stMocks.meta = {};
+    stMocks.chatId = 'plans-chat';
+    stMocks.chat = [
+        reply('The harbor is quiet.'),
+        { is_user: true, name: 'Alex', mes: 'I walk in.' }, reply('Tomas waves you over.'),
+        { is_user: true, name: 'Alex', mes: 'I tell Tomas we were hit.' },
+        reply('<think>plan</think>Tomas nods. "The raid at the north pier, yes." <choices><button>Accuse him</button></choices>'),
+        { is_user: true, name: 'Alex', mes: 'I say nothing.' }, reply('NEWEST REPLY'),
+    ];
+    stMocks.sendLlmRequest.mockReset();
+    const cfg = createDefaultConfig('narrative_adventure');
+    cfg.modules.planning = true;
+    cfg.modules.lorebookAgent = false;
+    Object.assign(getSettingsRoot(), { globalConfig: cfg, charConfigs: {}, tabScopes: {} });
+    rt = createGameFrameworkRuntime({ uiCallbacks: {} });
+    rt.wireEvents();
+    useModel({ plans: [plan({ source: 'M4' }), plan({ source: 'M4', kind: 'threat' }), plan({ source: 'M4', kind: 'mystery' })] });
+});
+
+describe('planner', () => {
+    it('drafts, checks and picks one plan', async () => {
+        expect(await rt.plans.draft()).toEqual({ ok: true, plans: 3, picked: true });
+        const [d] = drafts();
+        expect(d.plans.map(p => p.rejected)).toEqual(['', '', '']);
+        expect(d.pick).toBe('p2');
+        expect(d.at).toBe(5);
+    });
+
+    it('reads up to the player\'s last message, without thinking or untaken choices', async () => {
+        await rt.plans.draft();
+        const sent = stMocks.sendLlmRequest.mock.calls[0][0].messages.map(m => m.content).join('\n');
+        expect(sent).toContain('[M5] Alex: I say nothing.');
+        expect(sent).toContain('north pier');
+        expect(sent).not.toContain('NEWEST REPLY');
+        expect(sent).not.toContain('Accuse him');
+        expect(sent).not.toContain('<think>');
+    });
+
+    it('sends nothing about a plan to the narrator, the Clerk or the companion', async () => {
+        const before = await generate();
+        await rt.plans.draft();
+        stMocks.sendLlmRequest.mockClear();
+        stMocks.chat.push({ is_user: true, name: 'Alex', mes: 'I sit down.' });
+        const after = await generate();
+        stMocks.chat.push(reply('You sit.'));
+        await emit('message_received', stMocks.chat.length - 1, 'normal');
+        await emit('generation_ended');
+        await rt.clerk.waitForPendingClerk();
+        const background = JSON.stringify(stMocks.sendLlmRequest.mock.calls);
+        const companion = JSON.stringify(buildCompanionMessages({ question: 'What next?', state: rt.store.getAllState(), config: rt.getConfig() }));
+        expect(stMocks.sendLlmRequest).toHaveBeenCalled();
+        for (const text of [after, background, companion]) {
+            expect(text).not.toContain(SECRET);
+            expect(text).not.toContain('knocks and asks');
+        }
+        expect(after).toBe(before);
+    });
+
+    it('keeps a draft when the newest reply is swiped, and drops it with the message it hangs on', async () => {
+        await rt.plans.draft();
+        const last = stMocks.chat.at(-1);
+        last.swipes.push('Other'); last.swipe_id = 1; last.mes = 'Other';
+        await emit('message_swiped', stMocks.chat.length - 1);
+        expect(drafts()).toHaveLength(1);
+        stMocks.chat.splice(5);
+        await emit('message_deleted', stMocks.chat.length);
+        expect(drafts()).toHaveLength(0);
+    });
+
+    it('keeps every draft made on the same message, and does not repeat the last kind', async () => {
+        await rt.plans.draft();
+        expect(drafts()[0].plans[1].kind).toBe('threat');
+        await rt.plans.draft();
+        expect(drafts()).toHaveLength(2);
+        expect(drafts()[1].plans[1].rejected).toContain('last pick');
+        expect(drafts()[1].pick).not.toBe('p2');
+    });
+
+    it('picks nothing when the check fails or every plan breaks a rule', async () => {
+        useModel({ plans: [plan({ source: 'M4' })], check: { railroad__p1: 0.95 } });
+        expect(await rt.plans.draft()).toMatchObject({ ok: true, picked: false });
+        stMocks.sendLlmRequest.mockImplementation(async ({ messages }) => {
+            if (messages[0].content.includes('You plan later beats')) return JSON.stringify({ plans: [plan({ source: 'M4' })] });
+            throw new Error('offline');
+        });
+        expect(await rt.plans.draft()).toMatchObject({ ok: true, picked: false });
+        expect(drafts()[1].plans[0].rejected).toBe('Could not be checked');
+    });
+
+    it('reports a failed or unreadable answer without storing anything', async () => {
+        stMocks.sendLlmRequest.mockResolvedValue('Sorry, I cannot do that.');
+        expect((await rt.plans.draft()).error).toContain('could not be read');
+        stMocks.sendLlmRequest.mockRejectedValue(new Error('offline'));
+        expect((await rt.plans.draft()).error).toContain('offline');
+        expect(rt.plans.isBusy()).toBe(false);
+        expect(drafts()).toHaveLength(0);
+    });
+
+    it('throws the draft away when the chat changed meanwhile', async () => {
+        stMocks.sendLlmRequest.mockImplementation(async () => { stMocks.chatId = 'other-chat'; return JSON.stringify({ plans: [plan({ source: 'M4' })] }); });
+        expect(await rt.plans.draft()).toEqual({ ok: false, cancelled: true });
+        expect(drafts()).toHaveLength(0);
+    });
+
+    it('does nothing while the module is off or the story has not started', async () => {
+        getSettingsRoot().globalConfig.modules.planning = false;
+        expect((await rt.plans.draft()).ok).toBe(false);
+        getSettingsRoot().globalConfig.modules.planning = true;
+        stMocks.chat.splice(2);
+        expect((await rt.plans.draft()).error).toContain('too few loose ends');
+        stMocks.chat.splice(1);
+        expect((await rt.plans.draft()).error).toContain('Send a message first');
+        expect(stMocks.sendLlmRequest).not.toHaveBeenCalled();
+    });
+
+    it('marks its prompts as spoilers in the prompt log', async () => {
+        await rt.plans.draft();
+        expect(jobs()).toEqual(['plan_check', 'plan_draft']);
+        expect(jobs().every(isPlanJob)).toBe(true);
+        expect(isPlanJob('clerk_turn (#4)')).toBe(false);
+    });
+});

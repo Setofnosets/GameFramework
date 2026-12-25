@@ -11,6 +11,7 @@
 import { getContext } from '../host/st.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { npcCardLayout, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import { isPlanJob } from '../modules/planning.js';
 import { sectionInputsHtml, readSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-library-modal.js';
@@ -810,7 +811,8 @@ export function openPromptLogModal(runtime) {
                     <span><strong>${esc(e.job)}</strong> — ${esc(ts)} (~${e.tokenEstimate} tokens)</span>
                     <button type="button" class="gf-btn gf-pl-copy" data-idx="${idx}">Copy</button>
                 </summary>
-                <pre style="white-space:pre-wrap;font-size:0.8em;max-height:240px;overflow:auto;margin-top:8px;">${esc(combined)}</pre>
+                ${isPlanJob(e.job) ? '<div class="gf-muted-sm">Contains story plans. Click the text to reveal it.</div>' : ''}
+                <pre class="${isPlanJob(e.job) ? 'gf-spoiler' : ''}" style="white-space:pre-wrap;font-size:0.8em;max-height:240px;overflow:auto;margin-top:8px;">${esc(combined)}</pre>
             </details>
         `;
     }).join('');
@@ -824,6 +826,8 @@ export function openPromptLogModal(runtime) {
     `;
 
     const { backdrop } = openModal('gf-prompt-log-modal', 'Clerk Prompt Log', html, { maxWidth: '820px' });
+
+    backdrop.querySelectorAll('.gf-spoiler').forEach(el => el.addEventListener('click', () => el.classList.add('revealed')));
 
     backdrop.querySelectorAll('.gf-pl-copy').forEach(btn => {
         btn.addEventListener('click', (ev) => {

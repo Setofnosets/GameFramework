@@ -36,6 +36,7 @@ import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
 import { renderNarratedCombatPanel } from './narrated-combat-panel.js';
 import { renderDefeatBanner, renderDefeatPanel } from './defeat-panel.js';
+import { renderPlansPanel } from './plans-panel.js';
 import { isNarratedCombatOn } from '../modules/narrated-combat.js';
 import { normalizeRichEntry, resolveAdvancementRules } from '../modules/rpg-sheet.js';
 import { skillGrowthActive, hasCharacterLevels } from '../core/rulesets/advancement.js';
@@ -948,6 +949,12 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
             return container;
         }
 
+        if (moduleId === 'planning') {
+            container.innerHTML = '';
+            container.append(renderPlansPanel(state, runtime.plans));
+            return container;
+        }
+
         if (moduleId === 'combat') {
             if (!cfg.modules?.combat) {
                 // Narrated Combat Tracker on its own: no board launchers or dice.
@@ -1391,7 +1398,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         if (bpEl) { bpEl.textContent = bp.name; bpEl.title = bp.name; }
 
         const tabOrder = [
-            ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'defeat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'npcs', 'customTrackers', 'chatter']
+            ...['world', 'scripting', 'rpgSheet', 'classSystem', 'economy', 'combat', 'defeat', 'dungeonMaps', 'bonds', 'factions', 'lorebookAgent', 'notebook', 'planning', 'npcs', 'customTrackers', 'chatter']
                 .filter(id => cfg.modules?.[id] || (id === 'combat' && isNarratedCombatOn(cfg))),
             'sceneView',
         ];
@@ -1404,7 +1411,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
         const labels = {
             world: 'World', playerCard: 'Card', scripting: 'Scripts', rpgSheet: 'RPG', classSystem: 'Class', economy: 'Inv', combat: 'Combat', defeat: 'Defeat',
             dungeonMaps: 'Maps', bonds: 'Bonds', factions: 'Factions', lorebookAgent: 'Lore',
-            notebook: 'Notebook', npcs: 'NPCs', customTrackers: 'Custom', chatter: 'Chatter', sceneView: 'Scene',
+            notebook: 'Notebook', planning: 'Plans', npcs: 'NPCs', customTrackers: 'Custom', chatter: 'Chatter', sceneView: 'Scene',
         };
         for (const id of tabOrder) {
             const btn = document.createElement('button');

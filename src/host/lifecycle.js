@@ -46,6 +46,8 @@ import { chatterModule } from '../modules/chatter.js';
 import { narratedCombatModule } from '../modules/narrated-combat.js';
 import { defeatModule } from '../modules/defeat.js';
 import { createDefeatDirector } from './defeat-director.js';
+import { planningModule } from '../modules/planning.js';
+import { createPlanDirector } from './plan-director.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
 import { rpgSheetModule, progressionSnapshotOutdated, hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { advancementSnapshotOutdated } from '../core/rulesets/advancement.js';
@@ -114,6 +116,7 @@ function scriptStateChanged(before, after) {
 export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     const modules = {
         defeat: defeatModule,
+        planning: planningModule,
         world: worldModule,
         notebook: notebookModule,
         bonds: bondsModule,
@@ -187,6 +190,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             chatter: chatterModule,
             narratedCombat: narratedCombatModule,
             defeat: defeatModule,
+            planning: planningModule,
             rpgSheet: rpgSheetModule,
             economy: economyModule,
             factions: factionsModule,
@@ -349,6 +353,13 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         isBoardActive: () => Boolean(activeCombat || activeLewdCombat),
         onChanged: () => runtimeApi.refreshAllUi(),
         onToast: (toast) => uiCallbacks.onToasts?.([toast]),
+    });
+    const plans = createPlanDirector({
+        store,
+        getConfig,
+        getRuntime: () => runtimeApi,
+        stampLastUser: () => scriptTurns.stampLastUser(),
+        onChanged: () => refreshAllUi(),
     });
     const raceDrafts = createRaceDraftRunner({
         store,
@@ -1422,6 +1433,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         clerk,
         decisions,
         defeat,
+        plans,
         lorebook,
         worldProg,
         casting,

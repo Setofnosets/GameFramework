@@ -20,6 +20,7 @@ function fillMacros(text, charName = '', userName = '') {
  * Returns the formatted story context text. `exclude` = the name of the character being fitted.
  * `detailed` adds the main card's personality and first message and reads more of the chat
  * (for the Character Creator, where the card's greeting often says who the player is).
+ * `recentCount: 0` leaves the chat out.
  */
 export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000, detailed = false, recentCount = 6 } = {}) {
     let ctx = null;
@@ -37,7 +38,7 @@ export function gatherStoryContext(runtime, { exclude = '', maxChars = 5000, det
     } : null;
     const recent = (Array.isArray(ctx?.chat) ? ctx.chat : [])
         .filter(m => m && !m.is_system)
-        .slice(-Math.max(1, recentCount))
+        .slice(recentCount > 0 ? -recentCount : Infinity)
         .map(m => ({ name: m.is_user ? (m.name || 'User') : (m.name || 'Narrator'), text: stripThink(m.mes) }));
     const cfg = runtime?.getConfig?.() || {};
     const store = runtime?.store;
