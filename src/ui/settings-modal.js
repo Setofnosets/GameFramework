@@ -225,7 +225,7 @@ export function createSettingsModalController(runtime) {
         const powerEl = backdropEl.querySelector('#gf-master-power');
         if (powerEl) powerEl.checked = Boolean(cfg.enabled);
         const scopeEl = backdropEl.querySelector('#gf-tab-scope');
-        if (scopeEl) scopeEl.value = getTabScope(activeTab);
+        if (scopeEl) scopeEl.value = getTabScope(activeTab, runtime.getCharKey());
         const label = TABS.find(t => t.id === activeTab)?.label || '';
         const resetEl = backdropEl.querySelector('#gf-tab-reset');
         if (resetEl) resetEl.title = `Restore the "${label}" settings to their defaults`;

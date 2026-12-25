@@ -32,7 +32,8 @@ function ensureSettingsRoot() {
             version: 1,
             globalConfig: createDefaultConfig('lite_rp'),
             charConfigs: {},
-            tabScopes: {}, // tabId -> 'global' | 'character'
+            tabScopes: {}, // tabId -> 'global' | 'character', shared by every card
+            charTabScopes: {}, // charKey -> { tabId: 'character' }, tabs one card keeps for itself
             portableNpcLibrary: [],
         };
     }
@@ -49,6 +50,7 @@ function ensureSettingsRoot() {
     migrateNarratedCombatToggle(root.globalConfig);
     for (const cc of Object.values(root.charConfigs)) migrateNarratedCombatToggle(cc);
     if (!root.tabScopes) root.tabScopes = {};
+    if (!root.charTabScopes) root.charTabScopes = {};
     if (!Array.isArray(root.portableNpcLibrary)) root.portableNpcLibrary = [];
     return root;
 }
@@ -57,10 +59,17 @@ export function getSettingsRoot() {
     return ensureSettingsRoot();
 }
 
+const isCard = (charKey) => Boolean(charKey && charKey !== 'default');
+
+/** Tab scopes as one card sees them: the shared ones plus the tabs it keeps for itself. */
+function scopesFor(root, charKey) {
+    return isCard(charKey) ? { ...root.tabScopes, ...root.charTabScopes[charKey] } : root.tabScopes;
+}
+
 export function getEffectiveConfig(charKey) {
     const root = ensureSettingsRoot();
-    const charCfg = charKey && charKey !== 'default' ? root.charConfigs[charKey] : null;
-    return resolveEffectiveConfig(root.globalConfig, charCfg, root.tabScopes);
+    const charCfg = isCard(charKey) ? root.charConfigs[charKey] : null;
+    return resolveEffectiveConfig(root.globalConfig, charCfg, scopesFor(root, charKey));
 }
 
 /**
@@ -69,11 +78,8 @@ export function getEffectiveConfig(charKey) {
  */
 export function updateScopedConfig(tabId, charKey, mutator) {
     const root = ensureSettingsRoot();
-    const scope = root.tabScopes[tabId] || 'global';
-    const useChar = scope === 'character' && charKey && charKey !== 'default';
-
     let target;
-    if (useChar) {
+    if (getTabTarget(tabId, charKey) === 'character') {
         if (!root.charConfigs[charKey]) {
             root.charConfigs[charKey] = deepClone(root.globalConfig);
         }
@@ -90,20 +96,66 @@ export function updateScopedConfig(tabId, charKey, mutator) {
 export function setTabScope(tabId, scope, charKey) {
     const root = ensureSettingsRoot();
     root.tabScopes[tabId] = scope === 'character' ? 'character' : 'global';
-    if (root.tabScopes[tabId] === 'character' && charKey && charKey !== 'default' && !root.charConfigs[charKey]) {
-        root.charConfigs[charKey] = deepClone(root.globalConfig);
+    if (root.tabScopes[tabId] === 'character') {
+        if (isCard(charKey) && !root.charConfigs[charKey]) root.charConfigs[charKey] = deepClone(root.globalConfig);
+    } else if (root.charTabScopes[charKey]) {
+        delete root.charTabScopes[charKey][tabId];
     }
     saveSettingsDebounced();
 }
 
-export function getTabScope(tabId) {
+/**
+ * Gives one card its own settings for a tab without touching the shared scope, which would also bring back
+ * old settings saved for other cards. The card starts from what it uses now. If it had different values saved
+ * from before, the latest set per tab is kept in root.replacedCharConfigs.
+ */
+function keepTabForCard(tabId, charKey) {
     const root = ensureSettingsRoot();
-    return root.tabScopes[tabId] || 'global';
+    if (getTabTarget(tabId, charKey) === 'global') {
+        const own = root.charConfigs[charKey];
+        if (!own) {
+            root.charConfigs[charKey] = deepClone(root.globalConfig);
+        } else {
+            const fresh = buildTabPatch(own, root.globalConfig, [tabId], { replaceContent: true, switchRuleset: true });
+            if (tabId === 'blueprints') fresh.enabled = root.globalConfig.enabled;
+            const old = Object.fromEntries(Object.keys(fresh)
+                .filter(k => own[k] !== undefined && JSON.stringify(own[k]) !== JSON.stringify(fresh[k]))
+                .map(k => [k, own[k]]));
+            if (Object.keys(old).length) {
+                root.replacedCharConfigs = root.replacedCharConfigs || {};
+                root.replacedCharConfigs[charKey] = { ...root.replacedCharConfigs[charKey], [tabId]: old };
+            }
+            Object.assign(own, fresh);
+        }
+    }
+    root.charTabScopes[charKey] = { ...root.charTabScopes[charKey], [tabId]: 'character' };
+}
+
+/**
+ * Writes imported settings where the user asked for them.
+ * 'character': this card only; Global and other cards stay as they are.
+ * 'global': Global, plus this card's own settings if it has them for the tab, so the import shows here too.
+ * `mutator` can run twice, so it must not hand the same object to both targets.
+ */
+export function applyImport(tabId, charKey, where, mutator) {
+    if (where === 'character' && isCard(charKey)) {
+        keepTabForCard(tabId, charKey);
+    } else {
+        mutator(ensureSettingsRoot().globalConfig);
+        saveSettingsDebounced();
+        if (getTabTarget(tabId, charKey) === 'global') return;
+    }
+    updateScopedConfig(tabId, charKey, mutator);
+}
+
+/** The scope a tab has for this card. */
+export function getTabScope(tabId, charKey) {
+    return scopesFor(ensureSettingsRoot(), charKey)[tabId] || 'global';
 }
 
 /** Where edits to a tab really land: 'character' only when a character is open and the tab is scoped to it. */
 export function getTabTarget(tabId, charKey) {
-    return getTabScope(tabId) === 'character' && charKey && charKey !== 'default' ? 'character' : 'global';
+    return isCard(charKey) && getTabScope(tabId, charKey) === 'character' ? 'character' : 'global';
 }
 
 /**
