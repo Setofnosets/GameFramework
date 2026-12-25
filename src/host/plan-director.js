@@ -15,6 +15,7 @@ import {
     buildPlanCheckRequest,
     buildPlanDraftMessages,
     collectLooseEnds,
+    drawPlanKinds,
     hasEnoughLooseEnds,
     isPlanningOn,
     judgePlans,
@@ -22,6 +23,7 @@ import {
     lastPickedKind,
     previousPurposes,
     readPlanDraft,
+    resolvePlanningConfig,
 } from '../modules/planning.js';
 
 const MODULE = 'planning';
@@ -58,12 +60,16 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
         const looseEnds = collectLooseEnds({ config: cfg, state, messages });
         if (!hasEnoughLooseEnds(looseEnds)) return { ok: false, error: 'The story has too few loose ends yet. Play a little further and try again.' };
 
+        const settings = resolvePlanningConfig(cfg);
+        const lastKind = lastPickedKind(state[MODULE]);
+        const kinds = drawPlanKinds(settings, lastKind);
+        if (!kinds.length) return { ok: false, error: 'Every kind of plan is set to Never. Allow at least one in the Plans tab.' };
+
         stampLastUser();
         const anchorUid = store.stamp(chat[anchorIndex])?.uid;
         const canCommit = createChatCommitGuard(chatId, () => getContext()?.chatId);
         const userName = name1 || getContext()?.name1 || 'the player';
         const people = knownPeople(state);
-        const lastKind = lastPickedKind(state[MODULE]);
         const runtime = getRuntime();
 
         const draftMessages = buildPlanDraftMessages({
@@ -71,7 +77,8 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
             storyContext: gatherStoryContext(runtime, { maxChars: 5000, detailed: true, recentCount: 0 }),
             people: Object.values(people).map(p => p.name),
             userName,
-            lastKind,
+            kinds,
+            settings,
             previous: previousPurposes(state[MODULE]),
         });
         runtime.clerk?.logPrompt?.('plan_draft', draftMessages);
@@ -88,7 +95,7 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
         });
         if (!canCommit()) return { ok: false, cancelled: true };
         const { plans: drafted, cutOff } = readPlanDraft(raw);
-        const judged = judgePlans(drafted, { looseEnds, people, userName, lastKind });
+        const judged = judgePlans(drafted, { looseEnds, people, userName, lastKind, kinds, settings });
         if (!judged.length) {
             console.warn('[GameFramework] Story planner answer without a usable plan (spoilers):', raw);
             return {
@@ -99,7 +106,7 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
             };
         }
 
-        const request = buildPlanCheckRequest(judged, { userName, recentText: messages.slice(-4).map(m => m.text).join('\n') });
+        const request = buildPlanCheckRequest(judged, { userName, recentText: messages.slice(-4).map(m => m.text).join('\n'), boldness: settings.boldness });
         let answers = {};
         if (Object.keys(request.questions).length) {
             const res = await runtime.decisions.runDecisionsRequest({ job: 'plan_check', ...request, sessionId: chatId, maxTokens: CHECK_TOKENS });

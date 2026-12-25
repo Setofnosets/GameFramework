@@ -16,22 +16,51 @@ export const PLAN_KINDS = {
     threat: 'Threat',
     opportunity: 'Opportunity',
     relationship: 'Relationship',
+    romance: 'Love',
     mystery: 'Mystery',
     comfort: 'Comfort',
     consequence: 'Consequence',
+    outsider: 'Outside force',
+    secret: 'Hidden group',
 };
 
 const KIND_HINTS = {
     threat: 'something or someone starts to work against the player character',
     opportunity: 'a chance, offer or opening worth taking',
     relationship: 'a bond with a specific person is tested, deepened or changed',
+    romance: 'one adult is in love with another, openly or not, and it starts to show in what they do; it may be the player character they love, or somebody else',
     mystery: 'something does not add up, and there is a real answer',
     comfort: 'something warm, funny or kind; no danger needed',
     consequence: 'something the player character did earlier comes back, for good or bad',
+    outsider: 'a person or power from outside steps in, on behalf of someone in the story or against them',
+    secret: 'people work together unseen: a cult winning followers, a ring, a cabal, a resistance',
+};
+
+export const PLAN_BOLDNESS = {
+    quiet: 'Low-key: small, everyday matters',
+    balanced: 'Mixed: at least one bold plan',
+    bold: 'Bold: all of them go big',
+};
+export const PLAN_NEWCOMERS = {
+    named: 'Allowed, with a name',
+    role: 'Allowed, but unnamed',
+    none: 'Only people already in the story',
+};
+export const PLAN_FREQUENCY = { often: 'Often', normal: 'Normal', never: 'Never' };
+const KIND_WEIGHT = { often: 4, normal: 1, never: 0 };
+
+export const DEFAULT_PLANNING_CONFIG = {
+    boldness: 'balanced',
+    newcomers: 'named',
+    kinds: {}, // kind → 'often' | 'never'; anything else is normal
+    wishes: '',
 };
 
 export const PLAN_RATINGS = { yes: 'Would play', no: 'Would not play' };
 
+const PLANS_PER_DRAFT = 3;
+/** Kinds the planner may choose from. Fewer than all of them, or it settles on the same two or three. */
+const KINDS_OFFERED = 5;
 const MAX_BATCHES = 10;
 const MAX_HINTS = 3;
 const MIN_ROUTES = 2;
@@ -42,6 +71,35 @@ const RULE_BREAK_THRESHOLD = 0.6;
 const QUOTE_MATCH = 0.7;
 
 export const isPlanningOn = (config) => Boolean(config?.modules?.planning);
+
+export function resolvePlanningConfig(config) {
+    const raw = config?.planning || {};
+    return {
+        boldness: PLAN_BOLDNESS[raw.boldness] ? raw.boldness : DEFAULT_PLANNING_CONFIG.boldness,
+        newcomers: PLAN_NEWCOMERS[raw.newcomers] ? raw.newcomers : DEFAULT_PLANNING_CONFIG.newcomers,
+        kinds: Object.fromEntries(Object.keys(PLAN_KINDS).map(k => [k, PLAN_FREQUENCY[raw.kinds?.[k]] ? raw.kinds[k] : 'normal'])),
+        wishes: String(raw.wishes || '').trim().slice(0, 600),
+    };
+}
+
+/** New people one plan may bring in. */
+const maxNewcomers = ({ newcomers, boldness }) => (newcomers === 'none' ? 0 : boldness === 'quiet' ? 1 : 2);
+
+/**
+ * Draws the kinds the next draft may use, so the drafts vary and follow the player's settings.
+ * The last picked kind sits one out, unless too few kinds are left without it.
+ */
+export function drawPlanKinds(settings, lastKind = '', rng = Math.random) {
+    const on = Object.keys(PLAN_KINDS).filter(k => KIND_WEIGHT[settings.kinds[k]] > 0);
+    const pool = on.length > PLANS_PER_DRAFT ? on.filter(k => k !== lastKind) : on;
+    const drawn = [];
+    while (pool.length && drawn.length < KINDS_OFFERED) {
+        let roll = rng() * pool.reduce((sum, k) => sum + KIND_WEIGHT[settings.kinds[k]], 0);
+        const at = pool.findIndex(k => (roll -= KIND_WEIGHT[settings.kinds[k]]) < 0);
+        drawn.push(...pool.splice(Math.max(0, at), 1));
+    }
+    return Object.keys(PLAN_KINDS).filter(k => drawn.includes(k));
+}
 
 /** Background jobs whose prompt text would spoil the story. */
 export const isPlanJob = (job) => String(job || '').startsWith('plan_');
@@ -134,37 +192,57 @@ function excerpt(text, max = 1000) {
     return `${t.slice(0, head).trimEnd()} […] ${t.slice(t.length - (max - head)).trimStart()}`;
 }
 
-export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = [], userName = 'the player', lastKind = '', previous = [] } = {}) {
+const boldnessRules = (boldness, u) => (boldness === 'quiet' ? [
+    '- Keep all of them low-key: small, personal or everyday matters. A small matter is as good as a big one. Invent as little as you need.',
+] : [
+    `- ${boldness === 'bold' ? 'All 3 plans are bold.' : 'At least 1 of the 3 plans is bold; the others may be smaller.'} A bold plan gives the story somewhere new to go: somebody wants something badly and is already acting on it where ${u} cannot see. The scale to aim for (do not copy these): a trusted friend is in love and starts taking risks for it; a power from far away steps in on somebody's behalf; a cult has been winning over people ${u} meets every day.`,
+    '- Errands, paperwork, odd noises, small thefts and people who are merely worried are not bold.',
+    '- Invent freely behind the loose end: feelings, motives, people and groups nobody has noticed yet. The loose end is the seed, not the limit.',
+]);
+
+function castRule(settings) {
+    const max = maxNewcomers(settings);
+    if (!max) return '- cast: only people who are already in the story.';
+    const upTo = max === 1 ? 'at most one may be new' : `up to ${max} may be new people or groups`;
+    return settings.newcomers === 'named'
+        ? `- cast: people already in the story come first, but ${upTo}. Give anyone new a name that fits this world and is not close to a name already in it. No stock names such as Elara, Lyra, Kael, Thorne or Voss.`
+        : `- cast: people already in the story come first, but ${upTo}, with an empty name and a role that says who they are.`;
+}
+
+export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = [], userName = 'the player', kinds = Object.keys(PLAN_KINDS), settings = resolvePlanningConfig(), previous = [] } = {}) {
     const u = userName || 'the player';
-    const kinds = Object.keys(PLAN_KINDS).filter(k => k !== lastKind);
+    const wanted = kinds.filter(k => settings.kinds[k] === 'often');
     const system = [
         `You plan later beats for an interactive story in which ${u} is the player character, controlled by a real player. The narrator will only ever get small steps from your plan. Output ONLY JSON:`,
         '{ "plans": [{',
         `  "kind": "${kinds.join('|')}",`,
         '  "source": "id of the one loose end this grows from, such as E3 or M12",',
         '  "quote": "5 to 15 words copied exactly from that source",',
+        `  "want": "one sentence: who is behind this, what they want, and what they are already doing about it",`,
         `  "purpose": "one sentence: the situation ${u} will come to face, and the open question it puts to them",`,
         `  "fact": "one sentence: what is true, that ${u} does not know yet",`,
         '  "factFrom": "id of the loose end that already states this fact, or empty if it is new",',
-        '  "cast": [{ "name": "name, or empty for someone new", "role": "their part in this plan" }],',
+        `  "cast": [{ "name": "${settings.newcomers === 'role' ? 'name, or empty for someone new' : 'name'}", "role": "who they are and their part in this plan" }],`,
         '  "hints": ["a small detail that could pass by in an ordinary scene"],',
         `  "routes": ["a way ${u} could run into this through their own actions"],`,
         `  "firstMove": "what the world could put in front of ${u} if they never go looking",`,
         '  "mood": "2 to 5 words"',
         '}] }',
         'Rules:',
-        '- Exactly 3 plans, each of a different kind and each from a different loose end.',
+        `- Exactly ${PLANS_PER_DRAFT} plans, ${kinds.length < PLANS_PER_DRAFT ? '' : 'each of a different kind and '}each from a different loose end.`,
         ...kinds.map(k => `  - ${k}: ${KIND_HINTS[k]}.`),
+        wanted.length ? `- The player wants to see more of: ${wanted.join(', ')}. Use at least one of these.` : '',
         `- A plan decides what the world brings to ${u}. Never write what ${u} does, says, feels, believes or chooses, and never how it turns out.`,
-        '- Grow every plan out of something specific that is already in this story. If the idea would fit any other story, drop it. No hooded strangers, prophecies or secret societies unless the story already has them.',
-        '- Match the scale and genre of the story. A small personal matter is as good as a big one, and not every plan needs danger or betrayal.',
-        '- Everything must agree with what has already happened.',
-        '- cast: use people who are already in the story first. At most one new person, with an empty name and a role that says who they are.',
+        ...boldnessRules(settings.boldness, u),
+        '- Every plan grows out of something specific in this story and belongs to this world: who exactly, what they want, and why here. If it would fit any other story unchanged, change it until it does not.',
+        '- Match the genre and tone of the story. Not every plan needs danger or betrayal: love, loyalty, faith and ambition move a story too.',
+        '- Nothing may contradict what has already happened.',
+        castRule(settings),
         '- hints: 1 for a small matter, 2 or 3 for a bigger one. Each is a concrete thing to see or hear, fits a different scene, and does not give the fact away.',
         '- routes: 2 or 3, clearly different from each other.',
         `- firstMove: a visitor, a message, news, an object or an event nearby. ${u} must be able to refuse it or walk away. It takes nothing from them, does not hurt or trap them, and settles nothing.`,
         '- Write in the language the story is written in. Keep the JSON keys and "kind" in English.',
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     const { records = [], messages = [] } = looseEnds || {};
     const user = [
@@ -173,6 +251,7 @@ export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = 
         records.length ? `LOOSE ENDS\n${records.map(r => `[${r.id}] (${r.type}${r.who ? `, ${r.who}` : ''}) ${r.text}`).join('\n')}` : '',
         messages.length ? `RECENT MESSAGES\n${messages.map(m => `[${m.id}] ${m.who}: ${excerpt(m.text)}`).join('\n\n')}` : '',
         previous.length ? `ALREADY SUGGESTED (come up with something different)\n${previous.map(p => `- ${p}`).join('\n')}` : '',
+        settings.wishes && `WHAT THE PLAYER WOULD LIKE TO SEE (a direction for the plans, not something that has happened)\n${settings.wishes}`,
     ].filter(Boolean).join('\n\n');
 
     return [{ role: 'system', content: system }, { role: 'user', content: user }];
@@ -228,13 +307,14 @@ export function quoteMatches(quote, source) {
  *
  * @returns {Array<object>} plans with `id` (p1…) and `rejected` ('' when fine)
  */
-export function judgePlans(raw, { looseEnds = {}, people = {}, userName = '', lastKind = '' } = {}) {
+export function judgePlans(raw, { looseEnds = {}, people = {}, userName = '', lastKind = '', kinds = Object.keys(PLAN_KINDS), settings = resolvePlanningConfig() } = {}) {
     const sources = new Map([...(looseEnds.records || []), ...(looseEnds.messages || [])].map(s => [s.id, s]));
     const storyText = [...sources.values()].map(s => `${s.who} ${s.text}`).join('\n');
     const kindsSeen = new Set();
     const player = words(userName).join(' ');
+    const maxNew = maxNewcomers(settings);
 
-    return (Array.isArray(raw) ? raw : []).filter(p => p && typeof p === 'object').slice(0, 3).map((p, i) => {
+    return (Array.isArray(raw) ? raw : []).filter(p => p && typeof p === 'object').slice(0, PLANS_PER_DRAFT).map((p, i) => {
         const kind = String(p.kind || '').toLowerCase().trim();
         const source = sources.get(String(p.source || '').replace(/[[\]\s]/g, '').toUpperCase());
         const factFrom = sources.get(String(p.factFrom || '').replace(/[[\]\s]/g, '').toUpperCase());
@@ -247,14 +327,15 @@ export function judgePlans(raw, { looseEnds = {}, people = {}, userName = '', la
             if (name && player && words(name).join(' ') === player) continue;
             const known = name ? whoIs(people, name) : null;
             const status = known ? 'known' : (name && containsPhrase(storyText, name) ? 'mentioned' : 'new');
-            // A name the planner made up says nothing yet: a new person is a role until they enter the story.
-            cast.push({ name: known ? people[known].name : status === 'mentioned' ? name : '', role: role || name, status });
+            const keepName = status === 'mentioned' || settings.newcomers === 'named';
+            cast.push({ name: known ? people[known].name : keepName ? name : '', role: role || name, status });
         }
 
         const plan = {
             id: `p${i + 1}`,
             kind,
             source: source ? { id: source.id, type: source.type, who: source.who, quote: clip(p.quote, 200) } : { id: clip(p.source, 12), type: '', who: '', quote: clip(p.quote, 200) },
+            want: clip(p.want, 400),
             purpose: clip(p.purpose, 400),
             fact: clip(p.fact, 400),
             factFrom: factFrom?.id || '',
@@ -272,10 +353,12 @@ export function judgePlans(raw, { looseEnds = {}, people = {}, userName = '', la
         if (!plan.purpose || !plan.fact || !plan.hints.length) reject('Incomplete');
         if (!source) reject('Cites a source that does not exist');
         else if (!quoteMatches(p.quote, source.text)) reject('The quote is not in the source it cites');
-        if (kind === lastKind && lastKind) reject('Same kind as the last pick');
-        if (kindsSeen.has(kind)) reject('Same kind as another plan in this draft');
+        if (settings.kinds[kind] === 'never') reject('A kind you turned off');
+        if (kind === lastKind && !kinds.includes(kind)) reject('Same kind as the last pick');
+        if (kindsSeen.has(kind) && kinds.length >= PLANS_PER_DRAFT) reject('Same kind as another plan in this draft');
         if (plan.routes.length < MIN_ROUTES) reject('Only one way in');
-        if (cast.filter(c => c.status === 'new').length > 1) reject('Needs more than one new person');
+        const newcomers = cast.filter(c => c.status === 'new').length;
+        if (newcomers > maxNew) reject(maxNew ? 'Needs too many new people' : 'Needs someone who is not in the story yet');
         kindsSeen.add(kind);
         return plan;
     });
@@ -284,7 +367,13 @@ export function judgePlans(raw, { looseEnds = {}, people = {}, userName = '', la
 // ── Checking and picking ───────────────────────────────────────────────────
 
 /** One request: two rule checks per plan, plus which plan fits best. */
-export function buildPlanCheckRequest(plans, { userName = 'the player', recentText = '' } = {}) {
+const FIT_TASTE = {
+    quiet: 'Prefer the smaller, more personal one.',
+    balanced: 'Prefer the one that belongs to this story most. Being dramatic counts neither for nor against it.',
+    bold: 'Among the ones that belong to this story, prefer the boldest.',
+};
+
+export function buildPlanCheckRequest(plans, { userName = 'the player', recentText = '', boldness = DEFAULT_PLANNING_CONFIG.boldness } = {}) {
     const u = userName || 'the player';
     const open = plans.filter(p => !p.rejected);
     const questions = {};
@@ -301,7 +390,7 @@ export function buildPlanCheckRequest(plans, { userName = 'the player', recentTe
     if (open.length > 1) {
         questions.fit = {
             type: 'choice',
-            instructions: 'Which plan grows most naturally out of this particular story and would be the most interesting to play? Prefer the specific one over the dramatic one.',
+            instructions: `Which plan grows most naturally out of this particular story and would be the most interesting to play? ${FIT_TASTE[boldness]}`,
             criteria: Object.fromEntries(open.map(p => [p.id, p.purpose])),
         };
     }
@@ -309,7 +398,7 @@ export function buildPlanCheckRequest(plans, { userName = 'the player', recentTe
         state: {
             playerCharacter: u,
             recentStory: String(recentText || '').slice(-2400),
-            plans: Object.fromEntries(open.map(p => [p.id, { purpose: p.purpose, fact: p.fact, hints: p.hints, routes: p.routes, firstMove: p.firstMove }])),
+            plans: Object.fromEntries(open.map(p => [p.id, { want: p.want, purpose: p.purpose, fact: p.fact, hints: p.hints, routes: p.routes, firstMove: p.firstMove }])),
         },
         questions,
     };

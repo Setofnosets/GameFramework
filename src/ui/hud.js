@@ -951,7 +951,10 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
 
         if (moduleId === 'planning') {
             container.innerHTML = '';
-            container.append(renderPlansPanel(state, runtime.plans));
+            container.append(renderPlansPanel(state, runtime.plans, {
+                config: cfg,
+                saveSettings: (patch) => updateScopedConfig('trackers', runtime.getCharKey(), t => { t.planning = { ...(t.planning || {}), ...patch }; }),
+            }));
             return container;
         }
 

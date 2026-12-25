@@ -67,12 +67,15 @@ import {
     buildPlanCheckRequest,
     buildPlanDraftMessages,
     collectLooseEnds,
+    drawPlanKinds,
     hasEnoughLooseEnds,
     isPlanJob,
     judgePlans,
     lastPickedKind,
+    PLAN_KINDS,
     planningModule,
     readPlanDraft,
+    resolvePlanningConfig,
     quoteMatches,
     ratingTally,
 } from '../src/modules/planning.js';
@@ -112,6 +115,7 @@ const plan = (over = {}) => ({
     mood: 'quiet, sad',
     ...over,
 });
+const tuned = (planning) => resolvePlanningConfig({ planning });
 const judge = (plans, opts = {}) => judgePlans(plans, { looseEnds: ENDS, people: PEOPLE, userName: 'Alex', ...opts });
 
 describe('loose ends', () => {
@@ -153,14 +157,14 @@ describe('judging drafts', () => {
         ['one way in', { routes: ['Alex looks into the money.'] }, 'one way in'],
         ['an unknown kind', { kind: 'betrayal' }, 'Unknown kind'],
         ['no hints', { hints: [] }, 'Incomplete'],
-        ['two new people', { cast: [{ role: 'a buyer' }, { role: 'a rival' }] }, 'new person'],
+        ['three new people', { cast: [{ role: 'a buyer' }, { role: 'a rival' }, { name: 'The Pale Tide', role: 'a cult' }] }, 'too many new people'],
     ])('rejects %s', (_label, over, reason) => {
         expect(judge([plan(over)])[0].rejected).toContain(reason);
     });
 
     it('rejects a repeated kind, inside a draft and against the last pick', () => {
         expect(judge([plan(), plan()]).map(p => p.rejected)).toEqual(['', expect.stringContaining('Same kind')]);
-        expect(judge([plan()], { lastKind: 'relationship' })[0].rejected).toContain('last pick');
+        expect(judge([plan()], { lastKind: 'relationship', kinds: ['threat', 'mystery', 'comfort'] })[0].rejected).toContain('last pick');
     });
 
     it('sorts the cast into known, mentioned and new, and never casts the player', () => {
@@ -168,8 +172,10 @@ describe('judging drafts', () => {
         expect(p.cast).toEqual([
             { name: 'Tomas', role: 'fixer', status: 'known' },
             { name: 'Old Mirel', role: 'witness', status: 'mentioned' },
-            { name: '', role: 'the buyer', status: 'new' },
+            { name: 'Viktor Crane', role: 'the buyer', status: 'new' },
         ]);
+        const unnamed = judge([plan({ cast: [{ name: 'Viktor Crane', role: 'the buyer' }] })], { settings: tuned({ newcomers: 'role' }) });
+        expect(unnamed[0].cast).toEqual([{ name: '', role: 'the buyer', status: 'new' }]);
     });
 
     it('survives junk from the model', () => {
@@ -183,6 +189,56 @@ describe('judging drafts', () => {
         expect(quoteMatches('Tomas nods, the raid at a pier', MESSAGES[1].text)).toBe(true);
         expect(quoteMatches('北の桟橋の襲撃', '彼は北の桟橋の襲撃を知っていた。')).toBe(true);
         expect(quoteMatches('', 'text')).toBe(false);
+    });
+});
+
+describe('tuning', () => {
+    const drawMany = (planning, lastKind = '') => Array.from({ length: 60 }, () => drawPlanKinds(tuned(planning), lastKind));
+    const system = (planning, kinds) => buildPlanDraftMessages({ looseEnds: ENDS, userName: 'Alex', settings: tuned(planning), kinds })[0].content;
+
+    it('falls back to the defaults on missing or broken settings', () => {
+        expect(resolvePlanningConfig({})).toMatchObject({ boldness: 'balanced', newcomers: 'named', wishes: '' });
+        expect(tuned({ boldness: 'x', newcomers: 5, kinds: { threat: 'sometimes', romance: 'often' } })).toMatchObject({ boldness: 'balanced', newcomers: 'named', kinds: { threat: 'normal', romance: 'often' } });
+        expect(createDefaultConfig('lite_rp').planning.boldness).toBe('balanced');
+    });
+
+    it('draws varied kinds, never one that is off and rarely without one set to often', () => {
+        const draws = drawMany({ kinds: { threat: 'never', romance: 'often' } }, 'mystery');
+        expect(draws.every(d => d.length === 5 && new Set(d).size === 5)).toBe(true);
+        expect(draws.flat()).not.toContain('threat');
+        expect(draws.flat()).not.toContain('mystery');
+        expect(new Set(draws.flat()).size).toBe(7);
+        expect(draws.filter(d => d.includes('romance')).length).toBeGreaterThan(45);
+    });
+
+    it('still works with only a few kinds on, and offers none when all are off', () => {
+        const only = (...on) => ({ kinds: Object.fromEntries(Object.keys(PLAN_KINDS).map(k => [k, on.includes(k) ? 'normal' : 'never'])) });
+        expect(drawPlanKinds(tuned(only('romance', 'secret')), 'romance')).toEqual(['romance', 'secret']);
+        expect(drawPlanKinds(tuned(only()))).toEqual([]);
+        const twice = judge([plan({ kind: 'secret' }), plan({ kind: 'secret' }), plan({ kind: 'threat' })], { kinds: ['romance', 'secret'], settings: tuned(only('romance', 'secret')) });
+        expect(twice.map(p => p.rejected)).toEqual(['', '', 'A kind you turned off']);
+        expect(system(only('romance', 'secret'), ['romance', 'secret'])).not.toContain('different kind');
+    });
+
+    it('asks for bolder or quieter plans, and for the kinds and wishes the player named', () => {
+        expect(system({ boldness: 'bold' })).toContain('All 3 plans are bold');
+        expect(system({ boldness: 'balanced' })).toContain('At least 1 of the 3 plans is bold');
+        expect(system({ boldness: 'quiet' })).toContain('low-key');
+        expect(system({ boldness: 'quiet' })).not.toContain('cult has been');
+        expect(system({ kinds: { romance: 'often' } }, ['romance', 'threat', 'comfort'])).toContain('wants to see more of: romance');
+        expect(system({ kinds: { romance: 'often' } }, ['mystery', 'threat', 'comfort'])).not.toContain('wants to see more');
+        const [, user] = buildPlanDraftMessages({ looseEnds: ENDS, settings: tuned({ wishes: ' a rival for Tomas ' }) });
+        expect(user.content).toMatch(/WOULD LIKE TO SEE.*\na rival for Tomas$/);
+    });
+
+    it('limits new people by the settings', () => {
+        const two = [plan({ cast: [{ name: 'Viktor Crane', role: 'the buyer' }, { name: 'The Pale Tide', role: 'a cult' }] })];
+        expect(judge(two)[0].rejected).toBe('');
+        expect(judge(two, { settings: tuned({ boldness: 'quiet' }) })[0].rejected).toContain('too many new people');
+        expect(judge([plan()], { settings: tuned({ newcomers: 'none' }) })[0].rejected).toContain('not in the story yet');
+        expect(system({ newcomers: 'none' })).toContain('only people who are already in the story');
+        expect(system({ newcomers: 'role' })).toContain('with an empty name');
+        expect(system({ newcomers: 'named' })).toContain('a name that fits this world');
     });
 });
 
@@ -219,7 +275,7 @@ describe('module state', () => {
     });
 
     it('leaves the last picked kind out of the next draft request', () => {
-        const [sys] = buildPlanDraftMessages({ looseEnds: ENDS, userName: 'Alex', lastKind: 'threat' });
+        const [sys] = buildPlanDraftMessages({ looseEnds: ENDS, userName: 'Alex', kinds: ['mystery', 'comfort', 'secret'] });
         expect(sys.content).not.toContain('threat');
         expect(sys.content).toContain('comfort');
     });
@@ -376,6 +432,19 @@ describe('planner', () => {
         }
         warn.mockRestore();
         expect(drafts()).toHaveLength(1);
+    });
+
+    it('follows the settings, and says so when every kind is off', async () => {
+        const planning = getSettingsRoot().globalConfig.planning;
+        planning.kinds = Object.fromEntries(Object.keys(PLAN_KINDS).map(k => [k, 'never']));
+        expect((await rt.plans.draft()).error).toContain('set to Never');
+        expect(stMocks.sendLlmRequest).not.toHaveBeenCalled();
+        Object.assign(planning, { kinds: { threat: 'never' }, boldness: 'bold', wishes: 'a storm' });
+        expect(await rt.plans.draft()).toMatchObject({ ok: true, plans: 3 });
+        const sent = stMocks.sendLlmRequest.mock.calls[0][0].messages.map(m => m.content).join('\n');
+        expect(sent).toContain('All 3 plans are bold');
+        expect(sent).toContain('a storm');
+        expect(drafts()[0].plans[1].rejected).toBe('A kind you turned off');
     });
 
     it('leaves room for thinking, and uses the usual limit when the model refuses that much', async () => {

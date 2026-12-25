@@ -2,9 +2,9 @@
 
 Status: draft spec, 2026-12-25. Decided: plans may make the first move (section 5). All numbers are starting guesses, collected in section 11.
 
-Build order: **(1) planner only → (2) one active plan → (3) first moves → (4) waiting plans, new characters, Library casting.**
+Build order: **(1) planner only → (2) one active plan → (3) first moves → (4) waiting plans, Library casting.**
 
-Progress: step 1 built, waiting for your verdict on real drafts. Drafting is manual for now (HUD, Plans tab, **Draft plans**). The automatic trigger in section 8 comes with step 2, when there is an active slot to fill.
+Progress: step 1 built. First verdict: 9 of 11 rated plans were worth playing, but they were too tame. The planner is now bolder, names new characters and has settings (section 11); drafts made with those still need rating. Drafting is manual for now (HUD, Plans tab, **Draft plans**). The automatic trigger in section 8 comes with step 2, when there is an active slot to fill.
 
 Builds on: the Defeat State pattern (`src/modules/defeat.js`, `src/host/defeat-director.js`), Author's Notebook, World State threads and seeds, NPC Bank, the Decisions passes before and after each reply.
 
@@ -22,14 +22,15 @@ Builds on: the Defeat State pattern (`src/modules/defeat.js`, `src/host/defeat-d
 
 | Field | Example | Can it change? |
 |---|---|---|
+| Want | Tomas wants out of the city, and sells the crew's plans to pay for it | Never |
 | Purpose | The player learns their fixer Tomas is selling them out, and must decide what to do about him | Never. A new purpose is a new plan |
 | Source | `M41`: Tomas knew about the raid too early | Never |
 | Fact | Tomas sells their plans to a buyer | Never |
-| Cast | Tomas; an open role, "a polite buyer who pays too well" | Until that character appears |
+| Cast | Tomas; someone new, "Corvin Hale, a polite buyer who pays too well" | Until that character appears |
 | Hints | Tomas avoids saying where he was last night | Until shown |
 | Routes (at least two) | The player looks into the money, or meets the buyer | Yes |
 | First move | The buyer turns up and asks for Tomas | Until used |
-| Kind | threat, opportunity, relationship, mystery, comfort or consequence | Never |
+| Kind | threat, opportunity, relationship, love, mystery, comfort, consequence, outside force or hidden group | Never |
 | Mood and size | Quiet and sad; medium | Mood only |
 
 A fact is either **borrowed** (it already exists as a Notebook truth, NPC secret or agenda) or **invented** by the planner. An invented fact becomes canon only when the plan opens. If the plan is dropped earlier, the fact is forgotten, the hints stay true, and a later plan may explain them differently.
@@ -123,17 +124,22 @@ Small questions added to passes that already exist, all yes/no except the second
 
 **Input:** a numbered list of loose ends built by code: threads, seeds, NPC agendas, secrets and hooks, unseen off-screen events, Notebook truths, faction goals, hints left by dropped plans, and recent player choices with their message number. Seeds are already collected by the Clerk but don't reach the narrator while the Notebook is on, so they are free material.
 
+**Kinds:** code draws five kinds the planner may choose from, weighted by the player's settings and without the last picked kind. Left to itself, the planner settled on mystery and relationship.
+
+**Boldness:** a loose end is the seed of a plan, not its limit. The planner may invent motives, feelings, people and groups behind it, as long as nothing that happened contradicts them.
+
 **Output:** three candidates of different kinds. Code rejects a candidate that:
 
 - cites a number that isn't on the list, or quotes words that aren't in that source,
 - repeats the kind of the last plan,
 - has fewer than two routes,
-- needs more than one new person, or
+- is of a kind the player turned off,
+- needs more new people than the settings allow, or
 - fails a yes/no check: it states what the player does, feels or how it ends, or its first move takes, hurts, traps or settles. A plan that could not be checked is rejected too.
 
 **Pick:** ask which one fits the story best, then draw by weight, like `drawOutcome` in Defeat State.
 
-**Cast order:** a known NPC, then someone mentioned but never met, then an archetype. An archetype becomes a person only on entering the story.
+**Cast order:** a known NPC, then someone mentioned but never met, then someone new. A new person or group has a name in the plan, but no NPC record until they are on the page.
 
 **No good candidate** means no plan. Try again after the next rest.
 
@@ -176,6 +182,17 @@ Only the exact item the plan cites is held back.
 
 Module off by default in every preset. Own connection profile, like the casting director.
 
+Set by the player in the Plans tab, saved with the Trackers & World settings:
+
+| Setting | Choices |
+|---|---|
+| How bold | Low-key, **mixed** (at least one bold plan of three), bold |
+| New characters | **Named**, unnamed, none. Up to two per plan, or one when low-key |
+| Each kind | Often, **normal**, never |
+| What you would like to see | Free text, sent to the planner as a direction |
+
+Still fixed numbers:
+
 | Setting | Small | Medium |
 |---|---|---|
 | Hints before the plan is Ready | 1 | 2 (up to 3) |
@@ -195,9 +212,9 @@ Module off by default in every preset. Own connection profile, like the casting 
 ## 12. Build steps
 
 1. **Planner only.** Loose-end list, drafts, rejection rules, the pick, and a hidden viewer. Nothing reaches the narrator. *Done when* you have read about 20 drafts from three long chats and would want to play at least half. If not, fix the planner before going on.
-2. **One active plan.** Small and medium, known NPCs only. Steps, guard, player openings, checks, holding facts back, spoiler masking, blind controls. *Done when* a full plan plays through, a swipe undoes a hint, and ignoring everything ends the plan quietly.
+2. **One active plan.** Small and medium, with known and new characters, since the bolder plans depend on new ones. Steps, guard, player openings, checks, holding facts back, spoiler masking, blind controls. *Done when* a full plan plays through, a swipe undoes a hint, and ignoring everything ends the plan quietly.
 3. **First moves.** Section 5. *Done when* none lands in the middle of something, and turning one away really ends it.
-4. **The rest.** Waiting plans, mentioned and archetype characters, casting from the Character Library with Fit into story.
+4. **The rest.** Waiting plans, casting from the Character Library with Fit into story.
 
 ## Left out for now
 
