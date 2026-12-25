@@ -16,7 +16,8 @@ import {
     applyImport,
     getEffectiveConfig,
     getSettingsRoot,
-    getTabScope,
+    getTabTarget,
+    hasOlderCardSettings,
     resetTabs,
     setTabScope,
     updateScopedConfig,
@@ -29,6 +30,18 @@ const GENRE = 'domestic fantasy companion-sim';
 const copy = (v) => JSON.parse(JSON.stringify(v));
 const genre = (key) => getEffectiveConfig(key).writingCraft.storyConfig.genre;
 const importCart = (where, key = A, payload = CART.payload) => importCartridgeSettings(payload, Object.keys(payload), key, where);
+
+/** A settings file from before scopes were per card, holding a config for one card. */
+function saveOlderCard(key, change, tabScopes = {}) {
+    const root = copy(getSettingsRoot());
+    delete root.charTabScopes;
+    delete root.cardsBeforeOwnScopes;
+    root.tabScopes = tabScopes;
+    root.charConfigs[key] = copy(root.globalConfig);
+    change(root.charConfigs[key]);
+    host.extension_settings.game_framework = root;
+    return getSettingsRoot();
+}
 
 beforeEach(() => { delete host.extension_settings.game_framework; });
 
@@ -49,8 +62,8 @@ describe('cartridge import for this character only', () => {
         expect(cfg.diceStrictness).toBe('off');
         expect(cfg.customTrackers.maxTemporary).toBe(3);
         expect(cfg.scripts.library.map(s => s.id)).toEqual([CART.payload.scripts.library[0].id]);
-        expect(getTabScope('writing', A)).toBe('character');
-        expect(getTabScope('writing', B)).toBe('global');
+        expect(getTabTarget('writing', A)).toBe('character');
+        expect(getTabTarget('writing', B)).toBe('global');
     });
 
     it('is not copied to a card whose tab is switched to This Character later', () => {
@@ -61,18 +74,16 @@ describe('cartridge import for this character only', () => {
     });
 
     it('does not bring back old settings saved for another card', () => {
-        const root = getSettingsRoot();
-        root.charConfigs[B] = copy(root.globalConfig);
-        root.charConfigs[B].writingCraft.storyConfig.genre = 'old';
+        saveOlderCard(B, c => { c.writingCraft.storyConfig.genre = 'old'; });
         importCart('character');
         expect(genre(B)).toBe('');
     });
 
     it('starts from the settings in use and keeps older values of this card aside', () => {
-        const root = getSettingsRoot();
-        root.charConfigs[A] = copy(root.globalConfig);
-        root.charConfigs[A].bonds = { ...root.charConfigs[A].bonds, marker: 'old' };
-        root.charConfigs[A].scripts.library = [{ id: 'old_script' }];
+        const root = saveOlderCard(A, c => {
+            c.bonds.marker = 'old';
+            c.scripts.library = [{ id: 'old_script' }];
+        });
         root.globalConfig.scripts.library = [{ id: 'in_use' }];
 
         importCart('character');
@@ -82,8 +93,8 @@ describe('cartridge import for this character only', () => {
         expect(root.replacedCharConfigs[A].scripts.scripts.library).toEqual([{ id: 'old_script' }]);
     });
 
-    it('stays with the card when another card switches the shared scope back to Global', () => {
-        setTabScope('writing', 'character', A);
+    it('stays with the card when another card goes back to Global', () => {
+        getSettingsRoot().tabScopes.writing = 'character';
         importCart('character');
         setTabScope('writing', 'global', B);
         expect(genre(A)).toBe(GENRE);
@@ -149,11 +160,68 @@ describe('tabs one card keeps for itself', () => {
         expect([genre(A), genre(B)]).toEqual(['', 'shared']);
     });
 
-    it('goes back to Global from the scope dropdown', () => {
-        applyImport('writing', A, 'character', t => { t.writingCraft.storyConfig.genre = 'noir'; });
+    it('switches scope for the open card only', () => {
+        saveOlderCard(B, c => { c.writingCraft.storyConfig.genre = 'old'; });
+        setTabScope('writing', 'character', A);
+        setGenre(A, 'noir');
+        expect([genre(A), genre(B)]).toEqual(['noir', '']);
+        expect(getSettingsRoot().tabScopes).toEqual({});
+    });
+
+    it('brings the card\'s settings back after a trip to Global, without asking', () => {
+        setTabScope('writing', 'character', A);
+        setGenre(A, 'noir');
         setTabScope('writing', 'global', A);
-        expect(getTabScope('writing', A)).toBe('global');
+        expect([genre(A), getTabTarget('writing', A)]).toEqual(['', 'global']);
+        expect(hasOlderCardSettings('writing', A)).toBe(false);
+        setTabScope('writing', 'character', A);
+        expect(genre(A)).toBe('noir');
+    });
+
+    it('starts a tab from Global as it is now, not from the copy made with another tab', () => {
+        setTabScope('trackers', 'character', A);
+        setGenre(A, 'current');
+        expect(hasOlderCardSettings('writing', A)).toBe(false);
+        setTabScope('writing', 'character', A);
+        expect(genre(A)).toBe('current');
+        expect(getSettingsRoot().replacedCharConfigs).toBeUndefined();
+    });
+
+    it('asks about older settings and can use either set', () => {
+        const older = c => { c.writingCraft.storyConfig.genre = 'old'; };
+        saveOlderCard(A, older);
+        expect(hasOlderCardSettings('writing', A)).toBe(true);
+        expect(hasOlderCardSettings('cyoa', A)).toBe(false);
+        setTabScope('writing', 'character', A, { useOlder: true });
+        expect(genre(A)).toBe('old');
+
+        delete host.extension_settings.game_framework;
+        saveOlderCard(A, older);
+        setTabScope('writing', 'character', A);
         expect(genre(A)).toBe('');
-        expect(getSettingsRoot().charConfigs[A].writingCraft.storyConfig.genre).toBe('noir');
+        expect(getSettingsRoot().replacedCharConfigs[A].writing.writingCraft.storyConfig.genre).toBe('old');
+    });
+
+    it('keeps older shared scopes working until a card sets its own', () => {
+        saveOlderCard(A, c => { c.writingCraft.storyConfig.genre = 'mine'; }, { writing: 'character' });
+        expect(genre(A)).toBe('mine');
+        setTabScope('writing', 'global', B);
+        expect(genre(A)).toBe('mine');
+        setTabScope('writing', 'global', A);
+        expect(genre(A)).toBe('');
+        setTabScope('writing', 'character', A);
+        expect(genre(A)).toBe('mine');
+    });
+
+    it('keeps the connection settings when only Decisions gets its own', () => {
+        getSettingsRoot().globalConfig.decisions.apiKey = 'mine';
+        setTabScope('decisions', 'character', A);
+        expect(getSettingsRoot().charConfigs[A].decisions).toEqual(getSettingsRoot().globalConfig.decisions);
+    });
+
+    it('does nothing without a card', () => {
+        setTabScope('writing', 'character', 'default');
+        expect(getTabTarget('writing', 'default')).toBe('global');
+        expect(getSettingsRoot().charTabScopes).toEqual({});
     });
 });

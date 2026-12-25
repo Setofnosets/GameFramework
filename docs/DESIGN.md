@@ -43,8 +43,9 @@
 
 Every capability is an independent module with explicit dependencies and per-tab `This Character` vs `Global` scope:
 
-- `tabScopes` is the shared switch from the Settings header and applies to every card. `charTabScopes[charKey]` lists tabs a single card keeps for itself.
-- The Export / Import Hub asks who imported settings are for. "This character only" (preselected when a card is open) uses `charTabScopes`, so Global and other cards stay as they are. Import code writes through `applyImport` in `src/host/storage.js`, not `updateScopedConfig`.
+- The scope dropdown in the Settings header sets a tab's scope for the open card only (`charTabScopes[charKey]`). `tabScopes` holds the older scopes that were shared by every card; they still apply to a card until it sets its own.
+- A card that gets its own settings for a tab starts from the ones in use. A card saved before scopes were per card may hold older settings for the tab, so Settings asks which to use.
+- The Export / Import Hub asks who imported settings are for. "This character only" (preselected when a card is open) works the same way, so Global and other cards stay as they are. Import code writes through `applyImport` in `src/host/storage.js`, not `updateScopedConfig`.
 
 1. **Lite RP / Slice of Life**: World State (Time, Location, Outfits, Cast) + Bonds + Unified NPC Registry + Present Cast Bar + Opt-in Writing/Story Config. *(Dice: Off; Budget: ~800 tokens)*
 2. **Narrative Adventure**: Lite RP + Author's Notebook + Quests & Deadlines + Factions + Inline CYOA + Lorebook Agent + World Progression. *(Dice: Dramatic Only; Budget: ~1,600 tokens)*

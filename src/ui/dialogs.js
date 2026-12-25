@@ -88,6 +88,11 @@ export function confirmDialog(message, { title = 'Please confirm', confirmLabel 
     });
 }
 
+/** Offers several answers. Resolves the picked button's `value`, or undefined on ✕ / Escape. */
+export function choiceDialog(message, { title, buttons }) {
+    return openDialog({ title, message, buttons });
+}
+
 /** Resolves the entered text (possibly empty) on OK, or null on cancel / ✕ / Escape — like window.prompt. */
 export function promptDialog(message, defaultValue = '', { title = 'GameFramework', confirmLabel = 'OK', cancelLabel = 'Cancel', placeholder = '' } = {}) {
     return openDialog({
