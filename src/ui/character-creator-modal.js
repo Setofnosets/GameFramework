@@ -27,9 +27,11 @@ import {
     validateCartridge,
     applyCartridgeSelective,
 } from '../core/config/cartridges.js';
+import { deepClone } from '../core/store/json-patch.js';
 import { importScriptJson } from '../core/scripting/script-schema.js';
 import { normalizeCustomRuleset } from '../core/rulesets/rulesets.js';
-import { updateScopedConfig } from '../host/storage.js';
+import { applyImport, updateScopedConfig } from '../host/storage.js';
+import { importCartridgeSettings, mergeScriptsIntoLibrary } from '../host/cartridge-import.js';
 import { gatherStoryContext } from '../host/story-context.js';
 import { aiSectionSpecForConfig, resolveSectionLayout } from '../core/entities/card-sections.js';
 import { characterTrackerSpec, trackerValueToText, trackerValueFromText } from '../modules/character-trackers.js';
@@ -612,6 +614,16 @@ export function openCartridgeModal(runtime = {}) {
         </label>`
     ).join('');
 
+    const openKey = runtime.getCharKey?.() || 'default';
+    const onlyLabel = openKey.startsWith('group::') ? 'This group only' : 'This character only';
+    const targetHtml = openKey === 'default'
+        ? '<div class="gf-muted-sm">No character is open, so imported settings are saved for all characters.</div>'
+        : `<div role="radiogroup" aria-label="Save imported settings for">
+                <div style="font-size:12px;opacity:0.85;">Save imported settings for:</div>
+                <label class="gf-toggle-row"><input type="radio" name="gf-cart-target" value="character" checked /> <span>${onlyLabel} (recommended)</span></label>
+                <label class="gf-toggle-row"><input type="radio" name="gf-cart-target" value="global" /> <span>All characters, except where a card has its own settings</span></label>
+            </div>`;
+
     body.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:10px;">
             <div class="gf-grid-2" style="gap:8px;">
@@ -622,6 +634,7 @@ export function openCartridgeModal(runtime = {}) {
                 <div style="font-size:12px;margin-bottom:4px;opacity:0.85;">Select Groups (for Export or Selective Import):</div>
                 <div style="display:flex;flex-wrap:wrap;gap:4px;">${groupCheckboxes}</div>
             </div>
+            ${targetHtml}
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="gf-btn gf-cart-export">Export Cartridge JSON</button>
                 <button type="button" class="gf-btn gf-cart-copy">Copy JSON</button>
@@ -699,16 +712,19 @@ export function openCartridgeModal(runtime = {}) {
         let parsed;
         try { parsed = JSON.parse(raw); } catch (err) { statusEl.textContent = `Invalid JSON: ${err.message}`; return; }
         const charKey = runtime.getCharKey?.() || 'default';
+        const where = charKey === 'default' ? 'global'
+            : (body.querySelector('input[name="gf-cart-target"]:checked')?.value || 'character');
+        const savedFor = where === 'global' ? 'Saved for all characters.' : `Saved for this ${charKey.startsWith('group::') ? 'group' : 'character'} only.`;
 
         // 1. Auto-detect standalone Script JSON (GameFramework or Combat-Multihog)
         if (!parsed.payload && (parsed.code || parsed.eventPacks || parsed.lang || parsed.toolActions || parsed.format === 'GameFramework.Script')) {
             const res = importScriptJson(parsed);
             if (!res.ok) { statusEl.textContent = res.error; return; }
-            updateScopedConfig('scripts', charKey, t => {
-                t.scripts = { ...(t.scripts || {}), library: [...(t.scripts?.library || []).filter(x => x.id !== res.script.id), res.script] };
+            applyImport('scripts', charKey, where, t => {
+                t.scripts = { ...(t.scripts || {}), library: mergeScriptsIntoLibrary(t.scripts?.library, [parsed]) };
             });
             runtime.refreshAllUi?.();
-            statusEl.textContent = `Imported script "${res.script.name}" (adapted from ${res.adaptedFrom}).`;
+            statusEl.textContent = `Imported script "${res.script.name}" (adapted from ${res.adaptedFrom}). ${savedFor}`;
             return;
         }
 
@@ -719,12 +735,12 @@ export function openCartridgeModal(runtime = {}) {
                 statusEl.textContent = 'Import cancelled.';
                 return;
             }
-            updateScopedConfig('rpgCombat', charKey, t => {
-                t.rpg = { ...(t.rpg || {}), rulesetId: schema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [schema.id]: schema } };
+            applyImport('rpgCombat', charKey, where, t => {
+                t.rpg = { ...(t.rpg || {}), rulesetId: schema.id, customSchemas: { ...(t.rpg?.customSchemas || {}), [schema.id]: deepClone(schema) } };
             });
             runtime.store?.recordUserEdit?.('rpgSheet', { delta: { applySchema: schema }, summary: `Imported ruleset ${schema.name}` });
             runtime.refreshAllUi?.();
-            statusEl.textContent = `Imported RPG System "${schema.name}".`;
+            statusEl.textContent = `Imported RPG System "${schema.name}". ${savedFor}`;
             return;
         }
 
@@ -740,53 +756,21 @@ export function openCartridgeModal(runtime = {}) {
             statusEl.textContent = `Import failed: ${applied.error}`;
             return;
         }
-        for (const g of applied.appliedGroups) {
-            const slice = check.cartridge.payload[g];
-            if (!slice) continue;
-            if (g === 'trackers' || g === 'writing') {
-                updateScopedConfig(g, charKey, t => { Object.assign(t, slice); });
-            } else if (g === 'blueprints' && slice && typeof slice === 'object') {
-                const { tokenBudget, diceStrictness, ...bpRest } = slice;
-                if (Object.keys(bpRest).length) updateScopedConfig('blueprints', charKey, t => { Object.assign(t, bpRest); });
-                if (tokenBudget !== undefined) updateScopedConfig('xray', charKey, t => { t.tokenBudget = tokenBudget; });
-                if (diceStrictness !== undefined) updateScopedConfig('rpgCombat', charKey, t => { t.diceStrictness = diceStrictness; });
-            } else if (g === 'rpgCombat' && slice && typeof slice === 'object') {
-                const { lorebook, worldProgression, ...rpgRest } = slice;
-                if (Object.keys(rpgRest).length) updateScopedConfig('rpgCombat', charKey, t => { Object.assign(t, rpgRest); });
-                if (lorebook !== undefined) updateScopedConfig('lorebook', charKey, t => { t.lorebook = { ...(t.lorebook || {}), ...lorebook }; });
-                if (worldProgression !== undefined) updateScopedConfig('trackers', charKey, t => { t.worldProgression = { ...(t.worldProgression || {}), ...worldProgression }; });
-            } else if (g === 'scripts') {
-                updateScopedConfig('scripts', charKey, t => {
-                    const incomingLib = Array.isArray(slice.library) ? slice.library : (Array.isArray(slice) ? slice : []);
-                    const existing = t.scripts?.library || [];
-                    const merged = [...existing];
-                    for (const sc of incomingLib) {
-                        const norm = importScriptJson(sc);
-                        if (!norm.ok) continue;
-                        const idx = merged.findIndex(x => x.id === norm.script.id);
-                        if (idx >= 0) merged[idx] = norm.script; else merged.push(norm.script);
-                    }
-                    t.scripts = { ...(t.scripts || {}), ...(Array.isArray(slice) ? {} : slice), library: merged };
-                });
-            } else if (g === 'decisions' && slice && typeof slice === 'object' && !Array.isArray(slice)) {
-                updateScopedConfig('decisions', charKey, t => {
-                    const prev = t.decisions && typeof t.decisions === 'object' ? t.decisions : {};
-                    const next = { ...prev };
-                    if (slice.enabled !== undefined) next.enabled = slice.enabled;
-                    if (slice.tasks && typeof slice.tasks === 'object') {
-                        next.tasks = { ...(prev.tasks || {}), ...slice.tasks };
-                    }
-                    if (Array.isArray(slice.customList)) next.customList = slice.customList;
-                    t.decisions = next;
-                });
-            } else if (g === 'classCodex') {
-                runtime.store?.recordUserEdit?.('classSystem', { delta: { hydrateCards: slice }, summary: 'Imported Class Codex from cartridge' });
-            } else if (g === 'skillRegistry') {
-                runtime.store?.recordUserEdit?.('skills', { delta: { importJson: slice, force: true }, summary: 'Imported Skill Registry from cartridge' });
-            }
+        const { payload } = check.cartridge;
+        const chatGroups = applied.appliedGroups.filter(g => g === 'classCodex' || g === 'skillRegistry');
+        const notes = [
+            ...(applied.appliedGroups.length > chatGroups.length ? [savedFor] : []),
+            ...(chatGroups.length ? [`Saved in this chat: ${chatGroups.join(', ')}.`] : []),
+        ];
+        importCartridgeSettings(payload, applied.appliedGroups, charKey, where);
+        if (applied.appliedGroups.includes('classCodex') && payload.classCodex) {
+            runtime.store?.recordUserEdit?.('classSystem', { delta: { hydrateCards: payload.classCodex }, summary: 'Imported Class Codex from cartridge' });
+        }
+        if (applied.appliedGroups.includes('skillRegistry') && payload.skillRegistry) {
+            runtime.store?.recordUserEdit?.('skills', { delta: { importJson: payload.skillRegistry, force: true }, summary: 'Imported Skill Registry from cartridge' });
         }
         runtime.refreshAllUi?.();
-        statusEl.textContent = `Imported ${applied.appliedGroups.length} group(s): ${applied.appliedGroups.join(', ')}`;
+        statusEl.textContent = `Imported ${applied.appliedGroups.length} group(s): ${applied.appliedGroups.join(', ')}. ${notes.join(' ')}`;
     });
 
     return { close };

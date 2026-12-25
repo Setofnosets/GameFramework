@@ -43,7 +43,7 @@ import { resolveDefeatConfig } from '../modules/defeat.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 import {
     updateScopedConfig,
-    getTabScope,
+    hasOlderCardSettings,
     getTabTarget,
     setTabScope,
     clearAllUiGeometry,
@@ -52,7 +52,7 @@ import { THEMES } from './themes.js';
 import { attachScrollFade, revealInStrip } from './scroll-fade.js';
 import { openTabResetDialog } from './tab-reset-dialog.js';
 import { cardSectionsSettingsHtml, bindCardSectionsSettings, mutateCardSectionsConfig } from './card-sections-settings.js';
-import { alertDialog, confirmDialog } from './dialogs.js';
+import { alertDialog, choiceDialog, confirmDialog } from './dialogs.js';
 
 const TABS = [
     { id: 'blueprints', label: 'Blueprints & Modules', short: 'Blueprints', group: 'Setup' },
@@ -225,7 +225,12 @@ export function createSettingsModalController(runtime) {
         const powerEl = backdropEl.querySelector('#gf-master-power');
         if (powerEl) powerEl.checked = Boolean(cfg.enabled);
         const scopeEl = backdropEl.querySelector('#gf-tab-scope');
-        if (scopeEl) scopeEl.value = getTabScope(activeTab);
+        if (scopeEl) {
+            const noCard = runtime.getCharKey() === 'default';
+            scopeEl.value = getTabTarget(activeTab, runtime.getCharKey());
+            scopeEl.disabled = noCard;
+            scopeEl.title = noCard ? 'Open a character to give it its own settings' : "Where the open card gets this tab's settings from. Other cards are not affected.";
+        }
         const label = TABS.find(t => t.id === activeTab)?.label || '';
         const resetEl = backdropEl.querySelector('#gf-tab-reset');
         if (resetEl) resetEl.title = `Restore the "${label}" settings to their defaults`;
@@ -1880,8 +1885,23 @@ export function createSettingsModalController(runtime) {
             mutate('blueprints', t => { t.enabled = e.target.checked; });
         });
 
-        backdropEl.querySelector('#gf-tab-scope').addEventListener('change', (e) => {
-            setTabScope(activeTab, e.target.value, runtime.getCharKey());
+        backdropEl.querySelector('#gf-tab-scope').addEventListener('change', async (e) => {
+            const tabId = activeTab;
+            const charKey = runtime.getCharKey();
+            const scope = e.target.value;
+            let pick = 'current';
+            if (scope === 'character' && hasOlderCardSettings(tabId, charKey)) {
+                const label = TABS.find(t => t.id === tabId)?.label || tabId;
+                pick = await choiceDialog(`This card still has older settings of its own for "${label}". Start from the settings you see now, or go back to the older ones?`, {
+                    title: 'Which settings should this card use?',
+                    buttons: [
+                        { label: 'Use older ones', value: 'older' },
+                        { label: 'Start from current', value: 'current', primary: true, className: 'gf-btn-primary' },
+                    ],
+                });
+                if (!pick) { refreshHeader(); return; }
+            }
+            setTabScope(tabId, scope, charKey, { useOlder: pick === 'older' });
             runtime.refreshAllUi();
             renderTabBody();
         });
