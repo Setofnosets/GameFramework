@@ -1018,7 +1018,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         if (type !== 'impersonate') {
             beginTurnHandoff(liveChat, type);
             defeat.checkParty(type);
-            await defeat.settled();
+            await defeat.settled(config.workers?.sendGuardTimeoutMs ?? 30000);
             syncNativeTools(runtimeApi);
         }
         const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');

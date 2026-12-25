@@ -88,11 +88,22 @@ const OUTCOME_SETS = {
     ],
 };
 
+/**
+ * Lets the scene decide. Always on offer next to a list the player did not write, because a
+ * built-in or older list may hold nothing that fits this loss.
+ */
+export const SCENE_OUTCOME = {
+    id: 'scene',
+    label: 'What this scene puts at stake',
+    description: 'The character loses what was at risk in this scene, such as their freedom, their ground or something they rely on, and the winner decides what happens next.',
+};
+
 /** Built-in outcomes for a tone, used when the AI draft is unavailable. */
 export function fallbackOutcomes(toneText = '') {
     const t = String(toneText).toLowerCase();
-    const set = /grim|bleak|brutal|horror|harsh|merciless|nihilis|gritty/.test(t) ? 'grim'
-        : /cozy|cosy|slice of life|wholesome|comedy|light-?hearted|forgiving|romance|relaxed/.test(t) ? 'gentle'
+    // \b: "unforgiving" is not forgiving, and a "necromancer" is no romance.
+    const set = /\b(?:grim|bleak|brutal|horror|harsh|merciless|nihilis|gritty)/.test(t) ? 'grim'
+        : /\b(?:cozy|cosy|slice of life|wholesome|comedy|light-?hearted|forgiving|romance|relaxed)/.test(t) ? 'gentle'
             : 'standard';
     return normalizeOutcomes(OUTCOME_SETS[set].map(([label, description, final]) => ({ label, description, final })));
 }
@@ -297,7 +308,11 @@ export function defeatClerkPart(config, state) {
 
 // ── Drafting and picking outcomes ──────────────────────────────────────────
 
-export function buildOutcomeDraftMessages({ storyContext = '', lore = '' } = {}) {
+/** True while there is no list for this chat, or only a built-in one because the draft failed. */
+export const needsOutcomeDraft = (state) => !state?.menu || state.menu.source === 'tone';
+
+/** `loss`: how the character just lost, when a defeat is waiting for its consequence. */
+export function buildOutcomeDraftMessages({ storyContext = '', lore = '', loss = '' } = {}) {
     return [
         {
             role: 'system',
@@ -305,30 +320,38 @@ export function buildOutcomeDraftMessages({ storyContext = '', lore = '' } = {})
                 'You design what losing can cost the player character in one specific story. Output ONLY JSON:',
                 '{ "outcomes": [{ "label": "1-3 words", "description": "one sentence: what happens and why it matters later", "final": false }] }',
                 'Rules:',
+                '- First work out from the main card, the scenario and the recent story what this story is about, who holds power over the player character, what they want, and how this world treats someone who loses. Build every outcome on that. No stock ideas that would fit any story.',
+                ...(loss ? ['- The player character has just lost. At least 4 outcomes must follow directly from this loss and from what the winner wants; the others may suit later losses in the same story.'] : []),
                 '- 6 outcomes, clearly different from each other, each a concrete lasting change that opens a new situation.',
                 '- Match the tone, genre and difficulty of the story. A cozy story costs pride, money or trust; a grim one may cost freedom, a limb or a life.',
                 '- "final": true only for an outcome that ends the character\'s story, such as death. Include one only if the story\'s tone clearly supports it.',
-                '- Use the setting\'s own people, places and laws where they fit, but keep each outcome usable against different opponents.',
+                `- Use the setting's own people, places and laws where they fit.${loss ? '' : ' Keep each outcome usable against different opponents.'}`,
                 '- No sexual violence.',
             ].join('\n'),
         },
-        { role: 'user', content: [storyContext, lore ? `Setting notes:\n${lore}` : ''].filter(Boolean).join('\n\n') || 'No details yet. Use a neutral adventure tone.' },
+        { role: 'user', content: [storyContext, lore ? `Setting notes:\n${lore}` : '', loss ? `The loss: ${loss}` : ''].filter(Boolean).join('\n\n') || 'No details yet. Use a neutral adventure tone.' },
     ];
 }
 
-/** Choices for the picker: enabled outcomes, without the last one used when there is enough variety. */
+/**
+ * Choices for the picker: enabled outcomes, without the last one used when there is enough variety.
+ * A list the player edited is final; any other list also lets the scene decide.
+ */
 export function pickableOutcomes(state) {
     const all = enabledOutcomes(state);
     const last = state?.recent?.at(-1);
     const fresh = all.filter(o => o.id !== last);
-    return fresh.length >= 2 ? fresh : all;
+    const options = fresh.length >= 2 ? fresh : all;
+    return options.length && state.menu.source !== 'user' ? [...options, SCENE_OUTCOME] : options;
 }
 
 export function buildOutcomePickQuestion(outcomes) {
     return {
         type: 'choice',
         instructions: 'The player character has just lost. Which consequence follows most naturally from this scene, given who won and what they want? Do not prefer the mildest one.',
-        criteria: Object.fromEntries(outcomes.map(o => [o.id, `${o.label}: ${o.description}`])),
+        criteria: Object.fromEntries(outcomes.map(o => [o.id, o === SCENE_OUTCOME
+            ? `None of the others fits this scene. ${o.description}`
+            : `${o.label}: ${o.description}`])),
     };
 }
 
@@ -348,8 +371,8 @@ export function drawOutcome(outcomes, answer, rng = Math.random) {
     return outcomes.findLast((_, i) => weights[i] > 0);
 }
 
-/** Tool-parameter hint so stakes stay inside what this story allows. */
+/** Tool-parameter hint so stakes stay inside what this story allows. A built-in list says nothing about that. */
 export function stakesHint(state) {
-    const labels = enabledOutcomes(state).map(o => o.label);
+    const labels = needsOutcomeDraft(state) ? [] : enabledOutcomes(state).map(o => o.label);
     return labels.length ? ` Keep it in line with what this story allows: ${labels.join(', ')}.` : ' Match the tone of the story.';
 }

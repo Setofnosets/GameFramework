@@ -43,6 +43,10 @@
 
 Every capability is an independent module with explicit dependencies and per-tab `This Character` vs `Global` scope:
 
+- The scope dropdown in the Settings header sets a tab's scope for the open card only (`charTabScopes[charKey]`). `tabScopes` holds the older scopes that were shared by every card; they still apply to a card until it sets its own.
+- A card that gets its own settings for a tab starts from the ones in use. A card saved before scopes were per card may hold older settings for the tab, so Settings asks which to use.
+- The Export / Import Hub saves imported settings to the open card or group, which gets its own settings for those tabs; Global and other cards stay as they are. With no card open, imports go to Global. Import code writes through `applyImport` in `src/host/storage.js`, not `updateScopedConfig`.
+
 1. **Lite RP / Slice of Life**: World State (Time, Location, Outfits, Cast) + Bonds + Unified NPC Registry + Present Cast Bar + Opt-in Writing/Story Config. *(Dice: Off; Budget: ~800 tokens)*
 2. **Narrative Adventure**: Lite RP + Author's Notebook + Quests & Deadlines + Factions + Inline CYOA + Lorebook Agent + World Progression. *(Dice: Dramatic Only; Budget: ~1,600 tokens)*
 3. **Full Tabletop RPG**: Everything in Narrative Adventure + RPG Sheet/Party/Benched + Inventory/Economy/Shop + Full Classes & Ruleset Pack + Skill/Passive Registry + Tactical/Traditional (and optional Lewd) Combat. *(Dice: Full Tabletop Hybrid; Budget: ~2,600 tokens)*
@@ -119,4 +123,4 @@ GameFramework/
 5. **Defeat State (`modules.defeat`)**:
    - Holds a loss across replies: *decided* (the consequence must reach the page) → *aftermath* (the story lives with it) → released once earned, at the reply limit, or by the player. A final outcome such as death holds the story as *ended*.
    - Starts on party down (once per time), a lost or surrendered board fight, or a defeat shown in a reply (Decision model, or the Clerk when Decisions is off). A defeat caused by a reply hangs on that swipe; one from a finished board fight survives swipes.
-   - Allowed outcomes are drafted per chat from the story's tone and setting and edited in the HUD's Defeat tab. Dice and combat tools must name the cost of losing first (`defeat.requireStakes`).
+   - Allowed outcomes are drafted per chat from the card, the setting and the loss at hand, and edited in the HUD's Defeat tab. When the draft fails, a built-in list stands in until the next defeat. Unless the player edited the list, the scene itself is always one of the choices, and it decides when no answer comes in time. Dice and combat tools must name the cost of losing first (`defeat.requireStakes`).

@@ -1,10 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const stMocks = vi.hoisted(() => ({
     sendDecisionsRequest: vi.fn(),
     sendLlmRequest: vi.fn(),
     executeSlashCommandsWithOptions: vi.fn(async () => ({ pipe: '/img/scene.png' })),
     meta: {},
+    card: {},
     chat: [],
     tools: new Map(),
     chatId: 'settings-imp-chat',
@@ -24,7 +25,7 @@ vi.mock('../src/host/st.js', () => ({
         chat: stMocks.chat,
         name1: 'Alex',
         chatMetadata: stMocks.meta,
-        characters: [{ name: 'HeroCard' }],
+        characters: [{ name: 'HeroCard', ...stMocks.card }],
         characterId: 0,
         executeSlashCommandsWithOptions: stMocks.executeSlashCommandsWithOptions,
     }),
@@ -82,7 +83,7 @@ vi.mock('../src/host/st.js', () => ({
 import { createDefaultConfig } from '../src/core/config/blueprints.js';
 import { createGameFrameworkRuntime } from '../src/host/lifecycle.js';
 import { getSettingsRoot } from '../src/host/storage.js';
-import { defeatModule, drawOutcome, fallbackOutcomes, isPartyDown, normalizeOutcomes } from '../src/modules/defeat.js';
+import { defeatModule, drawOutcome, fallbackOutcomes, isPartyDown, normalizeOutcomes, pickableOutcomes, stakesHint } from '../src/modules/defeat.js';
 
 const user = (mes) => ({ is_user: true, mes });
 const reply = (mes) => ({ is_user: false, mes, swipe_id: 0, swipes: [mes] });
@@ -144,6 +145,7 @@ beforeEach(() => {
     stMocks.chat.length = 0;
     stMocks.tools.clear();
     for (const k of Object.keys(stMocks.meta)) delete stMocks.meta[k];
+    stMocks.card = {};
     cfg = createDefaultConfig('full_rpg');
     cfg.combat.architect = false;
     cfg.workers.autoRunClerk = false;
@@ -199,6 +201,19 @@ describe('Defeat module', () => {
         const list = normalizeOutcomes([{ label: 'A' }, { label: 'B' }]);
         for (const r of [0, 0.5, 0.999]) expect(drawOutcome(list, { probabilities: { a: 0, b: 1 } }, () => r).id).toBe('b');
         expect(drawOutcome([], null)).toBe(null);
+    });
+
+    it('lets the scene decide, except next to a list the player edited', () => {
+        const ids = (source) => pickableOutcomes({ menu: { source, outcomes: normalizeOutcomes([{ label: 'A' }, { label: 'B' }]) } }).map(o => o.id);
+        expect(ids('ai')).toEqual(['a', 'b', 'scene']);
+        expect(ids('tone')).toEqual(['a', 'b', 'scene']);
+        expect(ids('user')).toEqual(['a', 'b']);
+    });
+
+    it('reads a tone from whole words, not from words inside other words', () => {
+        const labels = (t) => fallbackOutcomes(t).map(o => o.label);
+        expect(labels('a necromancer in an unforgiving land')).toEqual(labels(''));
+        expect(labels('pilgrims on the road')).toEqual(labels(''));
     });
 });
 
@@ -302,5 +317,95 @@ describe('Defeat in the story', () => {
         await turn('I run.', 'They pin you down.');
         expect(stMocks.sendLlmRequest.mock.calls.flatMap(c => c[0].messages).map(m => m.content).join()).toContain('defeat.lost');
         expect(defeat()).toMatchObject({ active: true, trigger: 'story', cause: 'cornered by guards' });
+    });
+});
+
+describe('Consequences that fit this story', () => {
+    const DRAFT = '{"outcomes":[{"label":"Carried off","description":"Taken to the dragon camp."},{"label":"Marked","description":"Her clan knows the scent now."}]}';
+    const SCENE = 'What this scene puts at stake';
+    /** Answers the draft after `ms`, and gives up when the call is aborted, as a real request does. */
+    const isDraft = (req) => req.messages[0].content.includes('what losing can cost');
+    const slowDraft = (ms) => stMocks.sendLlmRequest.mockImplementation((req) => (!isDraft(req) ? Promise.resolve('{}') : new Promise((resolve, reject) => {
+        setTimeout(() => resolve(DRAFT), ms);
+        req.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })));
+    const draftCalls = () => stMocks.sendLlmRequest.mock.calls.map(c => c[0]).filter(isDraft);
+    const draftText = () => draftCalls().at(-1).messages.map(m => m.content).join('\n');
+
+    beforeEach(() => {
+        // A new chat: no outcome list yet.
+        for (const k of Object.keys(stMocks.meta)) delete stMocks.meta[k];
+        stMocks.card = { description: 'A dragon raider who keeps what she catches.', scenario: 'A village is overrun.' };
+        startRuntime();
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('waits for a thinking model that needs longer than 20 seconds', async () => {
+        slowDraft(35000);
+        rt.defeat.declare('caught in the woods');
+        await vi.advanceTimersByTimeAsync(36000);
+        expect(defeat().menu).toMatchObject({ source: 'ai', outcomes: [{ label: 'Carried off' }, { label: 'Marked' }] });
+        expect(defeat().outcome).not.toBe(null);
+        expect(draftCalls()[0].maxTokens).toBe(4000);
+    });
+
+    it('drafts from the card and the loss, and shows the request in the log', async () => {
+        slowDraft(10);
+        rt.defeat.declare('caught in the woods');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(draftText()).toContain('keeps what she catches');
+        expect(draftText()).toContain('caught in the woods');
+        expect(rt.clerk.getPromptLog().some(p => p.job === 'defeat_outcomes')).toBe(true);
+    });
+
+    it('ignores the story setup while Writing Craft is off', async () => {
+        cfg.writingCraft.storyConfig = { genre: 'domestic fantasy companion-sim', tone: 'intimate, magical, cozy danger' };
+        cfg.writingCraft.enabled = false;
+        stMocks.sendLlmRequest.mockRejectedValue(new Error('offline'));
+        rt.defeat.declare('caught in the woods');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(draftText()).not.toContain('companion-sim');
+        expect(defeat().menu.outcomes.map(o => o.label)).toContain('Captured');
+
+        cfg.modules.writingCraft = true;
+        cfg.writingCraft.enabled = true;
+        await rt.defeat.draftOutcomes();
+        expect(draftText()).toContain('companion-sim');
+        expect(defeat().menu.outcomes.map(o => o.label)).not.toContain('Captured');
+    });
+
+    it('falls back to the scene, and drafts again at the next defeat', async () => {
+        stMocks.sendLlmRequest.mockRejectedValue(new Error('offline'));
+        rt.defeat.declare('caught in the woods');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(defeat()).toMatchObject({ menu: { source: 'tone' }, outcome: { label: SCENE } });
+        expect(stakesHint(defeat())).toBe(' Match the tone of the story.');
+
+        rt.defeat.release();
+        slowDraft(10);
+        rt.defeat.declare('caught again');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(defeat().menu.source).toBe('ai');
+    });
+
+    it('does not hold up the next reply, and a late list does not change its consequence', async () => {
+        slowDraft(60000);
+        rt.defeat.declare('caught in the woods');
+        stMocks.chat.push(user('I struggle.'));
+        const prompt = generate();
+        await vi.advanceTimersByTimeAsync(31000);
+        expect(await prompt).toContain(SCENE);
+        await vi.advanceTimersByTimeAsync(40000);
+        expect(defeat()).toMatchObject({ menu: { source: 'ai' }, outcome: { label: SCENE } });
+    });
+
+    it('keeps a list the player wrote while the draft was running', async () => {
+        slowDraft(5000);
+        rt.defeat.declare('caught in the woods');
+        await vi.advanceTimersByTimeAsync(1000);
+        rt.defeat.saveMenu([{ label: 'Ransomed', description: 'Sold back.' }]);
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(defeat()).toMatchObject({ menu: { source: 'user' }, outcome: { label: 'Ransomed' } });
     });
 });
