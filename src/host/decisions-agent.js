@@ -217,6 +217,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         pinnedLoreIds = [],
         keywordLoreIds = [],
         combatBoardActive = false,
+        askPlan = false,
         signal = null,
     } = {}) {
         const cfg = getConfig();
@@ -244,6 +245,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             recentText,
             userText,
             userName: name1 || getContext()?.name1 || 'Player',
+            askPlan,
         });
 
         if (!Object.keys(built.questions).length) {
@@ -337,6 +339,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         latestAssistantText = '',
         recentText = '',
         combatBoardActive = false,
+        askPlan = false,
         signal = null,
     } = {}) {
         const cfg = getConfig();
@@ -351,6 +354,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             latestAssistantText,
             recentText,
             combatBoardActive,
+            askPlan,
         });
 
         if (!Object.keys(built.questions).length) {

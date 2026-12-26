@@ -21,6 +21,7 @@ import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { projectPlayerCard } from '../../modules/player-card.js';
 import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
 import { DEFEAT_CYOA_NOTE, DEFEAT_CYOA_SLOTS, buildDefeatLock, isDefeatOn } from '../../modules/defeat.js';
+import { activeRun, buildPlanNote, isPlanBlocked, planScene, withholdPlanFact } from '../../modules/plan-run.js';
 import { combatAftermathOrders } from './verdict-orders.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
@@ -50,11 +51,16 @@ export function composePromptZones({
     activeCyoaSlots = null,
     pendingDecisionDirectives = [],
     lastNarratorText = '',
+    planAllowed = true, // false when the prompt is not for a narrator reply
 }) {
     const enabled = config?.modules || {};
     const staticParts = [];
     const dynamicCandidates = [];
     const breakdown = [];
+
+    // Story plan: its hidden fact leaves the records below, also while a fight keeps the plan quiet.
+    const planRun = activeRun(config, state.planning);
+    state = withholdPlanFact(state, planRun);
 
     const defeat = isDefeatOn(config) && state.defeat?.active ? state.defeat : null;
     // Only the aftermath is open to new fights: before it the loss still has to land.
@@ -370,6 +376,21 @@ export function composePromptZones({
         });
     }
 
+    // Story plan: outside the budget, so a hint is never trimmed away, and well before the end, so it stays light.
+    const planNote = planAllowed && !isPlanBlocked({ config, state, combatBoardActive, pendingCombatOutcome })
+        ? buildPlanNote(planRun, { scene: planScene(config, state), recentText, userName })
+        : null;
+    if (planNote?.text) {
+        breakdown.push({
+            id: 'story_plan',
+            label: 'Story Plan',
+            zone: 'dynamic',
+            tokens: estimateTokens(planNote.text, tokenizer),
+            status: 'included',
+            reason: 'One small step of the running story plan',
+        });
+    }
+
     // Defeat State: outside the budget and near the end, so a loss is never trimmed away or outweighed.
     const defeatLock = buildDefeatLock(defeat, { userName });
     if (defeatLock) {
@@ -430,6 +451,7 @@ export function composePromptZones({
     if (infoBlocks.length) {
         dynamicSections.push(`<Current_Info>\n${infoBlocks.join('\n\n')}\n</Current_Info>`);
     }
+    if (planNote?.text) dynamicSections.push(planNote.text);
     if (otherDynamic.length) {
         dynamicSections.push(...otherDynamic);
     }
@@ -446,7 +468,9 @@ export function composePromptZones({
         thinkingCapNudge,
         povDrift,
         sentBondKeys,
+        planNote,
         xray: {
+            spoiler: planNote?.text || '', // the part of dynamicText to hide until the player asks for it
             staticTokens,
             dynamicTokens,
             totalTokens: staticTokens + dynamicTokens,

@@ -69,7 +69,6 @@ import {
     collectLooseEnds,
     drawPlanKinds,
     hasEnoughLooseEnds,
-    isPlanJob,
     judgePlans,
     lastPickedKind,
     PLAN_KINDS,
@@ -78,7 +77,9 @@ import {
     resolvePlanningConfig,
     quoteMatches,
     ratingTally,
+    readPlanRewrite,
 } from '../src/modules/planning.js';
+import { isPlanLog } from '../src/modules/plan-run.js';
 
 const ALL_ON = { modules: { world: true, notebook: true, npcs: true, factions: true, planning: true } };
 const STATE = {
@@ -135,6 +136,12 @@ describe('loose ends', () => {
         expect(some.records.map(r => r.text)).toEqual(['Who warned the harbor guard?', 'A brass key with no lock', 'Keep the crew busy']);
     });
 
+    it('offers the hints of a plan that never opened to the next one', () => {
+        const closed = [{ reason: 'expired', hints: ['Mud on the boots.'] }, { reason: 'done', hints: ['A torn map.'] }];
+        const texts = collectLooseEnds({ config: ALL_ON, state: { planning: { closed } } }).records.map(r => r.text);
+        expect(texts).toEqual(['Mud on the boots.']);
+    });
+
     it('needs more than an opening message', () => {
         expect(hasEnoughLooseEnds({ records: [], messages: MESSAGES })).toBe(false);
         expect(hasEnoughLooseEnds(ENDS)).toBe(true);
@@ -176,6 +183,58 @@ describe('judging drafts', () => {
         ]);
         const unnamed = judge([plan({ cast: [{ name: 'Viktor Crane', role: 'the buyer' }] })], { settings: tuned({ newcomers: 'role' }) });
         expect(unnamed[0].cast).toEqual([{ name: '', role: 'the buyer', status: 'new' }]);
+    });
+
+    it('does not count someone the story shows without a name as new', () => {
+        const looseEnds = collectLooseEnds({ messages: [{ index: 7, name: 'Narrator', isUser: false, text: 'A stablehand brings tea. "My husband found you in the road, just off the verge," she says.' }] });
+        const cast = [
+            { name: 'Rilla', as: 'the stablehand', role: 'who nursed Alex' },
+            { name: 'Bram', as: 'My husband', role: 'her husband' },
+            { name: 'Mern', as: '', role: 'a horse-trader' },
+        ];
+        const source = { source: 'M7', quote: 'My husband found you in the road' };
+        const [p] = judge([plan({ ...source, cast })], { looseEnds });
+        expect(p.rejected).toBe('');
+        expect(p.cast).toEqual([
+            { name: 'Rilla', role: 'who nursed Alex', status: 'unnamed', as: 'the stablehand' },
+            { name: 'Bram', role: 'her husband', status: 'unnamed', as: 'My husband' },
+            { name: 'Mern', role: 'a horse-trader', status: 'new' },
+        ]);
+        // The words have to be in the story, or anybody could be passed off as known.
+        const claimed = cast.map(c => ({ ...c, as: 'the bridge-keeper' }));
+        const [q] = judge([plan({ ...source, cast: claimed })], { looseEnds });
+        expect(q.rejected).toContain('too many new people');
+        expect(q.cast[0]).toEqual({ name: 'Rilla', role: 'who nursed Alex', status: 'new' });
+        // With new characters off, an unnamed person may take part but gets no invented name.
+        const [r] = judge([plan({ ...source, cast: [cast[0]] })], { looseEnds, settings: tuned({ newcomers: 'none' }) });
+        expect(r).toMatchObject({ rejected: '', cast: [{ name: '', as: 'the stablehand', status: 'unnamed' }] });
+        // A tracker entry counts too, also when a plan calls that person something else.
+        expect(judge([plan({ cast: [{ name: 'Rilla', as: 'the stablehand' }] })], { people: { n_1: { name: 'Stablehand' } } })[0].cast[0].status).toBe('unnamed');
+    });
+
+    it('does not count someone from the character card as new', () => {
+        const cast = [{ name: 'Captain Ilse', role: 'the harbor captain' }];
+        const settings = tuned({ newcomers: 'none' });
+        expect(judge([plan({ cast })], { settings })[0].rejected).toContain('not in the story yet');
+        expect(judge([plan({ cast })], { settings, storyContext: 'Main card (Harbor):\nCaptain Ilse runs the harbor.' })[0]).toMatchObject({ rejected: '', cast: [{ status: 'mentioned' }] });
+    });
+
+    it('reads hints with their open question, and marks a hidden record the plan has to hold back', () => {
+        const hints = [{ text: 'Tomas pays in new coins.', question: 'where the coins came from', needs: 'Tomas' }, 'Tomas is late.', 'Tomas is late.', { question: 'nothing to see' }];
+        const id = (text) => ENDS.records.find(r => r.text === text).id;
+        const [p] = judge([plan({ hints, factFrom: id('Owes money to a buyer') })]);
+        expect(p.hints).toEqual([hints[0], { text: 'Tomas is late.', question: '', needs: '' }]);
+        expect(p.hold).toBe('Owes money to a buyer');
+        // The player already knows an open thread, and a message is on the page.
+        expect(judge([plan({ factFrom: id('Who warned the harbor guard?') })])[0].hold).toBe('');
+        expect(judge([plan({ factFrom: 'M41' })])[0].hold).toBe('');
+    });
+
+    it('reads a rewrite, and gives up on one without hints', () => {
+        expect(readPlanRewrite('{"fits": false}')).toEqual({ fits: false });
+        expect(readPlanRewrite('{"hints": []}')).toBe(null);
+        expect(readPlanRewrite('nope')).toBe(null);
+        expect(readPlanRewrite('{"hints": ["A"], "routes": ["only one"]}')).toMatchObject({ hints: [{ text: 'A' }], routes: [] });
     });
 
     it('survives junk from the model', () => {
@@ -238,7 +297,8 @@ describe('tuning', () => {
         expect(judge([plan()], { settings: tuned({ newcomers: 'none' }) })[0].rejected).toContain('not in the story yet');
         expect(system({ newcomers: 'none' })).toContain('only people who are already in the story');
         expect(system({ newcomers: 'role' })).toContain('with an empty name');
-        expect(system({ newcomers: 'named' })).toContain('a name that fits this world');
+        expect(system({ newcomers: 'named' })).toMatch(/is not new: put the words .* give them a name.* fits this world/);
+        for (const newcomers of ['role', 'none']) expect(system({ newcomers })).toMatch(/is not new: put the words .* leave the name empty/);
     });
 });
 
@@ -247,7 +307,9 @@ describe('rule check', () => {
     it('asks only about plans that are still standing', () => {
         const judged = judge([plan(), plan({ kind: 'threat', source: 'M99' })]);
         const { questions, state } = buildPlanCheckRequest(judged, { userName: 'Alex' });
-        expect(Object.keys(questions)).toEqual(['railroad__p1', 'harsh__p1']);
+        expect(Object.keys(questions)).toEqual(['railroad__p1', 'ends__p1', 'harsh__p1', 'leak__p1']);
+        // The ways in say what the player could do, so the check would take them for decisions.
+        expect(state.plans.p1.routes).toBeUndefined();
         expect(Object.keys(state.plans)).toEqual(['p1']);
     });
 
@@ -258,6 +320,12 @@ describe('rule check', () => {
             railroad__p2: noul(0.1), harsh__p2: noul(0.8),
         });
         expect(out.map(p => p.rejected)).toEqual(['Decides for the player', 'The first move goes too far', 'Could not be checked']);
+        const [leaky] = applyPlanCheck(judge([plan()]), { railroad__p1: noul(0), harsh__p1: noul(0), leak__p1: noul(0.9) });
+        expect(leaky.rejected).toBe('A hint gives the secret away');
+        const [ending] = applyPlanCheck(judge([plan()]), { railroad__p1: noul(0.65), ends__p1: noul(0.8), harsh__p1: noul(0) });
+        expect(ending.rejected).toBe('Already decides how it ends');
+        const [namesPlayer] = applyPlanCheck(judge([plan()]), { railroad__p1: noul(0.65), ends__p1: noul(0.3), harsh__p1: noul(0), leak__p1: noul(0.4) });
+        expect(namesPlayer.rejected).toBe('');
     });
 });
 
@@ -437,7 +505,7 @@ describe('planner', () => {
     it('follows the settings, and says so when every kind is off', async () => {
         const planning = getSettingsRoot().globalConfig.planning;
         planning.kinds = Object.fromEntries(Object.keys(PLAN_KINDS).map(k => [k, 'never']));
-        expect((await rt.plans.draft()).error).toContain('set to Never');
+        expect((await rt.plans.draft()).error).toContain('No kind of plan is left');
         expect(stMocks.sendLlmRequest).not.toHaveBeenCalled();
         Object.assign(planning, { kinds: { threat: 'never' }, boldness: 'bold', wishes: 'a storm' });
         expect(await rt.plans.draft()).toMatchObject({ ok: true, plans: 3 });
@@ -450,7 +518,7 @@ describe('planner', () => {
     it('leaves room for thinking, and uses the usual limit when the model refuses that much', async () => {
         await rt.plans.draft();
         const limits = () => stMocks.sendLlmRequest.mock.calls.map(c => c[0].maxTokens);
-        expect(limits()).toEqual([16000, 8000]);
+        expect(limits()).toEqual([32000, 8000]);
 
         const answer = stMocks.sendLlmRequest.getMockImplementation();
         stMocks.sendLlmRequest.mockClear();
@@ -459,7 +527,7 @@ describe('planner', () => {
             return answer(req);
         });
         expect((await rt.plans.draft()).ok).toBe(true);
-        expect(limits()).toEqual([16000, 4000, 8000]);
+        expect(limits()).toEqual([32000, 16000, 4000, 8000]);
     });
 
     it('throws the draft away when the chat changed meanwhile', async () => {
@@ -482,7 +550,279 @@ describe('planner', () => {
     it('marks its prompts as spoilers in the prompt log', async () => {
         await rt.plans.draft();
         expect(jobs()).toEqual(['plan_check', 'plan_draft']);
-        expect(jobs().every(isPlanJob)).toBe(true);
-        expect(isPlanJob('clerk_turn (#4)')).toBe(false);
+        expect(rt.clerk.getPromptLog().every(isPlanLog)).toBe(true);
+        expect(isPlanLog({ job: 'clerk_turn (#4)', messages: [{ content: 'state' }] })).toBe(false);
+    });
+});
+
+describe('a running plan', () => {
+    const HINT = 'Tomas pays in new coins.';
+    const HINT_2 = 'A stranger waits outside.';
+    const story = (over = {}) => plan({
+        source: 'M4',
+        want: 'Tomas wants out.',
+        hints: [{ text: HINT, question: 'where the coins came from', needs: '' }, { text: HINT_2, question: 'who the stranger is', needs: '' }],
+        ...over,
+    });
+    let verdicts; // what the checks answer, by question
+    let clerk; // the Clerk's report
+    let requests; // texts sent to background models
+    const run = () => rt.store.getState('planning').run;
+    const planning = () => rt.store.getState('planning');
+    const asked = (key) => requests.filter(t => t.includes(`"${key}"`)).length;
+    const planCalls = (text) => requests.filter(t => t.includes(text)).length;
+    const idle = async () => { for (let i = 0; i < 5; i++) { await rt.clerk.waitForPendingClerk(); await new Promise(r => setTimeout(r, 0)); } };
+
+    function useStory({ decisions = true, plans = [story()] } = {}) {
+        verdicts = {};
+        clerk = {};
+        requests = [];
+        const cfg = getSettingsRoot().globalConfig;
+        cfg.decisions = { ...cfg.decisions, enabled: decisions, mode: 'hybrid', apiKey: '', tasks: {} };
+        stMocks.sendLlmRequest.mockImplementation(async ({ messages }) => {
+            const text = messages.map(m => m.content).join('\n');
+            requests.push(text);
+            if (text.includes('You plan later beats')) return JSON.stringify({ plans: typeof plans === 'function' ? plans() : plans });
+            if (text.includes('You keep a plan')) return JSON.stringify({ hints: [{ text: 'A new hint.' }], routes: ['a', 'b'] });
+            if (text.includes('railroad__')) return JSON.stringify({ railroad__p1: 0.05, harsh__p1: 0.05, leak__p1: 0.05 });
+            if (text.includes('structured Decision Engine')) return JSON.stringify({ answers: verdicts });
+            return JSON.stringify(clerk);
+        });
+    }
+    /** What the narrator gets when a reply is generated. */
+    async function prompt(type = 'normal') {
+        await emit('generation_started', type, {}, false);
+        await window.gameFrameworkInterceptor([], 0, null, type);
+        const data = { chat: [{ role: 'user', content: 'x' }], dryRun: false };
+        await emit('chat_completion_prompt_ready', data);
+        return data.chat.map(m => m.content).join('\n');
+    }
+    async function answer(mes, type = 'normal') {
+        if (type === 'normal') stMocks.chat.push(reply(mes));
+        else if (type === 'continue') stMocks.chat.at(-1).mes += mes;
+        else stMocks.chat.at(-1).mes = mes;
+        await emit('message_received', stMocks.chat.length - 1, type);
+        await emit('generation_ended');
+        await idle();
+    }
+    async function turn(mine, theirs, { before = {}, after = {}, report = {} } = {}) {
+        stMocks.chat.push({ is_user: true, name: 'Alex', mes: mine });
+        verdicts = before;
+        const text = await prompt();
+        verdicts = after;
+        clerk = report;
+        await answer(theirs);
+        return text;
+    }
+    /** ST moves to the new swipe first, then generates it. */
+    async function swipe(theirs, { before = {}, after = {} } = {}) {
+        const last = stMocks.chat.at(-1);
+        last.swipes = [...last.swipes, ''];
+        last.swipe_id = last.swipes.length - 1;
+        last.mes = '';
+        await emit('message_swiped', stMocks.chat.length - 1);
+        verdicts = before;
+        const text = await prompt('swipe');
+        verdicts = after;
+        last.swipes[last.swipe_id] = theirs;
+        await answer(theirs, 'swipe');
+        return text;
+    }
+    const shown = { after: { plan__shown: 0.95, plan__broken: 0.05 } };
+
+    it('drafts by itself, starts after the next reply, and plays through to the end', async () => {
+        useStory();
+        expect(await turn('Hello.', 'He nods.')).not.toContain(HINT);
+        expect(drafts()).toHaveLength(1);
+        expect(run()).toBe(null);
+        await turn('I wait.', 'Rain falls.');
+        expect(run().phase).toBe('hinting');
+
+        const first = await turn('I order a drink.', 'Tomas pays with shiny coins.', shown);
+        expect(first).toContain(HINT);
+        for (const hidden of [SECRET, HINT_2, 'Tomas wants out', 'knocks and asks']) expect(first).not.toContain(hidden);
+
+        const second = await turn('Nice coins, Tomas. Where from?', 'He freezes.', { before: { plan__route: 0.9, plan__reaction: { type: 'choice', choice: 'follows' } } });
+        expect(second).toContain(SECRET);
+        expect(run().phase).toBe('open');
+        expect(asked('plan__resolved')).toBe(0);
+        await turn('Tell me.', 'He tells you.', { after: { plan__resolved: 0.9 } });
+        expect(planning()).toMatchObject({ run: null, rest: 5, closed: [{ reason: 'done' }] });
+        expect(await turn('I leave.', 'The door shuts.')).not.toContain('<Story_Note>');
+        expect(planCalls('You plan later beats')).toBe(1);
+    });
+
+    /** A plan that has just started. */
+    async function begin(opts) {
+        useStory(opts);
+        await rt.plans.draft();
+        rt.plans.use(drafts()[0].id, 'p1');
+        requests.length = 0;
+    }
+
+    it('forgets a hint with the reply that was swiped away, and offers it again', async () => {
+        await begin();
+        await turn('I sit.', 'New coins on the bar.', shown);
+        expect(run().hints[0].state).toBe('shown');
+        const again = await swipe('Nothing special.', { after: { plan__shown: 0.1 } });
+        expect(again).toContain(HINT);
+        expect(run()).toMatchObject({ tries: 1, replies: 1 });
+        expect(run().hints[0].state).toBe('');
+        stMocks.chat.at(-1).swipe_id = 0;
+        await emit('message_swiped', stMocks.chat.length - 1);
+        expect(run().hints[0].state).toBe('shown');
+    });
+
+    it('keeps what it read into the player\'s message when the reply is swiped, and asks anew after an edit', async () => {
+        await begin();
+        await turn('I sit.', 'New coins.', shown);
+        await turn('Where are those from?', 'He shrugs.', { before: { plan__route: 0.9 } });
+        expect(asked('plan__route')).toBe(1);
+        expect(await swipe('He looks away.')).toContain(SECRET);
+        expect(asked('plan__route')).toBe(1);
+
+        stMocks.chat.at(-2).mes = 'I yawn.';
+        expect(await swipe('He smiles.', { before: { plan__route: 0.05 } })).not.toContain(SECRET);
+        expect(asked('plan__route')).toBe(2);
+        expect(run().phase).toBe('hinting');
+        expect(rt.store.getState('notebook').truths).toHaveLength(0);
+    });
+
+    it('makes an invented fact a hidden truth once it opens, so the story keeps it afterwards', async () => {
+        await begin();
+        await turn('I sit.', 'New coins.', shown);
+        await turn('Where are those from?', 'He shrugs.', { before: { plan__route: 0.9 } });
+        expect(rt.store.getState('notebook').truths.map(t => t.truth)).toEqual([expect.stringContaining(SECRET)]);
+        const text = await turn('Well?', 'He sighs.');
+        expect(text.split(SECRET)).toHaveLength(2);
+        rt.plans.drop();
+        expect(await turn('Fine.', 'He leaves.')).toContain(SECRET);
+    });
+
+    it('counts a continued reply once, and never tells an impersonation or a quiet prompt', async () => {
+        await begin();
+        expect(await prompt('impersonate')).not.toContain('<Story_Note>');
+        await turn('I sit.', 'He sits', { after: { plan__shown: 0.1 } });
+        expect(run()).toMatchObject({ replies: 1, tries: 1 });
+        verdicts = {};
+        await prompt('continue');
+        await answer(' and pays with new coins.', 'continue');
+        expect(run()).toMatchObject({ replies: 1, tries: 1 });
+        await window.gameFrameworkInterceptor([], 0, null, 'quiet');
+        const data = { chat: [{ role: 'user', content: 'Summarize.' }], dryRun: false };
+        await emit('chat_completion_prompt_ready', data);
+        expect(JSON.stringify(data)).not.toContain('Story_Note');
+    });
+
+    it('runs on the Clerk alone, noticing the player one reply later', async () => {
+        await begin({ decisions: false });
+        expect(await turn('I sit.', 'New coins.', { report: { storyNote: { shown: true } } })).toContain(HINT);
+        expect(run().hints[0].state).toBe('shown');
+        const text = await turn('Where are those from?', 'He dodges.', { report: { storyNote: { route: true, turnedAway: false, answered: false } } });
+        expect(text).toContain('where the coins came from');
+        expect(text).not.toContain(SECRET);
+        expect(run().phase).toBe('open');
+        expect(requests.filter(t => t.includes('State Clerk')).every(t => !t.includes('Tomas wants out'))).toBe(true);
+        expect(await turn('Tell me.', 'He does.')).toContain(SECRET);
+    });
+
+    it('starts the next plan on the newest reply when the Clerk is slower than the player', async () => {
+        useStory();
+        await rt.plans.draft();
+        const usual = stMocks.sendLlmRequest.getMockImplementation();
+        const waiting = [];
+        stMocks.sendLlmRequest.mockImplementation(async (req) => {
+            if (req.messages.some(m => m.content.includes('State Clerk'))) await new Promise(r => waiting.push(r));
+            return usual(req);
+        });
+        const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0)); };
+        getSettingsRoot().globalConfig.workers.sendGuardTimeoutMs = 1; // sending does not wait for it long (at least a second)
+        const until = (check) => vi.waitFor(() => expect(check()).toBeTruthy());
+        for (const text of ['Rain.', 'More rain.']) {
+            stMocks.chat.push({ is_user: true, name: 'Alex', mes: 'I wait.' });
+            await prompt();
+            stMocks.chat.push(reply(text));
+            await emit('message_received', stMocks.chat.length - 1, 'normal');
+            await settle();
+        }
+        await until(() => waiting.length);
+        expect(run()).toBe(null);
+        waiting.shift()();
+        await until(run);
+        const started = rt.store.getActiveEntries('planning').find(e => e.source === 'plan_start');
+        expect(started.uid).toBe(stMocks.chat.at(-1).extra.gf_uid);
+        await until(() => waiting.length);
+        waiting.shift()();
+        await idle();
+    });
+
+    it('obeys the player\'s controls, also across swipes', async () => {
+        await begin();
+        rt.plans.setPaused(true);
+        expect(await turn('I sit.', 'He sits.')).not.toContain('<Story_Note>');
+        expect(run().replies).toBe(0);
+        rt.plans.setPaused(false);
+        expect(await turn('I wait.', 'He waits.')).toContain(HINT);
+        rt.plans.drop({ avoidKind: true });
+        expect(await swipe('He hums.')).not.toContain('<Story_Note>');
+        expect(planning()).toMatchObject({ run: null, avoid: ['relationship'], closed: [{ reason: 'dropped' }] });
+        for (let i = 0; i < 4; i++) await turn(`Turn ${i}`, 'Rain.');
+        expect(planning().rest).toBe(1);
+        expect(planCalls('You plan later beats')).toBe(0);
+        await turn('More.', 'Rain.');
+        const request = requests.find(t => t.includes('You plan later beats'));
+        expect(request.match(/"kind": "([^"]+)"/)[1].split('|')).not.toContain('relationship');
+        rt.plans.allowAllKinds();
+        expect(planning().avoid).toEqual([]);
+        expect(drafts().at(-1)).toMatchObject({ pick: '', plans: [{ rejected: 'A kind you turned off' }] });
+    });
+
+    it('does not try again on every reply when drafting fails or gives nothing good', async () => {
+        useStory({ plans: [story({ source: 'M99' })] });
+        const drafted = () => planCalls('You plan later beats');
+        for (let i = 0; i < 5; i++) await turn(`Turn ${i}`, 'Rain.');
+        expect(drafted()).toBe(1);
+        await turn('Later', 'Rain.');
+        expect(drafted()).toBe(2);
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        useStory({ plans: () => { throw new Error('offline'); } });
+        for (let i = 0; i < 8; i++) await turn(`Turn ${i}`, 'Rain.');
+        expect(drafted()).toBe(3); // one failed job: the call and its two retries
+        warn.mockRestore();
+    });
+
+    it('adjusts a plan whose hints do not suit the scene', async () => {
+        getSettingsRoot().globalConfig.modules.world = true;
+        await begin({ plans: [story({ hints: [{ text: HINT, question: 'q', needs: 'Tomas' }] })] });
+        for (let i = 0; i < 5; i++) expect(await turn(`Turn ${i}`, 'An empty street.')).not.toContain(HINT);
+        expect(planCalls('You keep a plan')).toBe(1);
+        expect(run()).toMatchObject({ rewrites: 1, routes: ['a', 'b'], idle: 0 });
+        expect(await turn('On.', 'Rain.')).toContain('A new hint.');
+    });
+
+    it('keeps its bookkeeping and prompts out of sight', async () => {
+        await begin();
+        await turn('I sit.', 'New coins.', shown);
+        const entries = rt.store.getActiveEntries('planning').filter(e => e.source.startsWith('plan_'));
+        expect(entries.length).toBeGreaterThan(1);
+        expect(JSON.stringify(entries.map(e => e.summary))).not.toMatch(/coins|Tomas|relationship/);
+        const log = rt.clerk.getPromptLog();
+        expect(log.filter(e => JSON.stringify(e.messages).includes(HINT)).every(isPlanLog)).toBe(true);
+        expect(log.some(e => e.job === 'decisions_post_turn' && isPlanLog(e))).toBe(true);
+        await turn('Hm.', 'Rain.');
+        const xray = rt.computeDryRunXray();
+        expect(xray.spoiler).toContain('where the coins came from');
+        expect(xray.dynamicText.replace(xray.spoiler, '')).not.toContain('coins');
+    });
+
+    it('works in a chat that only has drafts from before plans could run', async () => {
+        useStory();
+        const root = rt.store.getRoot();
+        root.checkpoint.modules.planning = { drafts: [{ id: 'old', at: 5, pick: 'p1', plans: [{ ...story(), id: 'p1', size: 'small', hints: ['An old hint.'], rejected: '' }] }] };
+        rt.store.invalidateCache();
+        await turn('Hello.', 'He nods.');
+        expect(run().draft).toBe('old');
+        expect(await turn('I sit.', 'Rain.')).toContain('An old hint.');
     });
 });

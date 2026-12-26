@@ -978,3 +978,4 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 .gf-plan-row .gf-list { margin: 0 0 0 16px; }
 .gf-plan .gf-chips { margin: 8px 0 0; }
 .gf-plan-draft { margin-top: 6px; }
+.gf-plan-status { margin: 8px 0 6px; }

@@ -4,7 +4,7 @@ Status: draft spec, 2026-12-25. Decided: plans may make the first move (section 
 
 Build order: **(1) planner only → (2) one active plan → (3) first moves → (4) waiting plans, Library casting.**
 
-Progress: step 1 built. First verdict: 9 of 11 rated plans were worth playing, but they were too tame. The planner is now bolder, names new characters and has settings (section 11); drafts made with those still need rating. Drafting is manual for now (HUD, Plans tab, **Draft plans**). The automatic trigger in section 8 comes with step 2, when there is an active slot to fill.
+Progress: step 1 built. First verdict: 9 of 11 rated plans were worth playing, but they were too tame. The planner is now bolder, names new characters and has settings (section 11); drafts made with those still need rating. Step 2 built (`src/modules/plan-run.js`) and played live on 2026-12-25 with a real narrator, Clerk and Decisions model, in a temporary chat: hints, a swipe, a wrong lead, a turned-away hint and openings, with and without the Decisions model. What that changed is marked *(live)* below. Still to judge: longer play in real chats. Drafting is automatic now, and **Draft plans** in the Plans tab still works.
 
 Builds on: the Defeat State pattern (`src/modules/defeat.js`, `src/host/defeat-director.js`), Author's Notebook, World State threads and seeds, NPC Bank, the Decisions passes before and after each reply.
 
@@ -27,7 +27,7 @@ Builds on: the Defeat State pattern (`src/modules/defeat.js`, `src/host/defeat-d
 | Source | `M41`: Tomas knew about the raid too early | Never |
 | Fact | Tomas sells their plans to a buyer | Never |
 | Cast | Tomas; someone new, "Corvin Hale, a polite buyer who pays too well" | Until that character appears |
-| Hints | Tomas avoids saying where he was last night | Until shown |
+| Hints | Tomas avoids saying where he was last night. Each also has its open question ("where Tomas was last night") and who must be there for it | Until shown |
 | Routes (at least two) | The player looks into the money, or meets the buyer | Yes |
 | First move | The buyer turns up and asks for Tomas | Until used |
 | Kind | threat, opportunity, relationship, love, mystery, comfort, consequence, outside force or hidden group | Never |
@@ -53,11 +53,15 @@ After a plan closes, the story rests for a few replies before another becomes ac
 
 **Step** (hinting, when one is due):
 
-> If this scene allows it: Tomas avoids saying where he was last night. One passing detail, no emphasis. Skip it if it doesn't fit. Don't offer it as a choice.
+> If this scene allows it, let this pass by: Tomas avoids saying where he was last night. One small detail that the player could see or hear right where they are, with no emphasis and no explanation. Nobody brings it to them as news. If it belongs to another place or does not fit, leave it out. Do not offer it as a choice.
 
 **Guard** (from the first shown hint until the plan opens, only while its cast is present or mentioned):
 
-> Unanswered: where Tomas was last night. Don't settle it. If pressed, he dodges.
+> Still unexplained: where Tomas was last night. Do not bring it up or point to it: that is for the player to do. If they ask, do not answer or explain it, and do not wave it away as nothing: whoever is pressed about it dodges, lies or does not know.
+
+*(live)* Without "do not bring it up", characters kept glancing at the clue in every reply. And a hint about another place was told to the player as news, which gives it far too much weight, so both the note and the planner now ask for things that can be seen or heard where the player is.
+
+The guard also stays for the first 5 replies after a hint, when the player may ask about it without naming anyone, and for as long as the plan has someone new, whom nobody can recognise yet.
 
 The guard is needed because the narrator doesn't know the fact. Without it, the narrator would invent an innocent answer as soon as the player asks.
 
@@ -104,10 +108,14 @@ Small questions added to passes that already exist, all yes/no except the second
 | After the reply | Has the player dealt with the situation? | While open |
 
 - Judging the player's message *before* the reply means the narrator already has the fact when the player confronts Tomas.
+- *(live)* A route counts only when the player asks about the exact open question or does one of the listed things. With looser wording, a different lead about the same crime opened the plan.
+- *(live)* Yes means 0.6 or more, except for "is the hint on the page?" (0.4): hints in passing score as low as 0.5, missing ones 0.16 at most.
+- *(live)* A dodge or a lie is not an answer. The Clerk took one for the answer and ended the plan just as the player asked, so a direct question now always wins over "already answered".
+- *(live)* The Clerk can take a minute. When the player has already gone on, the next plan starts on the newest reply instead of waiting for a quiet moment.
 - The pass before a reply is skipped when it has no questions, so with few other Decisions tasks on, a plan can add that call.
 - **Without the Decisions model**, the Clerk answers in its normal pass. Openings are then noticed one reply late, and the guard covers the gap. A first move then relies on the world state alone to find a break.
 - The Clerk gets the steps and routes but never the purpose or the invented fact, because it could record them as if they had happened.
-- The check after a reply currently reads the first 3,000 characters plus a short tail. A hint in the middle of a long reply would be missed and sent again, so the whole reply must be sent when a step was.
+- The check after a reply normally reads only its first 3,000 characters. When a step was sent it reads up to 12,000, so a hint in the middle of a long reply is not missed and sent again.
 - Code can catch some breaks without a question, such as a cast member deleted from the NPC Bank or a cited record that is gone. NPC records have no "dead" marker, so a death needs the question.
 
 ## 7. Changing and dropping
@@ -116,6 +124,7 @@ Small questions added to passes that already exist, all yes/no except the second
 - **Turned away:** twice while hinting or ready drops the plan.
 - **Broken:** purpose impossible, or the narrator settled the open question another way. Drop it, never patch it.
 - **Expired:** the hint window or the opening window ran out.
+- The planner rewrites the hints nobody has seen yet, the routes, the first move and the mood when no hint suited the scene for 5 replies, when no hint is left, or after 15 replies. At most 3 times per plan, and it may answer that the plan no longer fits, which ends it.
 - The planner may only rewrite fields marked changeable in section 2. Code discards any other change it returns.
 
 ## 8. Making plans
@@ -135,13 +144,21 @@ Small questions added to passes that already exist, all yes/no except the second
 - has fewer than two routes,
 - is of a kind the player turned off,
 - needs more new people than the settings allow, or
-- fails a yes/no check: it states what the player does, feels or how it ends, or its first move takes, hurts, traps or settles. A plan that could not be checked is rejected too.
+- fails a yes/no check: it states what the player does or feels (0.7 or more), it already tells how the matter ends, its first move takes, hurts, traps or settles, or a hint gives the secret away (0.6 or more each). A plan that could not be checked is rejected too.
+
+*(live)* The check no longer sees the routes. They always say what the player could do, and a good plan was rejected for it. The way it ends is a question of its own now, because the combined one missed it.
+
+*(live)* Someone the story shows but never names (the stablehand, her husband) is not a new person, even when the plan gives them a name. The planner copies the words the story uses for them, and code looks those words up in the messages, the records and the character card. Good plans were rejected for this in chats with few tracked characters. The narrator is told who the made-up name belongs to, so it does not bring in a second person.
+
+*(live)* A draft takes one to three minutes. A thinking model can use up 16,000 tokens, so the limit is now 32,000, then 16,000, then the usual one if the model refuses.
 
 **Pick:** ask which one fits the story best, then draw by weight, like `drawOutcome` in Defeat State.
 
 **Cast order:** a known NPC, then someone mentioned but never met, then someone new. A new person or group has a name in the plan, but no NPC record until they are on the page.
 
-**No good candidate** means no plan. Try again after the next rest.
+**No good candidate** means no plan. Try again after the next rest. After a failed call, wait 5 replies.
+
+**When it starts:** a draft made after one reply starts after the next one. The player's ratings count: "Would not play" is never used, "Would play" goes before the pick. **Use this plan** starts one at once.
 
 ## 9. Several plans
 
@@ -161,6 +178,8 @@ Small questions added to passes that already exist, all yes/no except the second
 
 Only the exact item the plan cites is held back.
 
+An invented fact is added to the Notebook as a hidden truth when the plan opens, so it outlasts the plan. With the Notebook off, only the opening itself carries it.
+
 **Storage.** New module `planning` (`src/modules/planning.js`, `src/host/plan-director.js`), event-sourced:
 
 - Results of a reply hang on that reply, so swiping it undoes a hint.
@@ -175,7 +194,7 @@ Only the exact item the plan cites is held back.
 - No toasts. Plan entries stay out of the reply pill, like Defeat's reply counts.
 - Plan text is blurred in the X-Ray preview and the prompt log until clicked.
 - SillyTavern's own prompt viewer and the model's visible reasoning can't be hidden. They show at most the current step, guard or opening, never a waiting plan.
-- The HUD shows a status without spoilers: "1 plan, 2 hints shown".
+- The HUD shows a status without spoilers: "1 plan is running. 1 of 2 hints shown."
 - Controls that work without reading the plan: **Drop it**, **Not this kind**, **Pause**. A separate **Show plan** reveals it.
 
 ## 11. Settings
@@ -208,6 +227,8 @@ Still fixed numbers:
 | Replies between first moves | 20 |
 | Longest an open plan lasts | 6 replies |
 | Rest after a plan closes | 5 replies |
+| Quiet replies when nobody could tell if a hint was shown | 3 |
+| Quiet replies once the plan is Ready, before an extra hint | 6 |
 
 ## 12. Build steps
 

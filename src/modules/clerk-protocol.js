@@ -20,6 +20,7 @@ import { resolveSectionLayout, aiSectionSpec } from '../core/entities/card-secti
 import { playerCardClerkPart } from './player-card.js';
 import { isPlaceholderClassName } from '../core/class-system/engine.js';
 import { defeatClerkPart } from './defeat.js';
+import { planClerkPart } from './plan-run.js';
 import { isNarratedCombatOn, narratedCombatClerkPart, narratedCombatClerkSnapshot } from './narrated-combat.js';
 
 /** "none" for an empty or placeholder class ("N/A", "None", ...), else the class name. */
@@ -211,6 +212,8 @@ export function buildClerkMessages({
 
     const defeatPart = config._combatBoardActive ? null : defeatClerkPart(config, state.defeat);
     if (defeatPart?.schemaText) schemaParts.push(defeatPart.schemaText);
+    const planPart = planClerkPart(config, state);
+    if (planPart) schemaParts.push(planPart.schemaText);
 
     if (isModOn('maps')) {
         schemaParts.push(`"maps": {
@@ -263,6 +266,7 @@ export function buildClerkMessages({
         ] : []),
         ...(narratedCombatPart ? narratedCombatPart.rules : []),
         ...(defeatPart ? defeatPart.rules : []),
+        ...(planPart ? planPart.rules : []),
         '- Include a concise "summary" string (<= 15 words) describing what changed.',
         '',
         'Expected JSON schema (all top-level keys optional):',
@@ -301,6 +305,7 @@ export function buildClerkMessages({
         };
     }
     if (defeatPart?.snapshot) snapshot.defeat = defeatPart.snapshot;
+    if (planPart) snapshot.storyNote = planPart.snapshot;
     if (narratedCombatPart) {
         const nc = narratedCombatClerkSnapshot(state.narratedCombat);
         snapshot.narratedCombat = nc || { active: false };

@@ -322,7 +322,7 @@ export function createSettingsModalController(runtime) {
                     <div class="gf-form-row"><label>Card Importer (NPC parse, story fit, form fit)</label><select class="gf-input gf-w-ov" data-k="cardParser">${makeOpts(ov.cardParser || '')}</select></div>
                     <div class="gf-form-row"><label>Off-screen Life (what NPCs do while away)</label><select class="gf-input gf-w-ov" data-k="offscreenLife">${makeOpts(ov.offscreenLife || '')}</select></div>
                     <div class="gf-form-row"><label>Casting Director (who gets full NPC dossiers)</label><select class="gf-input gf-w-ov" data-k="castingDirector">${makeOpts(ov.castingDirector || '')}</select></div>
-                    <div class="gf-form-row"><label>Story Planner (drafts story plans)</label><select class="gf-input gf-w-ov" data-k="planner">${makeOpts(ov.planner || '')}</select></div>
+                    <div class="gf-form-row"><label>Story Planner (writes story plans)</label><select class="gf-input gf-w-ov" data-k="planner">${makeOpts(ov.planner || '')}</select></div>
                     <div class="gf-form-row"><label>Spatial Map Updater</label><select class="gf-input gf-w-ov" data-k="maps">${makeOpts(ov.maps || '')}</select></div>
                 </div>
                 <div class="gf-form-row">
@@ -1734,6 +1734,8 @@ export function createSettingsModalController(runtime) {
             const sliderMax = 16000;
             const presets = [1600, 4000, 8000, 16000, 32000];
             const pct = Math.min(100, Math.round((xray.totalTokens / Math.max(1, xray.budget)) * 100));
+            const dynamicHtml = esc(xray.dynamicText || '(empty)');
+            const spoiler = esc(xray.spoiler || '');
             body.innerHTML = `
                 <div class="gf-form-row">
                     <label>Smart Context Budget Ceiling (tokens): <strong id="gf-budget-val">${curBudget}</strong> tok</label>
@@ -1758,8 +1760,9 @@ export function createSettingsModalController(runtime) {
                     </tbody>
                 </table>
                 <details class="gf-details"><summary>Preview Static Zone</summary><pre class="gf-pre">${esc(xray.staticText || '(empty)')}</pre></details>
-                <details class="gf-details"><summary>Preview Dynamic Zone</summary><pre class="gf-pre">${esc(xray.dynamicText || '(empty)')}</pre></details>
+                <details class="gf-details"><summary>Preview Dynamic Zone</summary>${spoiler ? '<div class="gf-muted-sm">The blurred part belongs to a story plan. Click it to reveal it.</div>' : ''}<pre class="gf-pre">${spoiler ? dynamicHtml.replace(spoiler, () => `<span class="gf-spoiler">${spoiler}</span>`) : dynamicHtml}</pre></details>
             `;
+            body.querySelector('.gf-spoiler')?.addEventListener('click', e => e.currentTarget.classList.add('revealed'));
             const sliderEl = body.querySelector('#gf-budget-slider');
             const inputEl = body.querySelector('#gf-budget-input');
             const valEl = body.querySelector('#gf-budget-val');

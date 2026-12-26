@@ -10,6 +10,7 @@ import { chebyshevDistance, hasLineOfSight } from '../combat/aoe.js';
 import { whoIs, nameWords } from '../entities/names.js';
 import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { defeatCheckQuestion, defeatCheckState, isDefeatOn, pendingDefeatCheck } from '../../modules/defeat.js';
+import { activeRun, planQuestionsAfter, planQuestionsBefore, readPlanAnswersAfter, readPlanAnswersBefore } from '../../modules/plan-run.js';
 import { narrativeUnitView } from '../../modules/player-card.js';
 
 export const BUILT_IN_DECISIONS = {
@@ -635,6 +636,7 @@ export function buildPreTurnDecisionQuestions({
     recentText = '',
     userText = '',
     userName = 'Player',
+    askPlan = false,
 } = {}) {
     const dCfg = mergeDecisionsConfig(config.decisions);
     const tasks = dCfg.tasks;
@@ -802,12 +804,17 @@ export function buildPreTurnDecisionQuestions({
         }
     }
 
+    // 7. Running story plan: did the player pick up on it?
+    const plan = askPlan ? planQuestionsBefore(activeRun(config, state.planning)) : null;
+    if (plan) Object.assign(questions, plan.questions);
+
     const world = state.world || {};
     const presentCast = Object.values(world.cast || {})
         .filter(c => c && (c.presence === 'present' || c.presence === 'remote'))
         .map(c => c.name);
 
     const requestState = {
+        ...(plan ? { plan: plan.state } : {}),
         userName,
         location: world.location || '',
         time: world.time || '',
@@ -994,6 +1001,7 @@ export function applyPreTurnDecisionAnswers({ answers = {}, config = {}, meta = 
     }
 
     return {
+        planVerdict: readPlanAnswersBefore(answers),
         activatedLoreIds,
         expandedLoreEntities,
         expandedLoreConcepts,
@@ -1110,6 +1118,7 @@ export function buildPostTurnDecisionQuestions({
     latestAssistantText = '',
     recentText = '',
     combatBoardActive = false,
+    askPlan = false,
 } = {}) {
     const dCfg = mergeDecisionsConfig(config.decisions);
     const tasks = dCfg.tasks;
@@ -1194,13 +1203,19 @@ export function buildPostTurnDecisionQuestions({
     // 5. Defeat State check (one question, for the phase it is in)
     if (meta.defeatCheck) questions.defeat__check = { type: 'noul', instructions: defeatCheckQuestion(meta.defeatCheck) };
 
+    // 6. Running story plan: is the hint on the page, and does the plan still hold?
+    const plan = askPlan ? planQuestionsAfter(activeRun(config, state.planning)) : null;
+    if (plan) Object.assign(questions, plan.questions);
+
     const defeat = meta.defeatCheck ? defeatCheckState(state.defeat) : null;
     const requestState = {
         ...(defeat ? { defeat } : {}),
+        ...(plan ? { plan: plan.state } : {}),
         location: state.world?.location || '',
         time: state.world?.time || '',
         recentContext: String(recentText || '').slice(-1500),
-        latestReply: String(latestAssistantText || '').slice(0, 3000),
+        // A hint can sit anywhere in a long reply.
+        latestReply: String(latestAssistantText || '').slice(0, plan?.state.detail ? 12000 : 3000),
     };
 
     return { state: requestState, questions, meta };
@@ -1303,6 +1318,7 @@ export function applyPostTurnDecisionAnswers({ answers = {}, config = {}, meta =
         : null;
 
     return {
+        planVerdict: readPlanAnswersAfter(answers),
         defeatVerdict,
         triggeredClerkModules,
         shouldSkipClerk,
