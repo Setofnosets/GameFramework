@@ -36,7 +36,7 @@ const planRows = (plan) => `
             ${row('Who', esc((plan.cast || []).map(castLabel).join('; ')))}
             ${hintRow(plan.hints)}
             ${row('Ways in for you', list(plan.routes))}
-            ${row('If you never look', esc(plan.firstMove))}
+            ${row('If you never look', plan.firstMove ? `${esc(plan.firstMove)}${plan.moved ? ' <span class="gf-muted-sm">(happened)</span>' : ''}` : '')}
             ${row('Mood', esc([plan.mood, plan.size].filter(Boolean).join(', ')))}`;
 
 /** One line about the plans that gives nothing away. */
@@ -45,7 +45,7 @@ function statusText(state) {
     if (paused) return 'Paused. Nothing from a plan reaches the story.';
     if (!run) return rest ? `No plan is running. The next one can start in ${plural(rest, 'reply', 'replies')}.` : 'No plan is running. The next one is drafted by itself while you play.';
     if (run.phase === 'open') return '1 plan is open: it is part of the story now.';
-    if (run.phase === 'ready') return `1 plan is running. ${plural(shownHints(run).length, 'hint')} shown, and it is up to you whether you follow.`;
+    if (run.phase !== 'hinting') return `1 plan is running. ${plural(shownHints(run).length, 'hint')} shown, and it is up to you whether you follow.`;
     return `1 plan is running. ${shownHints(run).length} of ${plural(hintsNeeded(run), 'hint')} shown.`;
 }
 
@@ -121,7 +121,7 @@ export function renderPlansPanel(saved, plans, { config, saveSettings }) {
     root.innerHTML = `
         <div class="gf-card">
             <div class="gf-card-title">Story plans</div>
-            <div class="gf-muted-sm">Experimental. One plan at a time drops small hints into the story. Follow them or ignore them: a plan never decides what you do. It works without you reading anything here.</div>
+            <div class="gf-muted-sm">Experimental. One plan at a time drops small hints into the story. Follow them or ignore them: a plan never decides what you do. If you never follow up, it may come to you once, and you can turn it away. It works without you reading anything here.</div>
             ${runHtml(state)}
             ${settingsHtml(resolvePlanningConfig(config))}
             ${tally.rated ? `<div class="gf-kv"><span>You would play</span><strong>${tally.yes} of ${tally.rated} rated</strong></div>` : ''}

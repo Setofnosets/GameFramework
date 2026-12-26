@@ -21,7 +21,7 @@ import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { projectPlayerCard } from '../../modules/player-card.js';
 import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../modules/writing-craft.js';
 import { DEFEAT_CYOA_NOTE, DEFEAT_CYOA_SLOTS, buildDefeatLock, isDefeatOn } from '../../modules/defeat.js';
-import { activeRun, buildPlanNote, isPlanBlocked, planScene, withholdPlanFact } from '../../modules/plan-run.js';
+import { activeRun, buildAwayNote, buildPlanNote, isPlanBlocked, planScene, withholdPlanFact } from '../../modules/plan-run.js';
 import { combatAftermathOrders } from './verdict-orders.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
@@ -31,6 +31,7 @@ import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../dec
  *   state: Record<string, any>,
  *   modules: Record<string, any>,
  *   recentText?: string,
+ *   userText?: string,
  *   userName?: string,
  *   tokenizer?: (text: string) => number,
  * }} params
@@ -40,6 +41,7 @@ export function composePromptZones({
     state = {},
     modules = {},
     recentText = '',
+    userText = '', // the message this reply answers
     userName = '{{user}}',
     tokenizer = null,
     activeLoreEntries = [],
@@ -378,7 +380,7 @@ export function composePromptZones({
 
     // Story plan: outside the budget, so a hint is never trimmed away, and well before the end, so it stays light.
     const planNote = planAllowed && !isPlanBlocked({ config, state, combatBoardActive, pendingCombatOutcome })
-        ? buildPlanNote(planRun, { scene: planScene(config, state), recentText, userName })
+        ? buildPlanNote(planRun, { scene: planScene(config, state), recentText, userText, userName }) || buildAwayNote(config, state.planning, { userName })
         : null;
     if (planNote?.text) {
         breakdown.push({

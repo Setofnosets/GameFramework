@@ -660,6 +660,34 @@ describe('a running plan', () => {
         requests.length = 0;
     }
 
+    it('makes the first move once, at a natural break, and lets the player end it', async () => {
+        const MOVE = 'The buyer knocks and asks for Tomas by name.';
+        await begin({ plans: [story({ hints: [{ text: HINT, question: 'where the coins came from', needs: '' }] })] });
+        await turn('I sit.', 'New coins on the bar.', shown);
+        for (let i = 0; i < 6; i++) expect(await turn('I talk to Mirel.', 'She talks.', { before: { plan__route: 0.05, plan__pause: 0.95, plan__busy: 0.05 } })).not.toContain(MOVE);
+        expect(asked('plan__pause')).toBe(0);
+        expect(await turn('I haggle with Mirel.', 'She haggles.', { before: { plan__pause: 0.9, plan__busy: 0.8 } })).not.toContain(MOVE);
+        const text = await turn('I rest until evening.', 'Someone knocks: a man, asking for Tomas.', { before: { plan__pause: 0.9, plan__busy: 0.05 }, ...shown });
+        expect(text).toContain(MOVE);
+        expect(text).not.toContain(SECRET);
+        expect(run().phase).toBe('offered');
+
+        // A swipe takes the visitor back and lets the new reply bring them.
+        expect(await swipe('Rain falls.', { after: { plan__shown: 0.1 } })).toContain(MOVE);
+        expect(run()).toMatchObject({ phase: 'ready', moveTries: 1 });
+        stMocks.chat.at(-1).swipe_id = 0;
+        await emit('message_swiped', stMocks.chat.length - 1);
+        expect(run().phase).toBe('offered');
+
+        const goodbye = await turn('"He is not here." I shut the door.', 'Steps fade away.', { before: { plan__reaction: { type: 'choice', choice: 'away' } } });
+        expect(goodbye).toContain(`Alex turned this away: ${MOVE}`);
+        expect(planning()).toMatchObject({ run: null, closed: [{ reason: 'refused' }] });
+        expect(rt.store.getState('notebook').truths).toHaveLength(0);
+        expect(await turn('I wait.', 'Night comes.', { before: { plan__pause: 0.95, plan__busy: 0.05 } })).toContain('Nobody comes back about it');
+        await turn('I sleep.', 'Morning comes.');
+        expect(await turn('I get up.', 'Gulls cry.')).not.toContain('<Story_Note>');
+    });
+
     it('forgets a hint with the reply that was swiped away, and offers it again', async () => {
         await begin();
         await turn('I sit.', 'New coins on the bar.', shown);

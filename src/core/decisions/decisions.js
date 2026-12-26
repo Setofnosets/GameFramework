@@ -1214,8 +1214,8 @@ export function buildPostTurnDecisionQuestions({
         location: state.world?.location || '',
         time: state.world?.time || '',
         recentContext: String(recentText || '').slice(-1500),
-        // A hint can sit anywhere in a long reply.
-        latestReply: String(latestAssistantText || '').slice(0, plan?.state.detail ? 12000 : 3000),
+        // A hint or a first move can sit anywhere in a long reply.
+        latestReply: String(latestAssistantText || '').slice(0, plan?.questions.plan__shown ? 12000 : 3000),
     };
 
     return { state: requestState, questions, meta };

@@ -8,6 +8,7 @@ import { npcsModule } from '../src/modules/npcs.js';
 import { worldModule } from '../src/modules/world.js';
 import { planningModule } from '../src/modules/planning.js';
 import {
+    buildAwayNote,
     buildPlanNote,
     isPlanBlocked,
     needsRewrite,
@@ -141,6 +142,149 @@ describe('life of a plan', () => {
         expect(needsRewrite(run(start(), show('h1'), ticks(3), show('h2'), ticks(11)).run)).toBe(true);
         const rewrite = { rewrite: { key: K, hints: ['x'] } };
         expect(needsRewrite(run(start(), rewrite, rewrite, rewrite, ticks(9)).run)).toBe(false);
+    });
+});
+
+describe('the first move', () => {
+    const LULL = player({ route: false, lull: true });
+    const waiting = (plan = SMALL) => run(start(plan), show('h1'), player({ reaction: 'none' }), ticks(6)); // ready, and nothing came of the hint
+    const made = [LULL, tick('move'), judge({ shown: true })];
+
+    it('comes only after the player had time to follow the hint, and only at a natural break', () => {
+        for (const n of [0, 3, 5]) expect(run(start(SMALL), show('h1'), ticks(n), LULL).run.mayMove).toBe(false);
+        const s = waiting();
+        expect(s.run.mayMove).toBe(true);
+        expect(note(s).sent).toBe('');
+        expect(note(more(s, player({ lull: false }))).sent).toBe('');
+        const { text, sent } = note(more(s, LULL));
+        expect(sent).toBe('move');
+        expect(text).toContain('Let this happen in this reply: The buyer knocks.');
+        expect(text).toContain('refuse it or walk away');
+        for (const hidden of [FACT, PLAN.purpose, PLAN.want]) expect(text).not.toContain(hidden);
+        // One break is good for one reply.
+        expect(more(s, LULL, tick()).run.lull).toBe('');
+    });
+
+    it('needs enough hints on the page, something to do, and a player who turned nothing away', () => {
+        expect(run(start(), show('h1'), ticks(12), LULL).run).toMatchObject({ phase: 'hinting', mayMove: false });
+        expect(run(start({ ...SMALL, firstMove: '' }), show('h1'), ticks(12)).run.mayMove).toBe(false);
+        expect(run(start(SMALL), show('h1'), player({ reaction: 'away' }), ticks(12)).run.mayMove).toBe(false);
+        // An extra hint gives the player new time to answer.
+        const extra = run(start(), show('h1'), ticks(3), show('h2'), ticks(6), show('h3'));
+        expect(extra.run).toMatchObject({ phase: 'ready', mayMove: false });
+        expect(more(extra, ticks(6)).run.mayMove).toBe(true);
+    });
+
+    it('goes before an extra hint, but not in the same reply', () => {
+        const s = run(start(), show('h1'), ticks(3), show('h2'), ticks(6));
+        expect(note(s).sent).toBe('h3');
+        expect(note(more(s, LULL))).toMatchObject({ sent: 'move', text: expect.not.stringContaining(PLAN.hints[2].text) });
+    });
+
+    it('leaves the answer to the player, and opens when they take it up', () => {
+        const s = more(waiting(), made);
+        expect(s.run).toMatchObject({ phase: 'offered', moved: true, replies: 0, mayMove: false });
+        const { text, sent } = note(s, { scene: AWAY });
+        expect(sent).toBe('');
+        expect(text).toContain('take up, refuse or ignore');
+        expect(text).toContain('Still unexplained: where the coins came from. If Alex asks');
+        expect(text).not.toContain(FACT);
+        for (const yes of [{ reaction: 'follows' }, { route: true, reaction: 'none' }]) expect(more(s, player(yes)).run.phase).toBe('open');
+        expect(note(more(s, player({ reaction: 'follows' }))).text).toContain(FACT);
+    });
+
+    it('ends for good when the player turns it away, and fades when they ignore it', () => {
+        const s = more(waiting(), made);
+        const refused = more(s, player({ route: true, reaction: 'away' }));
+        expect(refused).toMatchObject({ run: null, rest: 5, closed: [{ reason: 'refused', hints: [PLAN.hints[0].text, PLAN.firstMove] }] });
+        const ignored = more(s, player({ reaction: 'none' }), ticks(5));
+        expect(ignored.run.phase).toBe('offered');
+        expect(note(ignored).sent).toBe('');
+        expect(more(ignored, tick()).closed[0].reason).toBe('expired');
+    });
+
+    it('keeps what was turned away out of the next few replies', () => {
+        const config = { modules: { planning: true } };
+        const away = (s) => buildAwayNote(config, s, { userName: 'Alex' });
+        const refused = more(waiting(), made, player({ reaction: 'away' }));
+        expect(away(refused)).toMatchObject({ key: '', sent: '', text: expect.stringContaining('Alex turned this away: The buyer knocks.') });
+        expect(away(refused).text).not.toContain(FACT);
+        expect(away(more(refused, ticks(2)))).toBeTruthy();
+        expect(away(more(refused, ticks(3)))).toBe(null);
+        expect(away({ ...refused, paused: true })).toBe(null);
+        expect(buildAwayNote({ modules: {} }, refused)).toBe(null);
+        // Turning a hint away twice ends the plan too, but nobody came who could come back.
+        expect(run(start(SMALL), show('h1'), player({ reaction: 'away' }), player({ reaction: 'away' })).away).toBe(null);
+    });
+
+    it('tries twice when the narrator leaves it out, and never again when nobody could tell', () => {
+        const left = [LULL, tick('move'), judge({ shown: false })];
+        const once = more(waiting(), left);
+        expect(once.run).toMatchObject({ phase: 'ready', mayMove: false });
+        const again = more(once, ticks(3));
+        expect(again.run.mayMove).toBe(true);
+        expect(more(again, left, ticks(5)).run.mayMove).toBe(false);
+        expect(more(waiting(), LULL, tick('move'), ticks(8)).run.mayMove).toBe(false);
+    });
+
+    it('waits long before the next one, also in another plan', () => {
+        const refused = more(waiting(), made, player({ reaction: 'away' }));
+        expect(refused.moveRest).toBe(20);
+        const next = more(refused, ticks(5), { start: { key: K, draft: 'd2', plan: SMALL } }, show('h1'), ticks(13));
+        expect(next).toMatchObject({ moveRest: 1, run: { mayMove: false } });
+        expect(more(next, tick()).run.mayMove).toBe(true);
+        // Chats from before first moves have no count yet.
+        const old = waiting();
+        delete old.moveRest;
+        expect(more(old, tick())).toMatchObject({ moveRest: 0, run: { mayMove: true } });
+    });
+
+    it('keeps the plan as it is once the move is made', () => {
+        const s = more(waiting(), made);
+        expect(more(s, { rewrite: { key: K, hints: ['x'], firstMove: 'Something else.' } }).run).toMatchObject({ firstMove: PLAN.firstMove, rewrites: 0 });
+        expect(needsRewrite({ ...s.run, age: 99 })).toBe(false);
+    });
+
+    it('asks for a break only when a move is due, and how the player took it only once it is made', () => {
+        const keys = (q) => Object.keys(q.questions);
+        expect(keys(planQuestionsBefore(run(start(SMALL), show('h1'), ticks(5)).run))).toEqual(['plan__route']);
+        expect(keys(planQuestionsBefore(waiting().run))).toEqual(['plan__route', 'plan__pause', 'plan__busy']);
+        const after = planQuestionsAfter(more(waiting(), LULL, tick('move')).run);
+        expect(after.state.event).toBe(PLAN.firstMove);
+        expect(keys(after)).toEqual(['plan__shown', 'plan__broken']);
+        const offered = planQuestionsBefore(more(waiting(), made, ticks(2)).run);
+        expect(keys(offered)).toEqual(['plan__route', 'plan__reaction']);
+        expect(offered.state.event).toBe(PLAN.firstMove);
+        const breakAt = (pause, busy) => readPlanAnswersBefore({ plan__pause: { type: 'noul', noul: pause }, ...(busy === undefined ? {} : { plan__busy: { type: 'noul', noul: busy } }) });
+        expect(breakAt(0.9, 0.1)).toEqual({ lull: true });
+        expect(breakAt(0.1, 0.1)).toEqual({ lull: false });
+        // Waiting quietly behind the crates while guards search the pier.
+        expect(breakAt(0.95, 0.85)).toEqual({ lull: false });
+        expect(breakAt(0.95)).toEqual({ lull: false });
+    });
+
+    it('works with the Clerk alone', () => {
+        const prompt = (planning) => buildClerkMessages({ config: { ...createDefaultConfig('narrative_adventure'), modules: { planning: true }, decisions: { enabled: false } }, state: { planning }, latestAssistantText: 'x' }).map(m => m.content).join('\n');
+        expect(prompt(run(start(SMALL), show('h1'), ticks(5)))).not.toContain('storyNote.atRest');
+        expect(prompt(waiting())).toMatch(/storyNote\.atRest[^]*storyNote\.busy/);
+        const s = more(waiting(), judge({ lull: true }));
+        expect(note(s).sent).toBe('move');
+        // Nobody has judged what the player does next, but speech is easy to see.
+        for (const userText of ['"Sit with me," I say.', '\u201CSit.\u201D', '\u2014Hola, \u00BFqui\u00E9n eres?']) expect(note(s, { userText }).sent).toBe('');
+        expect(note(s, { userText: 'I go up to my well-kept room.' }).sent).toBe('move');
+        const judged = note(more(waiting(), LULL), { userText: '"Good night," I say, and go up to bed.' });
+        expect(judged.sent).toBe('move');
+        const sent = prompt(more(s, tick('move')));
+        expect(sent).toContain('storyNote.shown');
+        expect(sent).toContain(PLAN.firstMove);
+        // The Clerk may run twice on the reply that made the move. The player has not answered yet.
+        expect(prompt(more(s, tick('move'), judge({ shown: true })))).not.toContain('storyNote.turnedAway');
+        const asked = prompt(more(s, tick('move'), judge({ shown: true }), tick()));
+        for (const key of ['takenUp', 'turnedAway']) expect(asked).toContain(`storyNote.${key}`);
+        for (const hidden of [FACT, PLAN.purpose, PLAN.want]) expect(asked).not.toContain(hidden);
+        expect(readPlanClerkReport({ route: false, takenUp: true, turnedAway: false, answered: true })).toEqual({ judge: { broken: false }, player: { route: false, reaction: 'follows' } });
+        expect(readPlanClerkReport({ atRest: true, busy: false })).toEqual({ judge: { lull: true }, player: null });
+        for (const no of [{ atRest: true, busy: true }, { atRest: false, busy: false }, { atRest: true }]) expect(readPlanClerkReport(no).judge).toEqual({ lull: false });
     });
 });
 

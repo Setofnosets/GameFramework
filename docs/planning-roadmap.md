@@ -4,7 +4,7 @@ Status: draft spec, 2026-12-25. Decided: plans may make the first move (section 
 
 Build order: **(1) planner only → (2) one active plan → (3) first moves → (4) waiting plans, Library casting.**
 
-Progress: step 1 built. First verdict: 9 of 11 rated plans were worth playing, but they were too tame. The planner is now bolder, names new characters and has settings (section 11); drafts made with those still need rating. Step 2 built (`src/modules/plan-run.js`) and played live on 2026-12-25 with a real narrator, Clerk and Decisions model, in a temporary chat: hints, a swipe, a wrong lead, a turned-away hint and openings, with and without the Decisions model. What that changed is marked *(live)* below. Still to judge: longer play in real chats. Drafting is automatic now, and **Draft plans** in the Plans tab still works.
+Progress: step 1 built. First verdict: 9 of 11 rated plans were worth playing, but they were too tame. The planner is now bolder, names new characters and has settings (section 11); drafts made with those still need rating. Step 2 built (`src/modules/plan-run.js`) and played live on 2026-12-25 with a real narrator, Clerk and Decisions model, in a temporary chat: hints, a swipe, a wrong lead, a turned-away hint and openings, with and without the Decisions model. What that changed is marked *(live)* below. Step 3 built and tried on 2026-12-25 with the real narrator, Clerk and Decisions model, in a scripted scene outside SillyTavern: first moves at a break and in busy moments, taken up, refused and ignored, with and without the Decisions model. Still to judge: longer play in real chats. Drafting is automatic now, and **Draft plans** in the Plans tab still works.
 
 Builds on: the Defeat State pattern (`src/modules/defeat.js`, `src/host/defeat-director.js`), Author's Notebook, World State threads and seeds, NPC Bank, the Decisions passes before and after each reply.
 
@@ -42,6 +42,7 @@ A fact is either **borrowed** (it already exists as a Notebook truth, NPC secret
 | Waiting | Drafted, nothing on the page | It gets the active slot |
 | Hinting | Active, placing its hints | Its hints are shown: 1 for small, 2 for medium (a third is optional) |
 | Ready | Hints shown, waiting for an opening | The player takes a route, or the story makes a first move |
+| Offered | The story made its first move; the player has not taken it up | The player takes it up (open), turns it away (closed as refused), or ignores it for 6 replies (expired) |
 | Open | The situation is on the page | The player has dealt with it, or the reply limit passes |
 | Closed | Done, refused, broken, expired or dropped by the player | — |
 
@@ -65,6 +66,14 @@ The guard also stays for the first 5 replies after a hint, when the player may a
 
 The guard is needed because the narrator doesn't know the fact. Without it, the narrator would invent an innocent answer as soon as the player asks.
 
+**First move** (ready, at a natural break):
+
+> Let this happen in this reply: the buyer knocks and asks for Tomas by name. Fit it to where the player is right now. It comes to them and waits for an answer: they can take it up, refuse it or walk away. It takes nothing from them, does not hurt or trap them, and settles nothing. Do not say what is behind it. Stop there, before the player reacts.
+
+**Offered** (until the player answers): what came, that it is theirs to take up, refuse or ignore, and that it leaves quietly if they pay it no attention. The guard stays, without "do not bring it up". The narrator still does not know the fact.
+
+**Turned away** (3 replies after a refused first move): it is over, nobody comes back about it, and no letter or message follows. *(live)* Without this the plan ended, but the narrator pushed a note about it under the door the next morning.
+
 **Opening** (open): the fact, the situation, and one line saying that how it turns out is up to the player. This is the first time the narrator learns the fact.
 
 Placement: outside the token budget, so the budgeter can't drop a step on some replies and not others. It goes before the NPC block, not at the very end like the defeat lock, because the last lines carry the most weight and a hint should stay light.
@@ -76,10 +85,14 @@ A step takes the mood of the current scene. The opening uses the plan's mood, dr
 The story may open a plan itself. **All** of these must hold:
 
 - The plan is Ready, so the player has already seen at least one hint.
-- The player has had some replies to open it themselves and hasn't.
-- It is a natural break: the location just changed, time jumped, the scene phase is `Breather`, or the player's message only waits or passes time.
-- Nothing is in the way: no fight, no fight result still being told, no defeat, no intimate contest, and the player's message doesn't start something of its own.
-- There has been no other first move recently.
+- The player has had some replies to open it themselves and hasn't. They have not turned one of its hints away either.
+- It is a natural break: the player's message ends with them waiting, resting, travelling, arriving or idle, **and** it does not leave them in danger, hiding, busy, facing someone who waits for an answer, or in an intimate moment.
+- Nothing is in the way: no fight, no fight result still being told, no defeat, no intimate contest.
+- There has been no other first move recently, in this plan or another.
+
+The checks judge the break, not a comparison of location and time: the Clerk words the same place differently from reply to reply. *(live)* It takes two questions. With one, waiting behind the crates while guards search the pier counted as a break.
+
+A first move goes before an extra hint when both are due.
 
 **What it may do:** put something in front of the player, such as a visitor, a message, news, an object or an event nearby.
 
@@ -90,9 +103,11 @@ The story may open a plan itself. **All** of these must hold:
 | The buyer knocks and asks for Tomas by name | The buyer's men have already emptied the safehouse |
 | A letter arrives in handwriting the player knows | The letter makes the player remember betraying someone |
 
-**If the narrator skips it:** try again at the next natural break. After two skipped tries, the story stops trying and only the player can open the plan.
+**If the narrator skips it:** try again at the next natural break. After two skipped tries, the story stops trying and only the player can open the plan. If nobody could tell whether it happened, there is no second try, since that could bring the same visitor twice.
 
-**If the player turns it away:** the plan closes as refused. It never gets a second first move. What happened stays true and can feed a later plan after the rest.
+**If the player turns it away:** the plan closes as refused. It never gets a second first move, and the narrator is told to let it rest (section 4). What happened stays true and can feed a later plan after the rest.
+
+**If the player ignores it:** it leaves by itself, and the plan expires after 6 replies.
 
 ## 6. Checks
 
@@ -101,19 +116,22 @@ Small questions added to passes that already exist, all yes/no except the second
 | When | Question | Asked |
 |---|---|---|
 | Before the reply | Does the player's message take one of the routes? | From the first shown hint until open |
-| Before the reply | How does it treat the last hint or first move: follows it up, no reaction, or turns it away? | Once, right after a hint or first move is shown |
-| Before the reply | Does it start something that shouldn't be interrupted? | Only when a first move is due |
+| Before the reply | How does it treat the last hint: follows it up, no reaction, or turns it away? | Once, right after a hint is shown |
+| Before the reply | How does it treat the first move, in the same three ways? | Every reply while offered |
+| Before the reply | Does it end with the player waiting, resting, travelling, arriving or idle? | Only when a first move is due |
+| Before the reply | Does it leave them in the middle of something? | Only when a first move is due |
 | After the reply | Is the step, or the first move, on the page? | Only when one was sent |
 | After the reply | Is the purpose now impossible, or the open question already answered? | While hinting or ready |
 | After the reply | Has the player dealt with the situation? | While open |
 
 - Judging the player's message *before* the reply means the narrator already has the fact when the player confronts Tomas.
 - *(live)* A route counts only when the player asks about the exact open question or does one of the listed things. With looser wording, a different lead about the same crime opened the plan.
-- *(live)* Yes means 0.6 or more, except for "is the hint on the page?" (0.4): hints in passing score as low as 0.5, missing ones 0.16 at most.
+- *(live)* Yes means 0.6 or more, except for "is the hint on the page?" (0.4): hints in passing score as low as 0.5, missing ones 0.16 at most. For "in the middle of something" it is 0.5: natural breaks scored 0.55 at most and mostly under 0.25, busy moments 0.64 or more.
+- *(live)* The first move must itself take place. With "or at least beginning", boots on the stairs counted as the visitor.
 - *(live)* A dodge or a lie is not an answer. The Clerk took one for the answer and ended the plan just as the player asked, so a direct question now always wins over "already answered".
 - *(live)* The Clerk can take a minute. When the player has already gone on, the next plan starts on the newest reply instead of waiting for a quiet moment.
 - The pass before a reply is skipped when it has no questions, so with few other Decisions tasks on, a plan can add that call.
-- **Without the Decisions model**, the Clerk answers in its normal pass. Openings are then noticed one reply late, and the guard covers the gap. A first move then relies on the world state alone to find a break.
+- **Without the Decisions model**, the Clerk answers in its normal pass. Openings are then noticed one reply late, and the guard covers the gap. It judges the break on the player's last message and the reply to it, so the first move comes one message later. Nothing judges that new message, except that speech in it (quotation marks or a dialogue dash) holds the move back. *(live)* Telling the narrator to skip the move when the player is busy does not work: it made the move in 7 of 8 replies across two busy scenes. So a player who goes from resting straight into something without speaking can still be interrupted.
 - The Clerk gets the steps and routes but never the purpose or the invented fact, because it could record them as if they had happened.
 - The check after a reply normally reads only its first 3,000 characters. When a step was sent it reads up to 12,000, so a hint in the middle of a long reply is not missed and sent again.
 - Code can catch some breaks without a question, such as a cast member deleted from the NPC Bank or a cited record that is gone. NPC records have no "dead" marker, so a death needs the question.
@@ -226,6 +244,9 @@ Still fixed numbers:
 | Replies the player gets before a first move | 6 |
 | Replies between first moves | 20 |
 | Longest an open plan lasts | 6 replies |
+| Replies an ignored first move waits | 6 |
+| Tries for a first move the narrator skips | 2, with 3 quiet replies between |
+| Replies that keep a refused first move away | 3 |
 | Rest after a plan closes | 5 replies |
 | Quiet replies when nobody could tell if a hint was shown | 3 |
 | Quiet replies once the plan is Ready, before an extra hint | 6 |

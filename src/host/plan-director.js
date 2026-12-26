@@ -319,7 +319,7 @@ export function createPlanDirector({ store, getConfig, getRuntime, stampLastUser
         /** Counts a narrator reply. */
         onReply(msgIndex) {
             const s = isOn() ? state() : null;
-            if (!s || s.paused || isBlocked() || (!s.run && !s.rest) || !storyText(getChat()[msgIndex]?.mes)) return;
+            if (!s || s.paused || isBlocked() || (!s.run && !s.rest && !s.moveRest) || !storyText(getChat()[msgIndex]?.mes)) return;
             record(anchorAt(msgIndex), 'plan_tick', { tick: told || { key: '', sent: '' } });
             told = null;
         },

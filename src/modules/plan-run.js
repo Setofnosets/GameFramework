@@ -1,10 +1,11 @@
 /**
- * The running story plan (docs/planning-roadmap.md, step 2). One plan at a time; the narrator gets
- * one small step of it, never the whole.
+ * The running story plan (docs/planning-roadmap.md, steps 2 and 3). One plan at a time; the narrator
+ * gets one small step of it, never the whole.
  *
  *   hinting -> its hints are placed in the story, one by one
  *   ready   -> enough hints are on the page; the player may pick one up
- *   open    -> the player did: the narrator learns the hidden fact and plays the situation
+ *   offered -> the player did not, so the story brought the matter to them, once
+ *   open    -> the player took it up: the narrator learns the hidden fact and plays the situation
  *
  * Results of a reply hang on that reply and results of a message on that message, so a swipe
  * undoes a hint. Pure JS — zero DOM/SillyTavern dependencies.
@@ -18,12 +19,22 @@ const HINTS_NEEDED = { small: 1, medium: 2 };
 /** Replies a plan gets to place its hints, to be picked up once they are placed, and to play out. */
 const HINT_WINDOW = { small: 10, medium: 30 };
 const READY_WINDOW = 20;
+const OFFERED_WINDOW = 6;
 const OPEN_WINDOW = 6;
 /** Replies without a new hint after: one was shown, one was ignored, nobody could tell, all needed ones are shown. */
 const QUIET = { shown: 3, missed: 5, unsure: 3, ready: 6 };
 /** Times a hint is offered before the narrator's silence counts as a no. */
 const MAX_TRIES = 3;
 const MAX_REFUSALS = 2;
+/** The first move: `sent` holds this instead of a hint's id. */
+const MOVE = 'move';
+/** Replies the player gets to follow a hint before the story may make the first move. */
+const MOVE_AFTER = 6;
+const MAX_MOVE_TRIES = 2;
+/** Replies between two first moves, across plans. */
+const MOVE_REST = 20;
+/** Replies in which the narrator is told not to bring back what the player turned away. */
+const KEEP_AWAY = 3;
 /** Replies between two plans. */
 export const PLAN_REST = 5;
 /** The planner rewrites what is not on the page yet when no hint suits the scene, or after a while. */
@@ -39,6 +50,8 @@ const DRAFT_FRESH_FOR = 20;
 const YES = 0.6;
 /** A subtle hint scores low, and missing one makes the narrator tell it twice. Replies without it score far below this. */
 const SHOWN_YES = 0.4;
+/** A first move that breaks into something is worse than one that waits. */
+const BUSY_YES = 0.5;
 
 export const PLAN_ENDINGS = {
     done: 'Played out',
@@ -78,6 +91,8 @@ export function isPlanBlocked({ config, state = {}, combatBoardActive = false, p
 export const emptyRunState = () => ({
     run: null,
     rest: 0, // replies until the next plan may start
+    moveRest: 0, // replies until the story may make a first move again
+    away: null, // { event, left }: a first move the player just turned away, and for how many replies to keep it away
     paused: false,
     avoid: [], // kinds the player does not want in this chat
     closed: [], // { draft, plan, kind, reason, hints }, oldest first
@@ -105,18 +120,29 @@ const newRun = ({ key, draft, plan }) => ({
     age: 0, // replies since the hints were written
     sinceHint: 0, // replies since the last one was shown
     rewrites: 0,
-    sent: '', // the hint the latest reply was asked to show
+    sent: '', // what the latest reply was asked to show: a hint's id or MOVE
     tries: 0,
     react: 0, // 2: the player has not answered the last hint yet; 1: they just did
     refusals: 0,
+    moveTries: 0,
+    moved: false, // the first move is on the page
+    lull: '', // a natural break: 'now', judged on the player's message, or 'before', on the reply it answers
+    mayMove: false, // the story may make the first move at the next natural break
 });
+
+/** The player had time to follow a hint and did not, but never turned one away either. */
+const isMoveDue = ({ run, moveRest }) => run.phase === 'ready' && Boolean(run.firstMove) && !run.sent && !run.quiet
+    && run.sinceHint >= MOVE_AFTER && !run.refusals && run.moveTries < MAX_MOVE_TRIES && !moveRest;
+
+/** From here on nothing of the plan is still waiting to be written into the story. */
+const isTold = (run) => run.phase === 'offered' || run.phase === 'open';
 
 /** Applies one journal entry to a cloned module state. Returns what changed, without spoilers. */
 export function applyRunDelta(state, delta) {
     const applied = [];
     const close = (reason) => {
         const r = state.run;
-        state.closed = [...state.closed, { draft: r.draft, plan: r.plan, kind: r.kind, reason, hints: shownHints(r).map(h => h.text) }].slice(-MAX_CLOSED);
+        state.closed = [...state.closed, { draft: r.draft, plan: r.plan, kind: r.kind, reason, hints: [...shownHints(r).map(h => h.text), ...(r.moved ? [r.firstMove] : [])] }].slice(-MAX_CLOSED);
         state.run = null;
         state.rest = PLAN_REST;
         applied.push('Story plan ended');
@@ -142,6 +168,8 @@ export function applyRunDelta(state, delta) {
 
     if (delta.tick) {
         const run = state.run;
+        state.moveRest = Math.max(0, (state.moveRest || 0) - 1);
+        if (state.away) state.away = state.away.left > 1 ? { ...state.away, left: state.away.left - 1 } : null;
         if (!run) state.rest = Math.max(0, state.rest - 1);
         else {
             const wasQuiet = run.quiet > 0;
@@ -153,16 +181,24 @@ export function applyRunDelta(state, delta) {
             const previous = run.hints.find(h => h.id === run.sent);
             // Offered often enough, and nobody could say whether it ever showed up.
             if (previous && run.tries >= MAX_TRIES) { previous.state = 'skipped'; run.tries = 0; }
-            const hint = delta.tick.key === run.key ? run.hints.find(h => h.id === delta.tick.sent && !h.state) : null;
+            // Nobody could say whether the first move showed up, and trying again could bring the same visitor twice.
+            if (run.sent === MOVE) run.moveTries = MAX_MOVE_TRIES;
+            run.lull = '';
+            const sent = delta.tick.key === run.key ? delta.tick.sent : '';
+            const hint = sent && run.hints.find(h => h.id === sent && !h.state);
             run.sent = hint?.id || '';
-            if (hint) {
+            if (sent === MOVE && run.phase === 'ready') {
+                run.sent = MOVE;
+                run.moveTries += 1;
+                run.quiet = QUIET.unsure;
+            } else if (hint) {
                 run.tries += 1;
                 run.idle = 0;
                 run.quiet = QUIET.unsure; // until a check says more
             } else if (!wasQuiet && run.phase === 'hinting') run.idle += 1;
 
-            const limit = run.phase === 'open' ? OPEN_WINDOW : run.phase === 'ready' ? READY_WINDOW : HINT_WINDOW[run.size] || HINT_WINDOW.small;
-            // The last reply may still show the hint it was given, so it is judged first.
+            const limit = { open: OPEN_WINDOW, offered: OFFERED_WINDOW, ready: READY_WINDOW }[run.phase] || HINT_WINDOW[run.size] || HINT_WINDOW.small;
+            // The last reply may still show what it was given, so it is judged first.
             if (run.replies >= limit && !run.sent) close(run.phase === 'open' ? 'done' : 'expired');
             else if (run.replies > limit) close('expired');
         }
@@ -172,12 +208,22 @@ export function applyRunDelta(state, delta) {
 
     if (same(delta.judge)) {
         const run = state.run;
-        const { shown, broken, resolved } = delta.judge;
+        const { shown, broken, resolved, lull } = delta.judge;
         const hint = run.hints.find(h => h.id === run.sent);
         if (run.phase === 'open') {
             if (resolved) close('done');
         } else {
-            if (hint && shown === true) {
+            if (lull) run.lull = 'before';
+            if (run.sent === MOVE && shown !== undefined) {
+                run.sent = '';
+                if (shown) {
+                    run.moved = true;
+                    run.quiet = 0;
+                    state.moveRest = MOVE_REST;
+                    setPhase('offered');
+                    applied.push('Story plan: first move made');
+                }
+            } else if (hint && shown === true) {
                 hint.state = 'shown';
                 Object.assign(run, { sent: '', tries: 0, react: 2, sinceHint: 0, quiet: QUIET.shown });
                 applied.push('Story plan: hint shown');
@@ -196,13 +242,17 @@ export function applyRunDelta(state, delta) {
 
     if (same(delta.player) && state.run.phase !== 'open') {
         const run = state.run;
-        const { route, reaction } = delta.player;
+        const { route, reaction, lull } = delta.player;
+        const offered = run.phase === 'offered';
         run.react = 0;
+        if (lull !== undefined) run.lull = lull ? 'now' : '';
         if (reaction === 'away') {
             run.refusals += 1;
             run.quiet = Math.max(run.quiet, QUIET.missed);
-            if (run.refusals >= MAX_REFUSALS) close('refused');
-        } else if (route && shownHints(run).length) {
+            // The story asked once, and the answer was no.
+            if (offered) state.away = { event: run.firstMove, left: KEEP_AWAY };
+            if (offered || run.refusals >= MAX_REFUSALS) close('refused');
+        } else if ((route && shownHints(run).length) || (offered && reaction === 'follows')) {
             setPhase('open');
             Object.assign(run, { sent: '', quiet: 0 });
             applied.push('Story plan opened');
@@ -210,7 +260,7 @@ export function applyRunDelta(state, delta) {
         else if (reaction === 'follows') run.quiet = Math.min(run.quiet, 1);
     }
 
-    if (same(delta.rewrite) && state.run.phase !== 'open') {
+    if (same(delta.rewrite) && !isTold(state.run)) {
         const run = state.run;
         const { fits, hints = [], routes = [], firstMove, mood } = delta.rewrite;
         if (fits === false) close('broken');
@@ -227,6 +277,7 @@ export function applyRunDelta(state, delta) {
     }
 
     if (same(delta.close)) close(PLAN_ENDINGS[delta.close.reason] ? delta.close.reason : 'dropped');
+    if (state.run) state.run.mayMove = isMoveDue(state);
     return applied;
 }
 
@@ -245,7 +296,7 @@ export function waitingPlan(state, messageCount = 0) {
 
 /** True when the parts of the plan that are not on the page yet should be written again. */
 export function needsRewrite(run) {
-    if (!run || run.phase === 'open' || run.rewrites >= MAX_REWRITES) return false;
+    if (!run || isTold(run) || run.rewrites >= MAX_REWRITES) return false;
     if (run.age >= REWRITE_AFTER) return true;
     return run.phase === 'hinting' && (run.idle >= IDLE_BEFORE_REWRITE || !run.hints.some(h => !h.state));
 }
@@ -261,6 +312,12 @@ export function planScene(config, state = {}) {
     return { known, present: Object.fromEntries(present.map((c, i) => [`c${i}`, c])) };
 }
 
+/** Quotation marks, or a dash that opens a line of dialogue. */
+const SPEECH = /["\u201C\u201D\u201E\u00AB\u00BB\u300C\u300D\u300E\u300F]|^\s*[\u2014\u2013-]\s*\S/m;
+const asNote = (lines) => {
+    const body = lines.filter(Boolean);
+    return body.length ? `<Story_Note>\nPrivate note for the narrator. Never mention it.\n${body.join('\n')}\n</Story_Note>` : '';
+};
 const openQuestions = (run) => shownHints(run).map(h => h.question || `the meaning of this detail: "${h.text}"`);
 const personLabel = (c) => {
     const role = [c.as && `called "${c.as}" so far`, c.role !== c.name && c.role].filter(Boolean).join('; ').replace(/\.$/, '');
@@ -278,12 +335,12 @@ export function descriptionForms(as) {
 }
 
 /**
- * This turn's private note for the narrator: a hint to place, what must stay unexplained, or, once
- * open, the situation itself. `sent` is the id of the hint in it.
+ * This turn's private note for the narrator: a hint to place, the first move, what must stay
+ * unexplained, or, once open, the situation itself. `sent` says which hint or that it is the move.
  *
  * @returns {{ text: string, key: string, sent: string } | null}
  */
-export function buildPlanNote(run, { scene = { known: false, present: {} }, recentText = '', userName = '{{user}}' } = {}) {
+export function buildPlanNote(run, { scene = { known: false, present: {} }, recentText = '', userText = '', userName = '{{user}}' } = {}) {
     if (!run) return null;
     const u = userName || '{{user}}';
     const lines = [];
@@ -303,25 +360,45 @@ export function buildPlanNote(run, { scene = { known: false, present: {} }, rece
         const unnamed = run.cast.filter(c => c.as);
         const isHere = (name) => [name, ...unnamed.filter(c => c.name === name).flatMap(c => descriptionForms(c.as))].some(n => whoIs(scene.present, n));
         const suits = (h) => !h.needs || !scene.known || isHere(h.needs);
-        const hint = run.quiet ? null : run.hints.find(h => !h.state && suits(h));
-        if (hint) {
+        const offered = run.phase === 'offered';
+        // A break judged on the reply says nothing about what the player does next. Starting a talk is easy to see.
+        const move = Boolean(run.mayMove && run.lull) && !(run.lull === 'before' && SPEECH.test(userText));
+        const hint = offered || move || run.quiet ? null : run.hints.find(h => !h.state && suits(h));
+        if (offered) {
+            lines.push(`This has come to ${u}: ${run.firstMove}`, `It is theirs to take up, refuse or ignore. Do not press it on them, and do not settle it for them. If they turn it away or pay it no attention, it leaves quietly by itself and does not come back.`);
+        } else if (move) {
+            sent = MOVE;
+            lines.push(`Let this happen in this reply: ${run.firstMove}`, `Fit it to where ${u} is right now. It comes to ${u} and waits for an answer: they can take it up, refuse it or walk away. It takes nothing from them, does not hurt or trap them, and settles nothing. Do not say what is behind it. Stop there, before ${u} reacts. If it would break into something ${u} is in the middle of, leave it out.`);
+        } else if (hint) {
             sent = hint.id;
             lines.push(`If this scene allows it, let this pass by: ${hint.text}`, `One small detail that ${u} could see or hear right where they are, with no emphasis and no explanation. Nobody brings it to ${u} as news. If it belongs to another place or does not fit, leave it out. Do not offer it as a choice.`);
         }
         // Someone the story has no name for yet cannot be recognised, so then it always stays in.
         const people = Object.fromEntries(run.cast.filter(c => c.name).map((c, i) => [`p${i}`, { name: c.name }]));
-        const around = run.sinceHint < HINT_FRESH_FOR
+        const around = offered || move || run.sinceHint < HINT_FRESH_FOR
             || !run.cast.length || run.cast.some(c => !c.name || c.as || c.status === 'new')
             || namedIn(recentText, people).length > 0
             || Object.values(people).some(p => whoIs(scene.present, p.name));
         const questions = around ? openQuestions(run) : [];
-        if (questions.length) lines.push(`Still unexplained: ${questions.join('; ')}. Do not bring it up or point to it: that is for ${u} to do. If ${u} asks, do not answer or explain it, and do not wave it away as nothing: whoever is pressed about it dodges, lies or does not know.`);
+        if (questions.length) lines.push(`Still unexplained: ${questions.join('; ')}.${offered || move ? '' : ` Do not bring it up or point to it: that is for ${u} to do.`} If ${u} asks, do not answer or explain it, and do not wave it away as nothing: whoever is pressed about it dodges, lies or does not know.`);
         const said = lines.join('\n');
         for (const c of unnamed) if (c.name && namedIn(said, { c: { name: c.name } }).length) lines.push(`${c.name} is not someone new, but the one the story has called "${c.as}" so far.`);
     }
-    const body = lines.filter(Boolean);
-    if (!body.length) return { text: '', key: run.key, sent };
-    return { text: `<Story_Note>\nPrivate note for the narrator. Never mention it.\n${body.join('\n')}\n</Story_Note>`, key: run.key, sent };
+    return { text: asNote(lines), key: run.key, sent };
+}
+
+/** After the player turned a first move away: the plan is over, so its visitor must not come back by letter. */
+export function buildAwayNote(config, state, { userName = '{{user}}' } = {}) {
+    if (!isPlanningOn(config) || !state?.away || state.run || state.paused) return null;
+    const u = userName || '{{user}}';
+    return {
+        text: asNote([
+            `${u} turned this away: ${state.away.event}`,
+            `It is over and leaves for good. Nobody comes back about it, and no letter, message, threat or other sign of it follows. Do not bring it up again. If ${u} does, answer them.`,
+        ]),
+        key: '',
+        sent: '',
+    };
 }
 
 /**
@@ -362,7 +439,12 @@ export function withholdPlanFact(state, run) {
 const Q = {
     route: 'In latestUserInput, does the player do one of the things listed in plan.waysIn, or ask about or look into the exact subject of one of plan.openQuestions? Answer no if they follow a different lead, even one about the same crime, person or place.',
     reaction: 'How does the player\'s latest message treat plan.lastDetail from the reply before it?',
+    offer: 'How does the player\'s latest message treat plan.event, which the story has put in front of them?',
+    // Two questions: waiting in a hiding place is as quiet a message as waiting by the fire.
+    pause: 'Does latestUserInput end with the player waiting, resting, travelling, arriving somewhere, doing something idle or letting time pass? Answer no if it ends with them talking to someone or setting out to achieve something.',
+    busy: 'Where does latestUserInput leave the player: still in danger, hiding, busy with a delicate task, facing someone who waits for an answer, or in an intimate moment? Answer yes if any of these is still true after it, and no if they walked away from it, went to bed or let time pass.',
     shown: 'Does the latest reply contain plan.detail, in any wording? Answer yes even if it is only mentioned in passing.',
+    moved: 'Does plan.event itself take place in the latest reply, in any wording? Answer no if something else happens that only resembles it, or if it is only announced by a sound.',
     broken: 'Do the events of the story now rule out plan.situation, or has the story clearly given another answer than plan.hiddenFact? Answer no if it simply has not come up yet.',
     resolved: 'By the end of the latest reply, has the player character dealt with plan.situation: settled it, acted on it with a clear result, or turned it down? Answer no while it is still unfolding.',
 };
@@ -371,17 +453,31 @@ const REACTIONS = {
     none: 'It does not react to the detail.',
     away: 'It noticed the detail and clearly does not want to deal with it.',
 };
+const OFFER_REACTIONS = {
+    follows: 'It takes it up: answers, asks about it, looks into it or goes along with it.',
+    none: 'It does not react to it.',
+    away: 'It refuses it, sends it away or walks away from it.',
+};
 const lastShown = (run) => shownHints(run).at(-1);
 
 /** Questions about the player's message, asked before the reply so the narrator is ready for it. */
 export function planQuestionsBefore(run) {
     if (!run || run.phase === 'open' || !shownHints(run).length) return null;
+    const offered = run.phase === 'offered';
+    const fresh = !offered && run.react === 2;
     return {
         questions: {
             plan__route: { type: 'noul', instructions: Q.route },
-            ...(run.react === 2 ? { plan__reaction: { type: 'choice', instructions: Q.reaction, criteria: REACTIONS } } : {}),
+            ...(fresh ? { plan__reaction: { type: 'choice', instructions: Q.reaction, criteria: REACTIONS } } : {}),
+            ...(offered ? { plan__reaction: { type: 'choice', instructions: Q.offer, criteria: OFFER_REACTIONS } } : {}),
+            ...(run.mayMove ? { plan__pause: { type: 'noul', instructions: Q.pause }, plan__busy: { type: 'noul', instructions: Q.busy } } : {}),
         },
-        state: { waysIn: run.routes, openQuestions: openQuestions(run), ...(run.react === 2 ? { lastDetail: lastShown(run).text } : {}) },
+        state: {
+            waysIn: run.routes,
+            openQuestions: openQuestions(run),
+            ...(fresh ? { lastDetail: lastShown(run).text } : {}),
+            ...(offered ? { event: run.firstMove } : {}),
+        },
     };
 }
 
@@ -392,12 +488,13 @@ export function planQuestionsAfter(run) {
         return run.replies < 2 ? null : { questions: { plan__resolved: { type: 'noul', instructions: Q.resolved } }, state: { situation: run.purpose } };
     }
     const hint = run.hints.find(h => h.id === run.sent);
+    const move = run.sent === MOVE;
     return {
         questions: {
-            ...(hint ? { plan__shown: { type: 'noul', instructions: Q.shown } } : {}),
+            ...(hint || move ? { plan__shown: { type: 'noul', instructions: move ? Q.moved : Q.shown } } : {}),
             plan__broken: { type: 'noul', instructions: Q.broken },
         },
-        state: { ...(hint ? { detail: hint.text } : {}), situation: run.purpose, hiddenFact: run.fact },
+        state: { ...(hint ? { detail: hint.text } : {}), ...(move ? { event: run.firstMove } : {}), situation: run.purpose, hiddenFact: run.fact },
     };
 }
 
@@ -411,6 +508,7 @@ const known = (obj) => {
 export const readPlanAnswersBefore = (answers = {}) => known({
     route: isYes(answers.plan__route),
     reaction: answers.plan__reaction?.type === 'choice' && REACTIONS[answers.plan__reaction.choice] ? answers.plan__reaction.choice : undefined,
+    lull: isYes(answers.plan__pause) === undefined ? undefined : isYes(answers.plan__pause) && isYes(answers.plan__busy, BUSY_YES) === false,
 });
 export const readPlanAnswersAfter = (answers = {}) => known({
     shown: isYes(answers.plan__shown, SHOWN_YES),
@@ -436,15 +534,29 @@ export function planClerkPart(config, state) {
         if (hint) {
             note.detail = hint.text;
             asks.shown = 'the latest reply contains storyNote.detail, in any wording.';
+        } else if (run.sent === MOVE) {
+            note.event = run.firstMove;
+            asks.shown = 'storyNote.event itself takes place in the latest reply, in any wording. Something that only resembles it, or is only announced by a sound, is false.';
         }
         if (shownHints(run).length) {
             note.waysIn = run.routes;
             note.openQuestions = openQuestions(run);
             asks.route = 'the player\'s last message does one of the things in storyNote.waysIn, or asks about or looks into the exact subject of one of storyNote.openQuestions. Following a different lead, even one about the same crime, person or place, is false.';
             asks.answered = 'the latest reply settles one of storyNote.openQuestions for good, by showing what happened or by clear proof. Someone who dodges, lies, makes an excuse or gives their own explanation settles nothing: that is false.';
-            if (run.react === 1) {
+            if (run.phase === 'offered') {
+                // On the reply that made the move, the player has not answered it yet.
+                if (run.replies) {
+                    note.event = run.firstMove;
+                    asks.takenUp = 'the player\'s last message takes up storyNote.event: answers, asks about it, looks into it or goes along with it.';
+                    asks.turnedAway = 'the player\'s last message refuses storyNote.event, sends it away or walks away from it.';
+                }
+            } else if (run.react === 1) {
                 note.lastDetail = lastShown(run).text;
                 asks.turnedAway = 'the player\'s last message noticed storyNote.lastDetail and clearly does not want to deal with it.';
+            }
+            if (run.mayMove) {
+                asks.atRest = 'the player\'s last message ends with them waiting, resting, travelling, arriving somewhere, doing something idle or letting time pass. If it ends with them talking to someone or setting out to achieve something, that is false.';
+                asks.busy = 'at the end of the latest reply someone is talking to the player character or waits for their answer, or the player character is in danger, hiding, in the middle of a task or in an intimate moment.';
             }
         }
     }
@@ -465,10 +577,11 @@ export function readPlanClerkReport(report) {
     const flag = (v) => (typeof v === 'boolean' ? v : undefined);
     const turnedAway = flag(report.turnedAway);
     const route = flag(report.route);
+    const follows = route || report.takenUp === true;
     return {
         // The reply to a direct question is a dodge or a lie, as the note asks for. That must not end the plan just as it opens.
-        judge: known({ shown: flag(report.shown), broken: route ? false : flag(report.answered), resolved: flag(report.resolved) }),
-        player: known({ route, reaction: turnedAway === undefined ? undefined : turnedAway ? 'away' : report.route === true ? 'follows' : 'none' }),
+        judge: known({ shown: flag(report.shown), broken: follows ? false : flag(report.answered), resolved: flag(report.resolved), lull: flag(report.atRest) === undefined ? undefined : report.atRest && report.busy === false }),
+        player: known({ route, reaction: turnedAway ? 'away' : follows ? 'follows' : turnedAway === false ? 'none' : undefined }),
     };
 }
 

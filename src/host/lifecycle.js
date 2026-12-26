@@ -401,6 +401,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return chat.slice(-limit).map(m => String(m?.mes || '')).join('\n');
     }
 
+    function getLastUserText() {
+        return String((getContext()?.chat || []).findLast(m => m?.is_user)?.mes || '');
+    }
+
     function getActiveScripts() {
         const cfg = getConfig();
         if (!cfg.modules?.scripting) return [];
@@ -523,7 +527,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     async function runScriptsPreTurn(outgoingChat, type) {
         const liveChat = getContext()?.chat || [];
         const active = getActiveScripts();
-        const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+        const userText = getLastUserText();
         const commands = new Map(active.map(s => [s.id, parseCommandInvocation(userText, s.commandPrefix)]));
 
         const turn = scriptTurns.begin(userText);
@@ -640,6 +644,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             state: store.getAllState(),
             modules,
             recentText: getRecentText(4),
+            userText: getLastUserText(),
             userName: name1 || getContext()?.name1 || 'User',
             activeLoreEntries: lorebook.getActiveEntries(),
             lorePromptZones: lorebook.getPromptZones(),
@@ -1036,7 +1041,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             plans.beginTurn(type);
             syncNativeTools(runtimeApi);
         }
-        const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+        const userText = getLastUserText();
         const recentMessages = liveChat.slice(-6);
         const recentText = getRecentText(4);
         const fullState = store.getAllState();
@@ -1191,6 +1196,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             state: store.getAllState(),
             modules,
             recentText: getRecentText(4),
+            userText: getLastUserText(),
             userName: name1 || getContext()?.name1 || 'User',
             activeLoreEntries: lorebook.getActiveEntries(),
             lorePromptZones: lorebook.getPromptZones(),
