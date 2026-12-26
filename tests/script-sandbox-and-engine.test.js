@@ -6,6 +6,7 @@ import { createStateStore } from '../src/core/store/store.js';
 import { scriptsModule } from '../src/modules/scripts-module.js';
 import { SCRIPT_TEMPLATES } from '../src/core/scripting/script-templates.js';
 import {
+    buildHostStateSnapshot,
     initializeScriptState,
     runScriptBeforeGenerate,
     runScriptToolCall,
@@ -182,5 +183,47 @@ describe('Script Import Guard & Init Loop Protection', () => {
         expect(renders).toBe(2);
         expect(store.getState('scripts').states.broken.lastError).toMatch(/boom/);
         expect(meta.game_framework_state.journal.length).toBe(1);
+    });
+});
+
+describe('buildHostStateSnapshot Persona & Player Card Fields', () => {
+    it('exposes persona fields, appearance, bio, personality, and sections and falls back player.name to persona.name', () => {
+        const snap = buildHostStateSnapshot({
+            rpgSheet: null,
+            persona: { name: 'Kira', description: 'A 5\'5" catgirl with silver hair.' },
+            names: { user: 'FallbackUser' },
+        });
+        expect(snap.player.name).toBe('Kira');
+        expect(snap.player.personaName).toBe('Kira');
+        expect(snap.player.personaDescription).toBe('A 5\'5" catgirl with silver hair.');
+        expect(snap.player.appearance).toBe('');
+        expect(snap.player.bio).toBe('');
+        expect(snap.player.personality).toBe('');
+        expect(snap.player.sections).toEqual({});
+
+        const sections = { build: 'Lean and athletic' };
+        const full = buildHostStateSnapshot({
+            rpgSheet: {
+                pc: {
+                    name: 'Vael',
+                    species: 'boreal elf',
+                    sex: 'male',
+                    appearance: '  Ice-blonde hair  ',
+                    bio: '  Northern outrider  ',
+                    personality: '  Reserved  ',
+                    sections,
+                },
+            },
+            persona: { name: 'IgnoredName', description: 'Alt persona desc' },
+        });
+        expect(full.player.name).toBe('Vael');
+        expect(full.player.isFemale).toBe(false);
+        expect(full.player.appearance).toBe('Ice-blonde hair');
+        expect(full.player.bio).toBe('Northern outrider');
+        expect(full.player.personality).toBe('Reserved');
+        expect(full.player.sections).toEqual(sections);
+        expect(full.player.sections).not.toBe(sections);
+        expect(full.player.personaName).toBe('IgnoredName');
+        expect(full.player.personaDescription).toBe('Alt persona desc');
     });
 });

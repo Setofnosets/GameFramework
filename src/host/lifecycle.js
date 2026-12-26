@@ -8,6 +8,7 @@ import {
     event_types,
     getContext,
     getActiveCharacterIdentity,
+    getActiveSillyTavernPersona,
     claimInternalPrompt,
     name1,
     saveChat,
@@ -413,8 +414,16 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         return filterActiveScripts(lib, charName);
     }
 
+    async function readActivePersona() {
+        try {
+            return await getActiveSillyTavernPersona();
+        } catch {
+            return null;
+        }
+    }
+
     /** Inputs every script hook shares; `otherScripts` and `hostState` are read-only views. */
-    function scriptHookInputs(script, states = store.getState('scripts')?.states || {}) {
+    function scriptHookInputs(script, states = store.getState('scripts')?.states || {}, persona = null) {
         const others = Object.entries(states).filter(([id]) => id !== script.id);
         const names = {
             character: getContext()?.characters?.[getContext()?.characterId]?.name || '',
@@ -427,6 +436,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             economy: store.getState('economy'),
             names,
             decisions: decisions.getLastDecisionsState(),
+            persona,
         });
         return {
             script,
@@ -450,12 +460,14 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         const charName = getContext()?.characters?.[getContext()?.characterId]?.name || '';
         const world = store.getState('world');
         const worldTime = world?.time || '';
+        const persona = await readActivePersona();
         const initHostState = buildHostStateSnapshot({
             world,
             rpgSheet: store.getState('rpgSheet'),
             economy: store.getState('economy'),
             names: { character: charName, user: name1 || getContext()?.name1 || '' },
             decisions: decisions.getLastDecisionsState(),
+            persona,
         });
 
         for (const script of active) {
@@ -498,7 +510,8 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         await afterReplyPass;
         const script = getActiveScripts().find(s => s.id === scriptId);
         if (!script) return null;
-        const res = await runScriptBeforeGenerate({ ...scriptHookInputs(script), userText: cmdText });
+        const persona = await readActivePersona();
+        const res = await runScriptBeforeGenerate({ ...scriptHookInputs(script, store.getState('scripts')?.states || {}, persona), userText: cmdText });
         scriptTurns.recordHud({ [script.id]: res.state }, `HUD action: ${cmdText}`, res.promptInjection, [res.appendMarkdown]);
         refreshAllUi();
         return res;
@@ -507,8 +520,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     async function invokeScriptTool(scriptId, action, args = {}) {
         const script = getActiveScripts().find(s => s.id === scriptId);
         if (!script) return { toolResult: { ok: false, error: 'Script not active' } };
+        const persona = await readActivePersona();
         const res = await runScriptToolCall({
-            ...scriptHookInputs(script),
+            ...scriptHookInputs(script, store.getState('scripts')?.states || {}, persona),
             action,
             args,
             ledger: activeTurnLedger,
@@ -560,10 +574,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             const changedStates = {};
             const events = [];
             const markdown = [];
+            const persona = await readActivePersona();
             for (const script of active) {
                 const before = states[script.id];
                 const res = await runScriptBeforeGenerate({
-                    ...scriptHookInputs(script, states),
+                    ...scriptHookInputs(script, states, persona),
                     userText,
                     elapsedHours,
                     dayChanged,
@@ -604,10 +619,11 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             const states = { ...(store.getState('scripts')?.states || {}) };
             const changedStates = {};
             const markdown = [];
+            const persona = await readActivePersona();
             for (const script of active.filter(hasAfterGenerateHook)) {
                 const before = states[script.id];
                 const res = await runScriptAfterGenerate({
-                    ...scriptHookInputs(script, states),
+                    ...scriptHookInputs(script, states, persona),
                     assistantText: reply.text,
                     ledger: activeTurnLedger,
                 });
