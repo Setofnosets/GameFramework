@@ -102,12 +102,12 @@ function contextForFit(runtime) {
     return { world, factions, knownNpcs };
 }
 
-async function runParseCall(runtime, messages, jobLabel, { signal = null, spec = null } = {}) {
+async function runParseCall(runtime, messages, jobLabel, { signal = null, spec = null, maxTokens = 0 } = {}) {
     runtime.clerk?.logPrompt?.(jobLabel, messages);
     const raw = await sendLlmRequest({
         profileId: cardParserProfile(runtime),
         messages,
-        maxTokens: Math.max(3000, Number(runtime.getConfig?.()?.workers?.maxTokens) || 4000),
+        maxTokens: Math.max(3000, maxTokens, Number(runtime.getConfig?.()?.workers?.maxTokens) || 4000),
         signal,
     });
     return parseCardParseResponse(raw, { sectionIds: spec?.ids || [], sectionTypes: spec?.types || {} });
@@ -135,9 +135,10 @@ export async function parseCardAsIs(runtime, rawCard, { useAi = true, signal = n
 
 /**
  * Fit-into-story adaptation of an existing as-is draft. Always uses the LLM.
+ * `maxTokens` raises the usual limit; `jobLabel` names the call in the prompt log.
  * Returns { draft, storyHook, aiError }.
  */
-export async function adaptDraftToStory(runtime, { rawCard = null, baseDraft, sourceText = '', steeringNote = '', signal = null }) {
+export async function adaptDraftToStory(runtime, { rawCard = null, baseDraft, sourceText = '', steeringNote = '', signal = null, maxTokens = 0, jobLabel = '' }) {
     const userName = userLabel();
     const { world, factions, knownNpcs } = contextForFit(runtime);
     const spec = sectionSpecFor(runtime);
@@ -157,7 +158,7 @@ export async function adaptDraftToStory(runtime, { rawCard = null, baseDraft, so
         sectionSpec: spec,
     });
     try {
-        const llm = await runParseCall(runtime, messages, `card_fit (${baseDraft?.name || 'npc'})`, { signal, spec });
+        const llm = await runParseCall(runtime, messages, jobLabel || `card_fit (${baseDraft?.name || 'npc'})`, { signal, spec, maxTokens });
         if (!llm.ok) return { draft: { ...baseDraft }, storyHook: '', aiError: llm.error };
         const draft = mergeCardDraft({ fields: baseDraft }, llm, { mode: 'fit' });
         return { draft, storyHook: draft.storyHook || '', aiError: null };

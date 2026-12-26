@@ -48,12 +48,18 @@ export const PLAN_NEWCOMERS = {
     role: 'Allowed, but unnamed',
     none: 'Only people already in the story',
 };
+export const PLAN_LIBRARY = {
+    never: 'Never',
+    maybe: 'When one fits',
+    prefer: 'Rather than inventing someone',
+};
 export const PLAN_FREQUENCY = { often: 'Often', normal: 'Normal', never: 'Never' };
 const KIND_WEIGHT = { often: 4, normal: 1, never: 0 };
 
 export const DEFAULT_PLANNING_CONFIG = {
     boldness: 'balanced',
     newcomers: 'named',
+    library: 'maybe',
     kinds: {}, // kind → 'often' | 'never'; anything else is normal
     wishes: '',
 };
@@ -67,12 +73,16 @@ const MAX_BATCHES = 10;
 const MAX_HINTS = 3;
 const MIN_ROUTES = 2;
 const MAX_NPC_SOURCES = 10;
+/** Characters from the player's Library the planner gets to see. */
+const MAX_CASTABLE = 12;
 /** Certainty at which the check rejects a plan for breaking a rule. */
 const RULE_BREAK_THRESHOLD = 0.6;
 /** Good plans that name the player reach 0.65 on that question; clear breaks start around 0.8. */
 const RAILROAD_THRESHOLD = 0.7;
 /** Share of the quoted words that must really be in the cited source. */
 const QUOTE_MATCH = 0.7;
+/** The same for a record a waiting plan grew from: the Clerk may have reworded it since. */
+const STILL_THERE = 0.5;
 
 export { isPlanningOn };
 
@@ -81,10 +91,14 @@ export function resolvePlanningConfig(config) {
     return {
         boldness: PLAN_BOLDNESS[raw.boldness] ? raw.boldness : DEFAULT_PLANNING_CONFIG.boldness,
         newcomers: PLAN_NEWCOMERS[raw.newcomers] ? raw.newcomers : DEFAULT_PLANNING_CONFIG.newcomers,
+        library: PLAN_LIBRARY[raw.library] ? raw.library : DEFAULT_PLANNING_CONFIG.library,
         kinds: Object.fromEntries(Object.keys(PLAN_KINDS).map(k => [k, PLAN_FREQUENCY[raw.kinds?.[k]] ? raw.kinds[k] : 'normal'])),
         wishes: String(raw.wishes || '').trim().slice(0, 600),
     };
 }
+
+/** Characters from the Library keep their names, so they only come in when new people may have one. */
+export const usesLibrary = (settings) => settings.library !== 'never' && settings.newcomers === 'named';
 
 /** New people one plan may bring in. */
 const maxNewcomers = ({ newcomers, boldness }) => (newcomers === 'none' ? 0 : boldness === 'quiet' ? 1 : 2);
@@ -186,6 +200,52 @@ export function knownPeople(state = {}) {
     return out;
 }
 
+/**
+ * Characters from the player's Library a plan may bring in, numbered `L1`… for the planner. Left
+ * out: empty entries, the player character, and everyone the story already has (by name, or by id
+ * in `taken`, or because `storyText` mentions them). With more than fit, the ones the player asks for come first and chance picks the rest.
+ *
+ * @returns {Array<{ id: string, libraryId: string, name: string, age: string, about: string }>}
+ */
+export function castableCharacters(library = [], { state = {}, userName = '', taken = [], storyText = '', wishes = '', rng = Math.random } = {}) {
+    const people = { ...knownPeople(state), pc: { name: userName }, sheet: { name: state.rpgSheet?.pc?.name || '' } };
+    const free = library.filter(r => r?.id && r.name && (r.personality || r.background || r.appearance)
+        && !taken.includes(r.id) && !containsPhrase(storyText, r.name) && ![r.name, ...(r.aliases || [])].some(n => whoIs(people, n, { exactOnly: true })));
+    return free
+        .map(r => ({ r, order: (containsPhrase(wishes, r.name) || containsPhrase(wishes, words(r.name)[0]) ? 1 : 0) + rng() }))
+        .sort((a, b) => b.order - a.order)
+        .slice(0, MAX_CASTABLE)
+        .map(({ r }, i) => ({
+            id: `L${i + 1}`,
+            libraryId: r.id,
+            name: r.name,
+            age: String(r.age || ''),
+            about: [[r.gender || r.sex, r.species, r.age && `age ${clip(r.age, 20)}`].filter(Boolean).join(', '), clip(r.role, 80), clip(r.personality || r.background || r.appearance, 200)].filter(Boolean).join('; '),
+        }));
+}
+
+/** What Fit into story is told, so that the character suits the plan and their file does not give it away. */
+export const buildCastingNote = (plan, part, userName = 'the player') => [
+    `They come into this story as someone new: ${userName} and the people around them have never met or noticed them. So they have only just arrived, or have moved in other circles. Do not say that anyone in the story knows them, and do not make them a regular of a place it has already shown.`,
+    `Their hidden part: ${part.role}. ${plan.want}`,
+    'Adapt them so that they could play this part, but nobody has found out about it: role, whereToFind, background, personality, notes, innerCircle and the card sections only say what others can see or would be told, with nothing that hints at it. Only agenda, secrets and storyHook may name it.',
+].join(' ');
+
+/**
+ * False once what a waiting plan grew from is gone: a thread that was resolved, a secret that came
+ * out, a person or a message that was deleted. `messages` are the texts of the whole chat.
+ */
+export function sourceHolds(plan, { config = {}, state = {}, messages = [] } = {}) {
+    const on = (id) => Boolean(config.modules?.[id]);
+    const { type = '', who = '', quote = '' } = plan.source || {};
+    const has = (texts, share = STILL_THERE) => !quote || texts.some(t => quoteMatches(quote, t, share));
+    if (type === 'player' || type === 'story') return has(messages, QUOTE_MATCH);
+    if (type === 'open thread' && on('world') && !has(state.world?.threads || [])) return false;
+    const hidden = on('notebook') ? (state.notebook?.truths || []).filter(t => !t.revealed).map(t => t.truth) : null;
+    if (type === 'hidden truth' && hidden && !has(hidden)) return false;
+    return !['agenda', 'secret', 'hook'].includes(type) || Boolean(whoIs(knownPeople(state), who));
+}
+
 // ── Drafting ───────────────────────────────────────────────────────────────
 
 /** Keeps the start and the end of a long message: scenes often turn in the last lines. */
@@ -212,15 +272,24 @@ function castRule(settings) {
     if (!max) return `- cast: only people who are already in the story. ${unnamed}`;
     const upTo = max === 1 ? 'at most one may be new' : `up to ${max} may be new people or groups`;
     return named
-        ? `- cast: people already in the story come first, but ${upTo}. ${unnamed} Any name you give fits this world and is not close to a name already in it. No stock names such as Elara, Lyra, Kael, Thorne or Voss.`
+        ? `- cast: people already in the story come first, but ${upTo}. ${unnamed} Any name you make up fits this world and is not close to a name already in it. No stock names such as Elara, Lyra, Kael, Thorne or Voss.`
         : `- cast: people already in the story come first, but ${upTo}, with an empty name and a role that says who they are. ${unnamed}`;
 }
+
+const LIBRARY_RULE = {
+    maybe: 'If one of them suits a plan that needs somebody new, use them instead of inventing a person. Do not force it: most plans do without.',
+    prefer: 'Use one of them in at least 1 of the plans, and whenever a plan needs a new person.',
+};
+const libraryRules = (settings) => [
+    `- READY-MADE CHARACTERS are people the player wrote for any story. ${LIBRARY_RULE[settings.library]} They count as new people. Put their id in "library" and keep their name and who they are at heart. Their work, home and past are adapted to this world later, so build on their nature, not on where they come from.`,
+    '- Where a hint or the firstMove shows a ready-made character, call them by their name there, so the narrator knows who it is.',
+];
 
 const HINT_SHAPE = '{ "text": "a small detail that could pass by in an ordinary scene", "question": "what it leaves open, as a short phrase such as: who left the gate unlocked", "needs": "name of the person who has to be in the scene for it, or empty" }';
 // A hint tied to one place gets told as news when the player is somewhere else, which gives it far too much weight.
 const HINT_RULE = 'Each is a concrete thing to see or hear that can turn up wherever the player character happens to be: something a person wears, carries or does, something passing by, something overheard. Never tie it to a place they may not visit. Each fits a different scene, and neither its text nor its question gives the fact away.';
 
-export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = [], userName = 'the player', kinds = Object.keys(PLAN_KINDS), settings = resolvePlanningConfig(), previous = [] } = {}) {
+export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = [], userName = 'the player', kinds = Object.keys(PLAN_KINDS), settings = resolvePlanningConfig(), previous = [], library = [] } = {}) {
     const u = userName || 'the player';
     const wanted = kinds.filter(k => settings.kinds[k] === 'often');
     const system = [
@@ -233,7 +302,7 @@ export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = 
         `  "purpose": "one sentence: the situation ${u} will come to face, and the open question it puts to them",`,
         `  "fact": "one sentence: what is true, that ${u} does not know yet",`,
         '  "factFrom": "id of the loose end that already states this fact, or empty if it is new",',
-        `  "cast": [{ "name": "${settings.newcomers === 'named' ? 'name' : 'name, or empty if the story has none for them'}", "as": "the story's own words for someone it has not named, such as: the stablehand", "role": "who they are and their part in this plan" }],`,
+        `  "cast": [{ "name": "${settings.newcomers === 'named' ? 'name' : 'name, or empty if the story has none for them'}", "as": "the story's own words for someone it has not named, such as: the stablehand", "role": "who they are and their part in this plan"${library.length ? ', "library": "id of a ready-made character such as L2, or empty"' : ''} }],`,
         `  "hints": [${HINT_SHAPE}],`,
         `  "routes": ["a way ${u} could run into this through their own actions"],`,
         `  "firstMove": "what the world could put in front of ${u} if they never go looking",`,
@@ -249,6 +318,7 @@ export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = 
         '- Match the genre and tone of the story. Not every plan needs danger or betrayal: love, loyalty, faith and ambition move a story too.',
         '- Nothing may contradict what has already happened.',
         castRule(settings),
+        ...(library.length ? libraryRules(settings) : []),
         `- hints: 1 for a small matter, 2 or 3 for a bigger one. ${HINT_RULE}`,
         '- routes: 2 or 3, clearly different from each other.',
         `- firstMove: a visitor, a message, news, an object or an event nearby. ${u} must be able to refuse it or walk away. It takes nothing from them, does not hurt or trap them, and settles nothing.`,
@@ -259,6 +329,7 @@ export function buildPlanDraftMessages({ looseEnds, storyContext = '', people = 
     const user = [
         storyContext && `ABOUT THIS STORY\n${storyContext}`,
         people.length ? `PEOPLE IN THE STORY: ${people.slice(0, 40).join(', ')}` : '',
+        library.length ? `READY-MADE CHARACTERS (not in the story yet)\n${library.map(c => `[${c.id}] ${c.name}: ${c.about}`).join('\n')}` : '',
         records.length ? `LOOSE ENDS\n${records.map(r => `[${r.id}] (${r.type}${r.who ? `, ${r.who}` : ''}) ${r.text}`).join('\n')}` : '',
         messages.length ? `RECENT MESSAGES\n${messages.map(m => `[${m.id}] ${m.who}: ${excerpt(m.text)}`).join('\n\n')}` : '',
         previous.length ? `ALREADY SUGGESTED (come up with something different)\n${previous.map(p => `- ${p}`).join('\n')}` : '',
@@ -309,23 +380,24 @@ function containsPhrase(text, phrase) {
 }
 
 /** True when the words a plan quotes really are in the source it cites. */
-export function quoteMatches(quote, source) {
+export function quoteMatches(quote, source, share = QUOTE_MATCH) {
     const q = words(quote);
     // Two common words prove nothing, unless they are all the source says.
     if (!UNSPACED.test(String(quote || '')) && q.length < 3) return q.length > 0 && q.join(' ') === words(source).join(' ');
     if (containsPhrase(source, quote)) return true;
     const have = new Set(words(source));
-    return q.length >= 4 && q.filter(w => have.has(w)).length / q.length >= QUOTE_MATCH;
+    return q.length >= 4 && q.filter(w => have.has(w)).length / q.length >= share;
 }
 
 /**
  * Cleans the drafted plans and rejects the ones that break a rule code can check.
  * Rejected plans are kept with their reason, so the viewer can show what went wrong.
  * `storyContext` is the text about the story the planner also read; people in it are not new.
+ * `library` is what `castableCharacters` offered.
  *
  * @returns {Array<object>} plans with `id` (p1…) and `rejected` ('' when fine)
  */
-export function judgePlans(raw, { looseEnds = {}, people = {}, storyContext = '', userName = '', lastKind = '', kinds = Object.keys(PLAN_KINDS), settings = resolvePlanningConfig() } = {}) {
+export function judgePlans(raw, { looseEnds = {}, people = {}, storyContext = '', userName = '', lastKind = '', kinds = Object.keys(PLAN_KINDS), settings = resolvePlanningConfig(), library = [] } = {}) {
     const sources = new Map([...(looseEnds.records || []), ...(looseEnds.messages || [])].map(s => [s.id, s]));
     const storyText = [storyContext, ...[...sources.values()].map(s => `${s.who} ${s.text}`)].join('\n');
     const kindsSeen = new Set();
@@ -338,9 +410,21 @@ export function judgePlans(raw, { looseEnds = {}, people = {}, storyContext = ''
         const factFrom = sources.get(String(p.factFrom || '').replace(/[[\]\s]/g, '').toUpperCase());
 
         const cast = [];
+        let underage = false;
         for (const c of (Array.isArray(p.cast) ? p.cast : []).slice(0, 4)) {
-            const name = clip(typeof c === 'string' ? c : c?.name, 80);
+            const given = clip(typeof c === 'string' ? c : c?.name, 80);
             const role = clip(c?.role, 160);
+            // Some models name a ready-made character without giving the id.
+            // Others give the id of somebody else. Then the name decides, since the rest of the plan uses it.
+            const byId = library.find(l => l.id === String(c?.library || '').replace(/[[\]\s]/g, '').toUpperCase());
+            const ready = library.find(l => given && words(l.name).join(' ') === words(given).join(' '))
+                || (byId && (!given || words(given).some(w => words(byId.name).includes(w))) ? byId : null);
+            if (ready) {
+                cast.push({ name: ready.name, role: role || ready.name, status: 'library', libraryId: ready.libraryId });
+                if (kind === 'romance' && Number.parseInt(ready.age, 10) < 18) underage = true;
+                continue;
+            }
+            const name = given;
             if (!name && !role) continue;
             if (name && player && words(name).join(' ') === player) continue;
             const as = clip(c?.as, 80);
@@ -380,7 +464,8 @@ export function judgePlans(raw, { looseEnds = {}, people = {}, storyContext = ''
         if (kind === lastKind && !kinds.includes(kind)) reject('Same kind as the last pick');
         if (kindsSeen.has(kind) && kinds.length >= PLANS_PER_DRAFT) reject('Same kind as another plan in this draft');
         if (plan.routes.length < MIN_ROUTES) reject('Only one way in');
-        const newcomers = cast.filter(c => c.status === 'new').length;
+        if (underage) reject('A love plan with someone under age');
+        const newcomers = cast.filter(c => c.status === 'new' || c.status === 'library').length;
         if (newcomers > maxNew) reject(maxNew ? 'Needs too many new people' : 'Needs someone who is not in the story yet');
         kindsSeen.add(kind);
         return plan;
@@ -405,6 +490,7 @@ export function buildPlanRewriteMessages({ run, storyContext = '', people = [], 
         '- fits: false if what has happened since makes the situation impossible, pointless or already over. Then leave the rest empty.',
         '- Never change what the plan is about: its want, purpose and fact stay as they are.',
         `- hints: ${wanted} new one${wanted === 1 ? '' : 's'}, made for the people and places the story is with now. ${HINT_RULE} Do not repeat a hint that was already shown or skipped.`,
+        '- Every hint is still a trace of THE PLAN: of what its people want and are doing about it. Whoever learns the fact later must see how the hint belonged to it. A detail that is only odd does not count. Its people may turn up in a hint, under their name, also when the story has not shown them yet.',
         '- routes: 2 or 3, clearly different from each other, that are open to them now.',
         `- Never write what ${u} does, says, feels, believes or chooses, and never how it turns out.`,
         `- firstMove: ${u} must be able to refuse it or walk away. It takes nothing from them, does not hurt or trap them, and settles nothing.`,
@@ -481,6 +567,8 @@ export function buildPlanCheckRequest(plans, { userName = 'the player', recentTe
     };
 }
 
+export const NOT_CHECKED = 'Could not be checked';
+
 /** Applies the check. A plan nobody could check is not trusted. */
 export function applyPlanCheck(plans, answers = {}) {
     const verdict = (key) => (answers?.[key]?.type === 'noul' && !answers[key].refused && Number.isFinite(answers[key].noul) ? answers[key].noul : null);
@@ -492,7 +580,7 @@ export function applyPlanCheck(plans, answers = {}) {
             : verdict(`ends__${p.id}`) >= RULE_BREAK_THRESHOLD ? 'Already decides how it ends'
                 : harsh >= RULE_BREAK_THRESHOLD ? 'The first move goes too far'
                     : verdict(`leak__${p.id}`) >= RULE_BREAK_THRESHOLD ? 'A hint gives the secret away'
-                        : railroad === null || harsh === null ? 'Could not be checked'
+                        : railroad === null || harsh === null ? NOT_CHECKED
                             : '';
         return { ...p, rejected };
     });

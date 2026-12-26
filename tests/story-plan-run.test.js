@@ -8,17 +8,20 @@ import { npcsModule } from '../src/modules/npcs.js';
 import { worldModule } from '../src/modules/world.js';
 import { planningModule } from '../src/modules/planning.js';
 import {
+    betterPlan,
     buildAwayNote,
     buildPlanNote,
+    isNamedIn,
     isPlanBlocked,
     needsRewrite,
+    nextPlan,
     planQuestionsAfter,
     planQuestionsBefore,
     readPlanAnswersAfter,
     readPlanAnswersBefore,
     readPlanClerkReport,
     shownHints,
-    waitingPlan,
+    waitingPlans,
 } from '../src/modules/plan-run.js';
 
 const FACT = 'Tomas sells the crew\'s plans to a buyer.';
@@ -288,24 +291,107 @@ describe('the first move', () => {
     });
 });
 
-describe('which draft goes next', () => {
-    const draft = (over = {}, plans = [{ ...PLAN, rejected: '' }, { ...PLAN, id: 'p2', kind: 'threat', rejected: '' }, { ...PLAN, id: 'p3', rejected: 'Incomplete', rating: 'yes' }]) => ({ draft: { id: 'd1', at: 10, pick: 'p1', plans, ...over } });
-    const rate = (plan, rating) => ({ rate: { draft: 'd1', plan, rating } });
-    const next = (s, count = 12) => waitingPlan(s, count)?.plan.id || null;
+describe('plans in line', () => {
+    const person = (name, status = 'known') => ({ name, role: 'someone', status });
+    const P = (id, over = {}) => ({ ...PLAN, id, rejected: '', ...over });
+    const draft = (id, at, plans, pick = 'p1') => ({ draft: { id, at, pick, plans } });
+    const rate = (d, plan, rating) => ({ rate: { draft: d, plan, rating } });
+    const begin = (d, plan, over = {}) => ({ start: { key: K, draft: d, plan, ...over } });
+    const line = (s, opts = {}) => waitingPlans(s, { messageCount: 12, ...opts });
+    const ids = (waiting) => waiting.map(w => `${w.draft}/${w.plan.id}`);
+    const next = (s, now = {}) => { const w = nextPlan(s, line(s, now), { messageCount: 12, ...now }); return w && `${w.draft}/${w.plan.id}`; };
+    const THREE = [P('p1'), P('p2', { kind: 'threat' }), P('p3', { rejected: 'Incomplete', rating: 'yes' })];
 
-    it('takes the pick, unless the player rated otherwise', () => {
-        expect(next(run(draft()))).toBe('p1');
-        expect(next(run(draft(), rate('p1', 'no')))).toBe(null);
-        expect(next(run(draft(), rate('p2', 'yes')))).toBe('p2');
-        expect(next(run(draft({ pick: '' })))).toBe(null);
+    it('keeps the good plans of a draft, not only the pick', () => {
+        const s = run(draft('d1', 10, THREE));
+        expect(ids(line(s))).toEqual(['d1/p1', 'd1/p2']);
+        expect(next(s)).toBe('d1/p1');
+        expect(ids(line(run(draft('d1', 10, THREE), begin('d1', THREE[0]))))).toEqual(['d1/p2']);
     });
 
-    it('skips a draft that is old, already used, or of a kind left out in this chat', () => {
-        expect(next(run(draft()), 40)).toBe(null);
-        expect(next(run(draft(), start(), { close: { key: K, reason: 'dropped' } }))).toBe(null);
-        const s = run(draft(), { avoid: 'relationship' });
-        expect(next(s)).toBe(null);
-        expect(next(more(s, { allowAll: true }))).toBe('p1');
+    it('leaves out what the player ruled out, what was used, what is gone and what is too old', () => {
+        const s = run(draft('d1', 10, THREE));
+        expect(ids(line(more(s, rate('d1', 'p1', 'no'))))).toEqual(['d1/p2']);
+        expect(ids(line(more(s, { avoid: 'relationship' })))).toEqual(['d1/p2']);
+        expect(ids(line(more(s, { gone: { draft: 'd1', plan: 'p1' } })))).toEqual(['d1/p2']);
+        expect(ids(line(more(s, { gone: { draft: 'nope', plan: 'p1' } })))).toEqual(['d1/p1', 'd1/p2']);
+        expect(ids(line(s, { holds: p => p.kind === 'threat' }))).toEqual(['d1/p2']);
+        expect(line(s, { messageCount: 130 })).toHaveLength(2);
+        expect(line(s, { messageCount: 131 })).toHaveLength(0);
+        // Even after the short memory of ended plans has forgotten it.
+        const used = more(s, begin('d1', THREE[0]), { close: { key: K, reason: 'dropped' } });
+        used.closed = [];
+        expect(ids(line(used))).toEqual(['d1/p2']);
+    });
+
+    it('holds three at most: favourites first, then the newest', () => {
+        const s = run(draft('old', 2, [P('p1'), P('p2')]), draft('new', 10, [P('p1'), P('p2'), P('p3')], 'p2'));
+        expect(ids(line(s))).toEqual(['new/p2', 'new/p1', 'new/p3']);
+        expect(ids(line(more(s, rate('old', 'p2', 'yes'))))).toEqual(['old/p2', 'new/p2', 'new/p1']);
+    });
+
+    it('chooses by favourite, then open hint, then fresh pick, then who is around, then variety', () => {
+        const tomas = { cast: [person('Tomas')] };
+        const mirel = { cast: [person('Mirel')] };
+        const open = { source: { type: 'unexplained detail', quote: 'a coin' } };
+        const plans = [P('p1', tomas), P('p2', { ...mirel, ...open }), P('p3', mirel)];
+        const s = run(draft('d1', 10, plans));
+        expect(next(more(s, rate('d1', 'p3', 'yes')))).toBe('d1/p3');
+        expect(next(s)).toBe('d1/p2');
+        const plain = run(draft('d1', 10, [P('p1', tomas), P('p2', mirel)]));
+        expect(next(plain, { scene: AWAY })).toBe('d1/p1');
+        // Once the pick is no longer fresh, the people of the scene decide.
+        expect(next(plain, { scene: AWAY, messageCount: 40 })).toBe('d1/p2');
+        expect(next(plain, { recentText: 'Mirel laughs.', messageCount: 40 })).toBe('d1/p2');
+        expect(next(plain, { messageCount: 40 })).toBe('d1/p1');
+        const kinds = more(run(draft('d1', 10, [P('p1'), P('p2'), P('p3', { kind: 'threat' })], 'p2')), begin('d1', PLAN), { close: { key: K, reason: 'done' } });
+        expect(next(kinds, { messageCount: 40 })).toBe('d1/p3');
+        expect(next(run())).toBe(null);
+    });
+
+    it('recognizes people the story only describes, and does not hold new people against a plan', () => {
+        const stable = P('p2', { cast: [{ name: 'Rilla', as: 'the stablehand', role: 'x', status: 'unnamed' }] });
+        const s = run(draft('d1', 10, [P('p1'), stable]));
+        expect(next(s, { recentText: 'The stablehand waves.', messageCount: 40 })).toBe('d1/p2');
+        const fresh = run(draft('d1', 10, [P('p1', { cast: [person('Tomas')] }), P('p2', { cast: [person('Corvin Hale', 'library')] })]));
+        expect(next(fresh, { scene: AWAY, messageCount: 40 })).toBe('d1/p2');
+    });
+
+    describe('trading places', () => {
+        const plans = [P('p1'), P('p2', { cast: [person('Mirel')] })];
+        const now = { scene: AWAY, messageCount: 20 };
+        const better = (s, at = now) => { const w = betterPlan(s, line(s, at), at); return w && w.plan.id; };
+        const stuck = run(draft('d1', 10, plans), begin('d1', plans[0]), ticks(5));
+
+        it('lets a plan that suits the scene go first while the running one is stuck', () => {
+            expect(better(stuck)).toBe('p2');
+            expect(better(stuck, { ...now, scene: HERE })).toBe(null);
+            expect(better(stuck, { ...now, recentText: 'Tomas is late.' })).toBe(null);
+            expect(better(stuck, { ...now, scene: { known: true, present: {} } })).toBe(null);
+            expect(better(run(draft('d1', 10, plans), begin('d1', plans[0]), ticks(4)))).toBe(null);
+        });
+
+        it('never does so once a hint is out or was just given, or when the player chose the plan', () => {
+            expect(better(run(draft('d1', 10, plans), begin('d1', plans[0]), show('h1'), ticks(9)))).toBe(null);
+            expect(better(more(stuck, tick('h1')))).toBe(null);
+            const chosen = run(draft('d1', 10, plans), begin('d1', plans[0], { replace: true }), ticks(5));
+            expect(better(chosen)).toBe(null);
+            expect(more(chosen, { start: { key: 'r2', draft: 'd1', plan: plans[1], swap: true } }).run.plan).toBe('p1');
+        });
+
+        it('puts the first one back in line, where it cannot take over the same way', () => {
+            const s = more(stuck, { start: { key: 'r2', draft: 'd1', plan: plans[1], swap: true } });
+            expect(s).toMatchObject({ run: { key: 'r2', plan: 'p2' }, closed: [], stepped: ['d1/p1'] });
+            expect(ids(line(s))).toEqual(['d1/p1']);
+            const later = more(s, ...Array.from({ length: 5 }, () => ({ tick: { key: 'r2', sent: '' } })));
+            expect(better(later, { ...now, scene: HERE })).toBe(null);
+            expect(next(more(later, { close: { key: 'r2', reason: 'dropped' } }))).toBe('d1/p1');
+        });
+    });
+
+    it('asks for new hints at once when a plan starts late', () => {
+        expect(needsRewrite(run(start()).run)).toBe(false);
+        expect(needsRewrite(run({ start: { ...start().start, stale: true } }).run)).toBe(true);
     });
 });
 
@@ -335,6 +421,40 @@ describe('what the narrator gets', () => {
             const plain = run(start({ ...SMALL, cast, hints: ['A door stands open.'] }), show('h1'), ticks(8));
             expect(note(plain, { scene: AWAY }).text).toContain('A door stands open.');
         }
+    });
+
+    it('introduces a character from the Library by what anyone can see', () => {
+        const card = { role: 'wine trader', appearance: 'Tall, grey coat.', personality: 'polite', voice: '', agenda: 'Buy the plans', secrets: ['Works for the mayor'] };
+        const cast = [{ name: 'Corvin Hale', role: 'the buyer', status: 'library', card }];
+        const s = run(start({ ...SMALL, cast, hints: [{ text: 'Corvin Hale sits by the door.', question: 'who he waits for', needs: 'Corvin Hale' }] }));
+        const { text } = note(s, { scene: AWAY });
+        expect(text).toContain('About Corvin Hale: wine trader. Looks: Tall, grey coat. Manner: polite.');
+        for (const hidden of ['Buy the plans', 'Works for the mayor', 'the buyer']) expect(text).not.toContain(hidden);
+        const other = run(start({ ...SMALL, cast, hints: [{ text: 'A door stands open.', question: 'who left', needs: '' }] }));
+        expect(note(other, { scene: AWAY }).text).not.toContain('Corvin');
+        const open = note(more(s, show('h1'), player({ route: true })), { scene: AWAY });
+        expect(open.text).toContain('Corvin Hale (the buyer)');
+        expect(open.text).toContain('Looks: Tall, grey coat.');
+    });
+
+    it('shortens a long description to whole sentences', () => {
+        const about = (appearance) => {
+            const cast = [{ name: 'Corvin Hale', role: 'x', status: 'library', card: { appearance } }];
+            return note(run(start({ ...SMALL, cast, hints: [{ text: 'Corvin Hale waits.', question: 'q', needs: '' }] }))).text.match(/Looks: (.*)/)[1];
+        };
+        expect(about(`Tall. Grey coat. ${'Long '.repeat(80)}scarf.`)).toBe('Tall. Grey coat.');
+        expect(about('word '.repeat(100))).toMatch(/word word\.$/);
+        expect(about('Tall.\n Grey coat. ')).toBe('Tall. Grey coat.');
+    });
+
+    it('knows people with a title by the name they go by', () => {
+        const card = { role: 'duellist', appearance: 'Red velvet.' };
+        const cast = [{ name: 'Dame Oriel Vance', role: 'in love', status: 'library', card }];
+        const of = (text, needs) => note(run(start({ ...SMALL, cast, hints: [{ text, question: 'q', needs }] })), { scene: AWAY }).text;
+        expect(of('Oriel loses at cards.', 'Oriel')).toContain('About Dame Oriel Vance: duellist.');
+        // Shown without a name, the narrator still has to know what they look like.
+        expect(of('A loud woman loses at cards.', 'Dame Oriel Vance')).toContain('Looks: Red velvet.');
+        expect(isNamedIn('The door shuts.', 'Anna the Brave')).toBe(false);
     });
 
     it('ties a name the plan made up to the person the story already shows', () => {

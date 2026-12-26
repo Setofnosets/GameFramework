@@ -1,6 +1,6 @@
 /**
- * The running story plan (docs/planning-roadmap.md, steps 2 and 3). One plan at a time; the narrator
- * gets one small step of it, never the whole.
+ * The running story plan (docs/planning-roadmap.md, steps 2 to 4). One plan at a time; the narrator
+ * gets one small step of it, never the whole. The good plans that were not picked wait their turn.
  *
  *   hinting -> its hints are placed in the story, one by one
  *   ready   -> enough hints are on the page; the player may pick one up
@@ -44,8 +44,11 @@ const MAX_REWRITES = 3;
 const MAX_CLOSED = 10;
 /** Replies after a hint in which the player may ask about it without naming anyone. */
 const HINT_FRESH_FOR = 5;
-/** A drafted plan nobody started is out of date after this many messages. */
+/** After this many messages a waiting plan is fitted to the story again before it starts. */
 const DRAFT_FRESH_FOR = 20;
+/** After this many messages it is given up. Long, since it waits for whole plans to play out. */
+const WAITS_FOR = 120;
+const MAX_WAITING = 3;
 
 const YES = 0.6;
 /** A subtle hint scores low, and missing one makes the narrator tell it twice. Replies without it score far below this. */
@@ -96,12 +99,14 @@ export const emptyRunState = () => ({
     paused: false,
     avoid: [], // kinds the player does not want in this chat
     closed: [], // { draft, plan, kind, reason, hints }, oldest first
+    stepped: [], // plans that gave up their place to one that suited the scene; they do not take one that way
 });
 
-const newRun = ({ key, draft, plan }) => ({
+const newRun = ({ key, draft, plan, replace = false, stale = false }) => ({
     key,
     draft,
     plan: plan.id,
+    chosen: replace, // by the player, so nothing but the player takes its place
     kind: plan.kind,
     size: plan.size,
     want: plan.want || '',
@@ -117,7 +122,7 @@ const newRun = ({ key, draft, plan }) => ({
     replies: 0, // in this phase
     quiet: 0,
     idle: 0, // replies in a row that could have had a hint, but none suited the scene
-    age: 0, // replies since the hints were written
+    age: stale ? REWRITE_AFTER : 0, // replies since the hints were written
     sinceHint: 0, // replies since the last one was shown
     rewrites: 0,
     sent: '', // what the latest reply was asked to show: a hint's id or MOVE
@@ -137,11 +142,19 @@ const isMoveDue = ({ run, moveRest }) => run.phase === 'ready' && Boolean(run.fi
 /** From here on nothing of the plan is still waiting to be written into the story. */
 const isTold = (run) => run.phase === 'offered' || run.phase === 'open';
 
+const planKey = (draft, plan) => `${draft}/${plan}`;
+/** Before its first hint a plan can still give up its place without the player noticing anything. */
+const canStepBack = (run) => run?.phase === 'hinting' && !run.chosen && !run.sent && !shownHints(run).length;
+
 /** Applies one journal entry to a cloned module state. Returns what changed, without spoilers. */
 export function applyRunDelta(state, delta) {
     const applied = [];
+    const drafted = ({ draft, plan }) => state.drafts?.find(d => d.id === draft)?.plans.find(p => p.id === plan);
     const close = (reason) => {
         const r = state.run;
+        // `closed` only remembers the latest ones, and a plan must never come around twice.
+        const plan = drafted(r);
+        if (plan) plan.used = true;
         state.closed = [...state.closed, { draft: r.draft, plan: r.plan, kind: r.kind, reason, hints: [...shownHints(r).map(h => h.text), ...(r.moved ? [r.firstMove] : [])] }].slice(-MAX_CLOSED);
         state.run = null;
         state.rest = PLAN_REST;
@@ -157,8 +170,18 @@ export function applyRunDelta(state, delta) {
     if (delta.allowAll) state.avoid = [];
     if (delta.rest !== undefined && !state.run) state.rest = Math.max(state.rest, Number(delta.rest) || 0);
 
+    if (delta.gone) {
+        const plan = drafted(delta.gone);
+        if (plan) plan.gone = true;
+    }
+
     if (delta.start?.plan) {
         if (state.run && delta.start.replace) close('replaced');
+        // Nothing of it was on the page yet, so it goes back in line instead of ending.
+        if (canStepBack(state.run) && delta.start.swap) {
+            state.stepped = [...(state.stepped || []), planKey(state.run.draft, state.run.plan)];
+            state.run = null;
+        }
         if (!state.run) {
             state.run = newRun(delta.start);
             state.rest = 0;
@@ -282,16 +305,76 @@ export function applyRunDelta(state, delta) {
 }
 
 /**
- * The drafted plan that goes next: the newest draft's pick, or one the player marked as worth
- * playing. A draft that already gave a plan, or that the story has moved past, is not used.
+ * The plans in line: what the drafts left over, plus the pick of a draft that has not started yet.
+ * `holds(plan)` says whether what a plan grew from is still there. The player's favourites and the
+ * newest drafts come first when there are more than fit.
+ *
+ * @returns {Array<{ draft: string, at: number, isPick: boolean, plan: object }>}
  */
-export function waitingPlan(state, messageCount = 0) {
-    const draft = state?.drafts?.at(-1);
-    if (!draft || messageCount - draft.at > DRAFT_FRESH_FOR) return null;
-    if (state.run?.draft === draft.id || state.closed.some(c => c.draft === draft.id)) return null;
-    const usable = draft.plans.filter(p => !p.rejected && p.rating !== 'no' && !state.avoid.includes(p.kind));
-    const plan = usable.find(p => p.rating === 'yes') || usable.find(p => p.id === draft.pick);
-    return plan ? { draft: draft.id, plan } : null;
+export function waitingPlans(state, { messageCount = 0, holds = () => true } = {}) {
+    const used = new Set([state?.run, ...(state?.closed || [])].filter(Boolean).map(r => planKey(r.draft, r.plan)));
+    const avoid = state?.avoid || [];
+    const line = [...(state?.drafts || [])].reverse()
+        .filter(d => messageCount - d.at <= WAITS_FOR)
+        .flatMap(d => [...d.plans]
+            .filter(p => !p.rejected && !p.gone && !p.used && p.rating !== 'no' && !avoid.includes(p.kind) && !used.has(planKey(d.id, p.id)))
+            .sort((a, b) => (b.id === d.pick) - (a.id === d.pick))
+            .map(plan => ({ draft: d.id, at: d.at, isPick: plan.id === d.pick, plan })));
+    line.sort((a, b) => (b.plan.rating === 'yes') - (a.plan.rating === 'yes'));
+    const waiting = [];
+    for (const w of line) if (waiting.length < MAX_WAITING && holds(w.plan)) waiting.push(w);
+    return waiting;
+}
+
+/** A plan drafted this long ago has to be fitted to the story again before it starts. */
+export const isStale = (waiting, messageCount) => messageCount - waiting.at > DRAFT_FRESH_FOR;
+
+/** To look someone up by name: "Dame Oriel Vance" is also found as "Oriel". */
+export function callNames(name) {
+    const parts = String(name || '').trim().split(/\s+/);
+    const rest = parts.slice(1).join(' ');
+    return { name, aliases: parts.length > 2 && /^\p{Lu}/u.test(rest) ? [rest] : [] };
+}
+export const isNamedIn = (text, name) => Boolean(name) && namedIn(text, { c: callNames(name) }).length > 0;
+
+/** Someone the plan brings along, so nobody has to wait until they are in the scene. */
+const isNewHere = (c) => c.status === 'new' || c.status === 'library';
+
+/** 2: someone the plan is about is in the scene. 1: they are being talked about, or it only needs new people. 0: elsewhere. */
+function nearness(plan, { scene = { present: {} }, recentText = '' } = {}) {
+    const people = (plan.cast || []).filter(c => !isNewHere(c));
+    if (!people.length) return 1;
+    if (people.flatMap(c => [c.name, ...descriptionForms(c.as)]).some(f => f && whoIs(scene.present, f))) return 2;
+    const text = String(recentText || '').toLowerCase();
+    const talkedAbout = people.some(c => isNamedIn(text, c.name))
+        || people.some(c => descriptionForms(c.as).some(f => text.includes(f.toLowerCase())));
+    return talkedAbout ? 1 : 0;
+}
+
+/** Which plan in line goes next, from the first rule that tells two of them apart. */
+export function nextPlan(state, line, { messageCount = 0, ...now } = {}) {
+    const lastKind = state?.closed?.at(-1)?.kind;
+    const rank = (w) => [
+        w.plan.rating === 'yes',
+        w.plan.source?.type === 'unexplained detail', // it explains a hint that is already on the page
+        w.isPick && !isStale(w, messageCount),
+        nearness(w.plan, now),
+        w.plan.kind !== lastKind,
+        w.isPick,
+    ].map(Number);
+    const ranked = line.map(w => ({ w, r: rank(w) }));
+    ranked.sort((a, b) => { const i = a.r.findIndex((v, n) => v !== b.r[n]); return i < 0 ? 0 : b.r[i] - a.r[i]; });
+    return ranked[0]?.w || null;
+}
+
+/**
+ * A plan in line that suits the scene when the running one has not found a place for its first hint.
+ * A plan takes over this way only once, so two of them cannot keep trading places.
+ */
+export function betterPlan(state, line, now = {}) {
+    const run = state?.run;
+    if (!canStepBack(run) || run.quiet || run.idle < IDLE_BEFORE_REWRITE || nearness(run, now)) return null;
+    return nextPlan(state, line.filter(w => nearness(w.plan, now) === 2 && !(state.stepped || []).includes(planKey(w.draft, w.plan.id))), now);
 }
 
 /** True when the parts of the plan that are not on the page yet should be written again. */
@@ -303,11 +386,15 @@ export function needsRewrite(run) {
 
 // ── What the narrator gets ─────────────────────────────────────────────────
 
-/** Who is in the scene. `known` is false when World State is off, so nobody can tell. */
+/**
+ * Who is in the scene. `known` is false when nobody can tell: World State is off, or has no one on
+ * record yet, since the Clerk skips it while little changes.
+ */
 export function planScene(config, state = {}) {
-    const known = Boolean(config?.modules?.world);
+    const cast = config?.modules?.world ? Object.values(state.world?.cast || {}).filter(c => c?.name) : [];
+    const known = cast.length > 0;
     const present = known
-        ? Object.values(state.world?.cast || {}).filter(c => c?.name && (c.presence === 'present' || c.presence === 'remote')).map(c => ({ name: c.name, aliases: c.aliases }))
+        ? cast.filter(c => (c.presence === 'present' || c.presence === 'remote')).map(c => ({ name: c.name, aliases: c.aliases }))
         : [];
     return { known, present: Object.fromEntries(present.map((c, i) => [`c${i}`, c])) };
 }
@@ -322,6 +409,22 @@ const openQuestions = (run) => shownHints(run).map(h => h.question || `the meani
 const personLabel = (c) => {
     const role = [c.as && `called "${c.as}" so far`, c.role !== c.name && c.role].filter(Boolean).join('; ').replace(/\.$/, '');
     return c.name ? `${c.name}${role ? ` (${role})` : ''}` : role;
+};
+
+/** As many whole sentences as fit, or whole words when the first one is too long already. */
+function firstPart(text, max) {
+    const all = String(text || '').replace(/\s+/g, ' ').trim();
+    if (all.length <= max) return all.replace(/[.\s]+$/, '');
+    const cut = all.slice(0, max);
+    const end = cut.search(/[.!?][^.!?]*$/);
+    return cut.slice(0, end > 0 ? end : Math.max(cut.lastIndexOf(' '), 1)).replace(/[,;:.\s]+$/, '');
+}
+
+/** How a character from the player's Library looks and talks, as far as anybody can tell by meeting them. */
+const cardLine = ({ name, card }) => {
+    const parts = [['', card.role, 120], ['Looks: ', card.appearance, 300], ['Manner: ', card.personality, 240], ['Voice: ', card.voice, 160]]
+        .map(([label, text, max]) => (firstPart(text, max) ? `${label}${firstPart(text, max)}.` : ''));
+    return `About ${name}: ${parts.filter(Boolean).join(' ')}`;
 };
 
 /**
@@ -352,6 +455,7 @@ export function buildPlanNote(run, { scene = { known: false, present: {} }, rece
             run.want ? `Behind it: ${run.want}` : '',
             `The situation: ${run.purpose}`,
             run.cast.length ? `People in it: ${run.cast.map(personLabel).filter(Boolean).join('; ')}.` : '',
+            ...run.cast.filter(c => c.card).map(cardLine),
             `Let it come up through what ${u} is doing right now, or carry on with it if it is already on the page. What is hidden comes out only as far as the scene earns it.${run.mood ? ` Mood: ${run.mood}.` : ''}`,
             `How it turns out is up to ${u}. Do not decide what they do or feel, and do not settle it for them.`,
         );
@@ -359,7 +463,8 @@ export function buildPlanNote(run, { scene = { known: false, present: {} }, rece
         // The plan may have named someone the story only describes, so that name alone says nothing yet.
         const unnamed = run.cast.filter(c => c.as);
         const isHere = (name) => [name, ...unnamed.filter(c => c.name === name).flatMap(c => descriptionForms(c.as))].some(n => whoIs(scene.present, n));
-        const suits = (h) => !h.needs || !scene.known || isHere(h.needs);
+        const comesAlong = (name) => run.cast.some(c => isNewHere(c) && whoIs({ c: callNames(c.name) }, name));
+        const suits = (h) => !h.needs || !scene.known || isHere(h.needs) || comesAlong(h.needs);
         const offered = run.phase === 'offered';
         // A break judged on the reply says nothing about what the player does next. Starting a talk is easy to see.
         const move = Boolean(run.mayMove && run.lull) && !(run.lull === 'before' && SPEECH.test(userText));
@@ -374,14 +479,15 @@ export function buildPlanNote(run, { scene = { known: false, present: {} }, rece
             lines.push(`If this scene allows it, let this pass by: ${hint.text}`, `One small detail that ${u} could see or hear right where they are, with no emphasis and no explanation. Nobody brings it to ${u} as news. If it belongs to another place or does not fit, leave it out. Do not offer it as a choice.`);
         }
         // Someone the story has no name for yet cannot be recognised, so then it always stays in.
-        const people = Object.fromEntries(run.cast.filter(c => c.name).map((c, i) => [`p${i}`, { name: c.name }]));
+        const people = Object.fromEntries(run.cast.filter(c => c.name).map((c, i) => [`p${i}`, callNames(c.name)]));
         const around = offered || move || run.sinceHint < HINT_FRESH_FOR
-            || !run.cast.length || run.cast.some(c => !c.name || c.as || c.status === 'new')
+            || !run.cast.length || run.cast.some(c => !c.name || c.as || isNewHere(c))
             || namedIn(recentText, people).length > 0
-            || Object.values(people).some(p => whoIs(scene.present, p.name));
+            || Object.values(people).some(p => [p.name, ...p.aliases].some(n => whoIs(scene.present, n)));
         const questions = around ? openQuestions(run) : [];
         if (questions.length) lines.push(`Still unexplained: ${questions.join('; ')}.${offered || move ? '' : ` Do not bring it up or point to it: that is for ${u} to do.`} If ${u} asks, do not answer or explain it, and do not wave it away as nothing: whoever is pressed about it dodges, lies or does not know.`);
         const said = lines.join('\n');
+        for (const c of run.cast) if (c.card && isNamedIn(`${said}\n${hint?.needs || ''}`, c.name)) lines.push(cardLine(c));
         for (const c of unnamed) if (c.name && namedIn(said, { c: { name: c.name } }).length) lines.push(`${c.name} is not someone new, but the one the story has called "${c.as}" so far.`);
     }
     return { text: asNote(lines), key: run.key, sent };

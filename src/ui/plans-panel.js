@@ -3,7 +3,7 @@
  * the player opens them, and nothing outside a fold (or in a toast) says what is in one.
  */
 
-import { PLAN_BOLDNESS, PLAN_FREQUENCY, PLAN_KINDS, PLAN_NEWCOMERS, PLAN_RATINGS, ratingTally, resolvePlanningConfig } from '../modules/planning.js';
+import { PLAN_BOLDNESS, PLAN_FREQUENCY, PLAN_KINDS, PLAN_LIBRARY, PLAN_NEWCOMERS, PLAN_RATINGS, ratingTally, resolvePlanningConfig } from '../modules/planning.js';
 import { asHint, emptyRunState, hintsNeeded, PLAN_ENDINGS, shownHints } from '../modules/plan-run.js';
 
 const esc = (s) => String(s ?? '')
@@ -18,7 +18,7 @@ const open = new Set();
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const castLabel = (c) => {
     if (!c.name) return `${c.as ? `“${c.as}”` : 'Someone new'}: ${c.role}`;
-    return `${c.name}${c.status === 'new' ? ', new' : c.as ? `, “${c.as}” in your story` : ''}${c.role && c.role !== c.name ? ` (${c.role})` : ''}`;
+    return `${c.name}${c.status === 'new' ? ', new' : c.status === 'library' ? ', from your Library' : c.as ? `, “${c.as}” in your story` : ''}${c.role && c.role !== c.name ? ` (${c.role})` : ''}`;
 };
 const row = (label, value) => (value ? `<div class="gf-plan-row"><span class="gf-muted-sm">${label}</span><div>${value}</div></div>` : '');
 const list = (items) => (items?.length ? `<ul class="gf-list">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
@@ -39,20 +39,25 @@ const planRows = (plan) => `
             ${row('If you never look', plan.firstMove ? `${esc(plan.firstMove)}${plan.moved ? ' <span class="gf-muted-sm">(happened)</span>' : ''}` : '')}
             ${row('Mood', esc([plan.mood, plan.size].filter(Boolean).join(', ')))}`;
 
-/** One line about the plans that gives nothing away. */
-function statusText(state) {
+/** What the plans are up to, without giving anything away. */
+function statusText(state, { waiting, preparing }) {
+    const inLine = state.run ? `${waiting} more waiting.` : `${plural(waiting, 'plan')} waiting.`;
+    return [runText(state, waiting), waiting && !state.paused ? inLine : '', preparing ? 'The next one is being made ready.' : ''].filter(Boolean).join(' ');
+}
+
+function runText(state, waiting) {
     const { run, rest, paused } = state;
     if (paused) return 'Paused. Nothing from a plan reaches the story.';
-    if (!run) return rest ? `No plan is running. The next one can start in ${plural(rest, 'reply', 'replies')}.` : 'No plan is running. The next one is drafted by itself while you play.';
+    if (!run) return rest ? `No plan is running. The next one can start in ${plural(rest, 'reply', 'replies')}.` : waiting ? 'No plan is running. The next one starts by itself while you play.' : 'No plan is running. The next one is drafted by itself while you play.';
     if (run.phase === 'open') return '1 plan is open: it is part of the story now.';
     if (run.phase !== 'hinting') return `1 plan is running. ${plural(shownHints(run).length, 'hint')} shown, and it is up to you whether you follow.`;
     return `1 plan is running. ${shownHints(run).length} of ${plural(hintsNeeded(run), 'hint')} shown.`;
 }
 
-function runHtml(state) {
+function runHtml(state, line) {
     const { run, paused, avoid } = state;
     return `
-        <div class="gf-plan-status">${esc(statusText(state))}</div>
+        <div class="gf-plan-status">${esc(statusText(state, line))}</div>
         <div class="gf-chips">
             <button type="button" class="gf-btn-xs gf-plan-pause">${paused ? 'Resume' : 'Pause'}</button>
             ${run ? `<button type="button" class="gf-btn-xs gf-plan-drop" title="Ends this plan without telling you what it was">Drop it</button>
@@ -69,10 +74,12 @@ function runHtml(state) {
         </details>` : ''}`;
 }
 
-function planBadge(plan, { isPick, run, ended }) {
+function planBadge(plan, { isPick, run, ended, waits }) {
     if (run) return '<span class="gf-badge">Running</span>';
     if (ended) return `<span class="gf-badge">${esc(PLAN_ENDINGS[ended.reason])}</span>`;
     if (plan.rejected) return `<span class="gf-badge gf-badge-warn">Rejected: ${esc(plan.rejected)}</span>`;
+    if (plan.gone) return '<span class="gf-badge">No longer fits</span>';
+    if (waits) return `<span class="gf-badge">${isPick ? 'Picked, waiting' : 'Waiting'}</span>`;
     return isPick ? '<span class="gf-badge">Picked</span>' : '';
 }
 
@@ -90,12 +97,14 @@ function planHtml(plan, status) {
 
 const select = (cls, attrs, options, value) => `<select class="gf-input ${cls}" ${attrs}>${Object.entries(options).map(([id, label]) => `<option value="${id}" ${id === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
 
-function settingsHtml(s) {
+function settingsHtml(s, noneInLibrary) {
     return `
         <details class="gf-details gf-plan-settings" data-fold="settings" ${open.has('settings') ? 'open' : ''}>
             <summary>What kind of plans</summary>
             <label class="gf-form-row"><span>How bold</span>${select('', 'data-plan-set="boldness"', PLAN_BOLDNESS, s.boldness)}</label>
             <label class="gf-form-row"><span>New characters</span>${select('', 'data-plan-set="newcomers"', PLAN_NEWCOMERS, s.newcomers)}</label>
+            <label class="gf-form-row"><span>Characters from your Library</span>${select('', 'data-plan-set="library"', PLAN_LIBRARY, s.library)}</label>
+            <div class="gf-muted-sm">They are fitted into the story first, and only used when new characters may have a name.${noneInLibrary ? ' Your Library has nobody a plan could use yet.' : ''}</div>
             <label class="gf-form-row"><span>What you would like to see (optional)</span>
                 <textarea class="gf-input" data-plan-set="wishes" rows="2" maxlength="600" placeholder="For example: a rival for the captain, less paperwork">${esc(s.wishes)}</textarea></label>
             <div class="gf-muted-sm">How often each kind comes up</div>
@@ -110,7 +119,9 @@ export function renderPlansPanel(saved, plans, { config, saveSettings }) {
     const state = { ...emptyRunState(), drafts: [], ...saved };
     const { run } = state;
     const drafts = [...state.drafts].reverse();
+    const line = plans.waiting();
     const statusOf = (d, p) => ({
+        waits: line.some(w => w.draft === d.id && w.plan.id === p.id),
         isPick: p.id === d.pick,
         run: run?.draft === d.id && run.plan === p.id,
         ended: state.closed.find(c => c.draft === d.id && c.plan === p.id),
@@ -122,8 +133,8 @@ export function renderPlansPanel(saved, plans, { config, saveSettings }) {
         <div class="gf-card">
             <div class="gf-card-title">Story plans</div>
             <div class="gf-muted-sm">Experimental. One plan at a time drops small hints into the story. Follow them or ignore them: a plan never decides what you do. If you never follow up, it may come to you once, and you can turn it away. It works without you reading anything here.</div>
-            ${runHtml(state)}
-            ${settingsHtml(resolvePlanningConfig(config))}
+            ${runHtml(state, { waiting: line.length, preparing: plans.isPreparing() })}
+            ${settingsHtml(resolvePlanningConfig(config), !plans.castableCount())}
             ${tally.rated ? `<div class="gf-kv"><span>You would play</span><strong>${tally.yes} of ${tally.rated} rated</strong></div>` : ''}
             <div class="gf-chips"><button type="button" class="gf-btn-xs gf-btn-primary gf-plan-draft" ${busy ? 'disabled' : ''}>${busy ? 'Drafting…' : 'Draft plans'}</button></div>
         </div>

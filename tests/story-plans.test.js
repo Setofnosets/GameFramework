@@ -61,11 +61,14 @@ vi.mock('../src/host/st.js', () => ({
 import { BLUEPRINTS, blueprintModules, createDefaultConfig } from '../src/core/config/blueprints.js';
 import { createGameFrameworkRuntime } from '../src/host/lifecycle.js';
 import { getSettingsRoot } from '../src/host/storage.js';
+import { createLibraryCharacterRecord } from '../src/core/entities/character-library.js';
+import { npcsModule } from '../src/modules/npcs.js';
 import { buildCompanionMessages } from '../src/modules/companion-protocol.js';
 import {
     applyPlanCheck,
     buildPlanCheckRequest,
     buildPlanDraftMessages,
+    castableCharacters,
     collectLooseEnds,
     drawPlanKinds,
     hasEnoughLooseEnds,
@@ -78,6 +81,7 @@ import {
     quoteMatches,
     ratingTally,
     readPlanRewrite,
+    sourceHolds,
 } from '../src/modules/planning.js';
 import { isPlanLog } from '../src/modules/plan-run.js';
 
@@ -326,6 +330,93 @@ describe('rule check', () => {
         expect(ending.rejected).toBe('Already decides how it ends');
         const [namesPlayer] = applyPlanCheck(judge([plan()]), { railroad__p1: noul(0.65), ends__p1: noul(0.3), harsh__p1: noul(0), leak__p1: noul(0.4) });
         expect(namesPlayer.rejected).toBe('');
+    });
+});
+
+describe('characters from the Library', () => {
+    const lib = (name, over = {}) => createLibraryCharacterRecord({ id: `c_${name}`, name, personality: 'polite', role: 'merchant', ...over });
+    const names = (library, opts = {}) => castableCharacters(library, { state: STATE, userName: 'Alex', rng: () => 0.5, ...opts }).map(c => c.name);
+
+    it('offers only those who could be new here', () => {
+        const all = [lib('Corvin Hale'), lib('New Character', { personality: '' }), lib('Tomas'), lib('T.', { aliases: ['Tomas'] }), lib('Alex'), lib('Ines'), lib('Mirel Oake')];
+        expect(names(all, { taken: ['c_Ines'], storyText: 'Old Mirel Oake watches.' })).toEqual(['Corvin Hale']);
+        expect(names([])).toEqual([]);
+        expect(castableCharacters([lib('Corvin Hale', { gender: 'man', age: '40' })])).toEqual([{ id: 'L1', libraryId: 'c_Corvin Hale', name: 'Corvin Hale', age: '40', about: 'man, age 40; merchant; polite' }]);
+    });
+
+    it('puts the ones the player asks for first when there are many', () => {
+        const many = Array.from({ length: 30 }, (_, i) => lib(`Person${i} Smith`));
+        expect(names(many)).toHaveLength(12);
+        expect(names(many, { wishes: 'I want person27 to show up' })[0]).toBe('Person27 Smith');
+    });
+
+    const library = castableCharacters([lib('Corvin Hale', { age: '40' }), lib('Pip', { age: '15' })], { rng: () => 0.5 });
+    const cast = (...people) => [{ name: 'Tomas', role: 'the fixer' }, ...people];
+
+    it('shows them to the planner only when there are some, as strongly as the setting says', () => {
+        const text = (opts) => buildPlanDraftMessages({ looseEnds: ENDS, userName: 'Alex', ...opts }).map(m => m.content).join('\n');
+        expect(text({})).not.toMatch(/ready-made|"library"/i);
+        expect(text({ library })).toContain('[L1] Corvin Hale: age 40; merchant; polite');
+        expect(text({ library })).toContain('Do not force it');
+        expect(text({ library, settings: tuned({ library: 'prefer' }) })).toContain('at least 1 of the plans');
+    });
+
+    it('recognizes them by id or by name, and counts them as new people', () => {
+        const by = (c) => judge([plan({ cast: cast(c) })], { library })[0];
+        const hale = { name: 'Corvin Hale', role: 'the buyer', status: 'library', libraryId: 'c_Corvin Hale' };
+        expect(by({ name: 'Corvin', role: 'the buyer', library: 'L1' }).cast[1]).toEqual(hale);
+        expect(by({ name: '', role: 'the buyer', library: '[l1]' }).cast[1]).toEqual(hale);
+        expect(by({ name: 'corvin hale', role: 'the buyer' }).cast[1]).toEqual(hale);
+        expect(by({ name: 'Osk', role: 'the buyer', library: 'L9' }).cast[1].status).toBe('new');
+        // An id that belongs to somebody else than the name says.
+        expect(by({ name: 'Corvin Hale', role: 'the buyer', library: 'L2' }).cast[1]).toEqual(hale);
+        expect(by({ name: 'Osk', role: 'the buyer', library: 'L1' }).cast[1]).toEqual({ name: 'Osk', role: 'the buyer', status: 'new' });
+        const three = cast({ library: 'L1', role: 'a' }, { library: 'L2', role: 'b' }, { name: 'Osk', role: 'c' });
+        expect(judge([plan({ cast: three })], { library })[0].rejected).toContain('new people');
+    });
+
+    it('never puts someone under age in a love plan', () => {
+        const kids = (over) => judge([plan({ cast: cast({ library: 'L2', role: 'an admirer' }), ...over })], { library })[0].rejected;
+        expect(kids({ kind: 'romance' })).toContain('under age');
+        expect(kids({ kind: 'threat' })).toBe('');
+    });
+
+    it('fills in the record the Clerk made, and later only adds what was held back', () => {
+        const apply = (state, delta, source = 'clerk') => npcsModule.apply(state, delta, { seq: 1, source, userNames: [], prose: '', config: createDefaultConfig('narrative_adventure') }).state;
+        const open = { name: 'Corvin Hale', role: 'wine trader', personality: 'polite', sections: { likes: ['wine'] }, sourceCard: { libraryId: 'c1', mode: 'fit' } };
+        const thin = apply(npcsModule.empty(), { create: [{ name: 'Corvin Hale', role: 'stranger', appearance: 'grey coat' }] });
+        const one = apply(thin, { adopt: [open] }, 'plan_cast');
+        const [rec] = Object.values(one.records);
+        expect(Object.values(one.records)).toHaveLength(1);
+        expect(rec).toMatchObject({ role: 'wine trader', personality: 'polite', appearance: 'grey coat', agenda: '', secrets: [] });
+        rec.role = 'smuggler';
+        const full = apply(one, { adopt: [{ ...open, agenda: 'Buy the plans', secrets: ['Works for the mayor'], sections: { likes: ['x'], goals: ['get rich'] } }] }, 'plan_cast');
+        expect(Object.values(full.records)[0]).toMatchObject({ role: 'smuggler', agenda: 'Buy the plans', secrets: ['Works for the mayor'], sections: { likes: ['wine'], goals: ['get rich'] } });
+        expect(Object.values(apply(npcsModule.empty(), { adopt: [open] }).records)).toHaveLength(0); // the Clerk may not
+        expect(Object.values(apply({ ...npcsModule.empty(), ignoredNames: ['corvin hale'] }, { adopt: [open] }, 'plan_cast').records)).toHaveLength(0);
+    });
+});
+
+describe('what a waiting plan grew from', () => {
+    const holds = (source, over = {}) => sourceHolds({ source }, { config: ALL_ON, state: STATE, messages: ['I tell Tomas we were hit.'], ...over });
+
+    it('goes once it was resolved, revealed or deleted', () => {
+        expect(holds({ type: 'open thread', quote: 'Who warned the harbor guard?' })).toBe(true);
+        expect(holds({ type: 'open thread', quote: 'Who warned the guard at the harbor about us?' })).toBe(true);
+        expect(holds({ type: 'open thread', quote: 'Where the brass key fits' })).toBe(false);
+        expect(holds({ type: 'hidden truth', quote: 'The mayor owns the warehouse.' })).toBe(true);
+        expect(holds({ type: 'hidden truth', quote: 'Old news.' })).toBe(false);
+        expect(holds({ type: 'secret', who: 'Tomas', quote: 'Owes money' })).toBe(true);
+        expect(holds({ type: 'agenda', who: 'Nobody Here', quote: 'x' })).toBe(false);
+        expect(holds({ type: 'player', quote: 'we were hit' })).toBe(true);
+        expect(holds({ type: 'story', quote: 'The raid at the north pier' })).toBe(false);
+    });
+
+    it('is not checked when the list it came from forgets things by itself, or is off', () => {
+        for (const type of ['story seed', 'faction goal', 'happened off-screen', 'unexplained detail', undefined]) expect(holds({ type, quote: 'long forgotten' })).toBe(true);
+        expect(sourceHolds({}, {})).toBe(true);
+        expect(holds({ type: 'open thread', quote: 'gone' }, { config: { modules: {} } })).toBe(true);
+        expect(holds({ type: 'hidden truth', quote: 'gone' }, { config: { modules: {} } })).toBe(true);
     });
 });
 
@@ -820,9 +911,178 @@ describe('a running plan', () => {
         warn.mockRestore();
     });
 
+    it('keeps the good plans it did not pick, and starts one when the first is over', async () => {
+        useStory({ plans: [story(), story({ kind: 'threat', purpose: 'Someone wants the pier.', hints: [{ text: HINT_2, question: 'who', needs: '' }] })] });
+        const usual = stMocks.sendLlmRequest.getMockImplementation();
+        stMocks.sendLlmRequest.mockImplementation(async (req) => (req.messages.some(m => m.content.includes('railroad__')) ? JSON.stringify({ railroad__p1: 0.05, harsh__p1: 0.05, railroad__p2: 0.05, harsh__p2: 0.05, fit: { type: 'choice', choice: 'p1' } }) : usual(req)));
+        await rt.plans.draft();
+        expect(rt.plans.waiting().map(w => w.plan.id)).toEqual(['p1', 'p2']);
+        await turn('I wait.', 'Rain.');
+        expect(run().plan).toBe('p1');
+        expect(rt.plans.waiting().map(w => w.plan.id)).toEqual(['p2']);
+        rt.plans.drop();
+        for (let i = 0; i < 5; i++) await turn(`Turn ${i}`, 'Rain.');
+        expect(run().plan).toBe('p2');
+        expect(planCalls('You plan later beats')).toBe(1);
+        expect(await turn('I wait.', 'Rain.')).toContain(HINT_2);
+        expect(rt.plans.waiting()).toEqual([]);
+    });
+
+    /** A draft that waited while the story went on without it. */
+    async function waitLong() {
+        useStory();
+        await rt.plans.draft();
+        rt.plans.setPaused(true);
+        for (let i = 0; i < 11; i++) await turn(`Turn ${i}`, 'Rain.');
+        rt.plans.setPaused(false);
+        requests.length = 0;
+    }
+
+    it('fits a plan that waited long to the story before it starts', async () => {
+        await waitLong();
+        await turn('On.', 'Rain.');
+        expect(planCalls('You keep a plan')).toBe(1);
+        expect(run()).toMatchObject({ plan: 'p1', age: 0, hints: [{ text: 'A new hint.' }], routes: ['a', 'b'] });
+        expect(await turn('On.', 'Rain.')).toContain('A new hint.');
+        // Swiping the reply it started on puts it back in line.
+        stMocks.chat.splice(-2);
+        await emit('message_deleted', stMocks.chat.length);
+        await swipe('Snow.');
+        expect(planCalls('You keep a plan')).toBe(2);
+    });
+
+    it('lets a waiting plan go when the story has moved past it, and drafts new ones', async () => {
+        await waitLong();
+        const usual = stMocks.sendLlmRequest.getMockImplementation();
+        stMocks.sendLlmRequest.mockImplementation(async (req) => (req.messages.some(m => m.content.includes('You keep a plan')) ? '{"fits": false}' : usual(req)));
+        await turn('On.', 'Rain.');
+        expect(run()).toBe(null);
+        expect(drafts()[0].plans[0].gone).toBe(true);
+        expect(rt.plans.waiting()).toEqual([]);
+        await turn('On.', 'Rain.');
+        expect(drafts()).toHaveLength(2);
+    });
+
+    it('starts nothing the player ruled out while it was being prepared', async () => {
+        await waitLong();
+        const usual = stMocks.sendLlmRequest.getMockImplementation();
+        stMocks.sendLlmRequest.mockImplementation(async (req) => {
+            if (req.messages.some(m => m.content.includes('You keep a plan'))) rt.plans.rate(drafts()[0].id, 'p1', 'no');
+            return usual(req);
+        });
+        await turn('On.', 'Rain.');
+        expect(run()).toBe(null);
+    });
+
+    describe('with a character from the Library', () => {
+        const HALE = 'Corvin Hale tastes the wine and leaves it.';
+        const withHale = () => story({ cast: [{ name: 'Tomas', role: 'the fixer' }, { name: 'Corvin Hale', role: 'the buyer', library: 'L1' }], hints: [{ text: HALE, question: 'why he came', needs: 'Corvin Hale' }] });
+        const FITTED = { storyHook: 'Buys plans at the pier.', role: 'wine trader', whereToFind: 'the pier', background: 'Sold wine up the coast.', agenda: 'Buy the crew\'s plans', notes: 'Always overpays.', innerCircle: [], secrets: ['Works for the mayor'], goals: ['Own the pier'] };
+        const npc = () => Object.values(rt.store.getState('npcs').records).find(r => r.name === 'Corvin Hale');
+        let fit;
+
+        beforeEach(() => {
+            const root = getSettingsRoot();
+            root.globalConfig.modules.npcs = true;
+            root.portableNpcLibrary = [createLibraryCharacterRecord({ id: 'c1', name: 'Corvin Hale', age: '40', personality: 'polite', appearance: 'Tall, grey coat', role: 'starship broker' })];
+            fit = () => JSON.stringify(FITTED);
+            useStory({ plans: [withHale(), story({ kind: 'threat' })] });
+            const usual = stMocks.sendLlmRequest.getMockImplementation();
+            stMocks.sendLlmRequest.mockImplementation(async (req) => (req.messages[0].content.includes('Card Importer') ? (requests.push(req.messages.map(m => m.content).join('\n')), fit(req)) : usual(req)));
+        });
+
+        it('fits them into the story, shows them, and opens their file with the plan', async () => {
+            await rt.plans.draft();
+            expect(requests[0]).toContain('[L1] Corvin Hale');
+            await turn('I wait.', 'Rain.');
+            expect(requests.find(t => t.includes('Card Importer'))).toContain('the buyer');
+            expect(run().cast[1]).toMatchObject({ status: 'library', card: { role: 'wine trader', notes: 'Always overpays.', hook: 'Buys plans at the pier.' } });
+            expect(npc()).toBeUndefined();
+
+            const text = await turn('I drink.', 'Corvin Hale tastes the wine.', shown);
+            expect(text).toContain(HALE);
+            expect(text).toContain('About Corvin Hale: wine trader. Looks: Tall, grey coat. Manner: polite.');
+            for (const hidden of ['Works for the mayor', 'Own the pier', 'Buy the crew', 'Buys plans']) expect(text).not.toContain(hidden);
+            expect(npc()).toMatchObject({ role: 'wine trader', agenda: '', secrets: [], sourceCard: { libraryId: 'c1', mode: 'fit' } });
+            expect(JSON.stringify(npc())).not.toMatch(/mayor|Own the pier|Buy the crew|Buys plans/);
+
+            // A swipe takes the hint and the person back. A stranger without a name gets no record yet.
+            await swipe('A tall man tastes the wine.', shown);
+            expect(npc()).toBeUndefined();
+            stMocks.chat.at(-1).swipe_id = 0;
+            await emit('message_swiped', stMocks.chat.length - 1);
+            expect(npc()).toBeTruthy();
+
+            await turn('Why are you here, Corvin?', 'He smiles.', { before: { plan__route: 0.9, plan__reaction: { type: 'choice', choice: 'follows' } } });
+            expect(run().phase).toBe('open');
+            expect(npc()).toMatchObject({ agenda: 'Buy the crew\'s plans', secrets: ['Works for the mayor'], hook: 'Buys plans at the pier.', sections: { goals: ['Own the pier'] } });
+            // They are in the story now, so no later plan brings them in again.
+            expect(rt.plans.castableCount()).toBe(0);
+        });
+
+        it('carries on with a name and a role when they cannot be fitted or are gone', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            fit = () => { throw new Error('offline'); };
+            await rt.plans.draft();
+            await turn('I wait.', 'Rain.');
+            expect(requests.filter(t => t.includes('Card Importer'))).toHaveLength(2);
+            expect(run().cast[1]).toEqual({ name: 'Corvin Hale', role: 'the buyer', status: 'new' });
+            warn.mockRestore();
+
+            getSettingsRoot().portableNpcLibrary = [];
+            requests.length = 0;
+            rt.plans.use(drafts()[0].id, 'p1');
+            await idle();
+            expect(requests).toEqual([]);
+            expect(run().cast[1].status).toBe('new');
+        });
+
+        it('prepares a plan the player chose, and lets a later choice win', async () => {
+            await rt.plans.draft();
+            const { id } = drafts()[0];
+            const waiting = [];
+            fit = () => new Promise(r => waiting.push(() => r(JSON.stringify(FITTED))));
+            const settle = () => new Promise(r => setTimeout(r, 0));
+            rt.plans.use(id, 'p1');
+            expect(rt.plans.isPreparing()).toBe(true);
+            expect(run()).toBe(null);
+            waiting.shift()();
+            await settle();
+            expect(rt.plans.isPreparing()).toBe(false);
+            expect(run()).toMatchObject({ plan: 'p1', chosen: true });
+            expect(run().cast[1].card).toBeTruthy();
+
+            rt.plans.use(id, 'p1');
+            planning().drafts[0].plans[1].rejected = '';
+            rt.plans.use(id, 'p2');
+            expect(run().plan).toBe('p2');
+            waiting.shift()();
+            await settle();
+            expect(run().plan).toBe('p2');
+        });
+
+        it('leaves the Library alone when the settings say so', async () => {
+            const cfg = getSettingsRoot().globalConfig;
+            for (const planning of [{ library: 'never' }, { newcomers: 'role' }]) {
+                cfg.planning = { ...cfg.planning, library: 'maybe', newcomers: 'named', ...planning };
+                requests.length = 0;
+                await rt.plans.draft();
+                expect(requests[0]).not.toContain('READY-MADE');
+            }
+        });
+    });
+
+    it('lets the narrator judge who is there while World State has nobody on record', async () => {
+        getSettingsRoot().globalConfig.modules.world = true;
+        await begin({ plans: [story({ hints: [{ text: HINT, question: 'q', needs: 'Tomas' }] })] });
+        expect(await turn('I sit.', 'He nods.')).toContain(HINT);
+    });
+
     it('adjusts a plan whose hints do not suit the scene', async () => {
         getSettingsRoot().globalConfig.modules.world = true;
         await begin({ plans: [story({ hints: [{ text: HINT, question: 'q', needs: 'Tomas' }] })] });
+        rt.store.recordUserEdit('world', { delta: { cast: { Tomas: { presence: 'offscreen' } } } });
+        expect(Object.values(rt.store.getState('world').cast)).toMatchObject([{ name: 'Tomas', presence: 'offscreen' }]);
         for (let i = 0; i < 5; i++) expect(await turn(`Turn ${i}`, 'An empty street.')).not.toContain(HINT);
         expect(planCalls('You keep a plan')).toBe(1);
         expect(run()).toMatchObject({ rewrites: 1, routes: ['a', 'b'], idle: 0 });
