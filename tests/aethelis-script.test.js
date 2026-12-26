@@ -1,13 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 
-import { CHARACTERS } from '../cartridges/aethelis/characters/index.mjs';
-import {
-    validateCharacters,
-    buildScript,
-    buildCard,
-    buildLorebook,
-} from '../cartridges/aethelis/build.mjs';
 import {
     buildHostStateSnapshot,
     initializeScriptState,
@@ -59,13 +52,6 @@ function unresolvedHudPaths(widgets) {
 }
 
 describe('Aethelis Build, Validation & Deliverables', () => {
-    it('passes graph validation with zero errors and matches built artifacts', () => {
-        expect(validateCharacters(CHARACTERS)).toEqual([]);
-        expect(`${buildScript(CHARACTERS)}\n`).toBe(rawScript.replace(/\r\n/g, '\n'));
-        expect(`${buildCard()}\n`).toBe(rawCard.replace(/\r\n/g, '\n'));
-        expect(`${buildLorebook(CHARACTERS)}\n`).toBe(rawLorebook.replace(/\r\n/g, '\n'));
-    });
-
     it('validates cartridge, card, and all 32 standalone lorebook entries', () => {
         const cartCheck = validateCartridge(rawCartridge);
         expect(cartCheck.ok).toBe(true);

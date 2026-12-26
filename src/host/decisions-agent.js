@@ -75,6 +75,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         sessionId = '',
         signal = null,
         allowFallback = true,
+        maxTokens = 0, // for the fallback model; 0 = the usual limit
     } = {}) {
         const cfg = getConfig();
         const dCfg = mergeDecisionsConfig(cfg.decisions);
@@ -130,7 +131,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             const rawText = await sendLlmRequest({
                 profileId: dCfg.fallbackProfileId || cfg.workers?.defaultClerkProfileId || '',
                 messages,
-                maxTokens: Math.min(2000, Number(cfg.workers?.maxTokens) || 1200),
+                maxTokens: maxTokens || Math.min(2000, Number(cfg.workers?.maxTokens) || 1200),
                 signal,
             });
             const parsed = parseFallbackDecisionResponse(rawText, questions);
@@ -216,6 +217,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         pinnedLoreIds = [],
         keywordLoreIds = [],
         combatBoardActive = false,
+        askPlan = false,
         signal = null,
     } = {}) {
         const cfg = getConfig();
@@ -243,6 +245,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             recentText,
             userText,
             userName: name1 || getContext()?.name1 || 'Player',
+            askPlan,
         });
 
         if (!Object.keys(built.questions).length) {
@@ -336,6 +339,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         latestAssistantText = '',
         recentText = '',
         combatBoardActive = false,
+        askPlan = false,
         signal = null,
     } = {}) {
         const cfg = getConfig();
@@ -350,6 +354,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             latestAssistantText,
             recentText,
             combatBoardActive,
+            askPlan,
         });
 
         if (!Object.keys(built.questions).length) {

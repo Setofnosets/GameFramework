@@ -7,6 +7,7 @@ import { deepClone } from '../store/json-patch.js';
 import { createDefaultDecisionsConfig } from '../decisions/decisions.js';
 import { mergeLorebookConfig } from '../lorebook/schema.js';
 import { DEFAULT_DEFEAT_CONFIG } from '../../modules/defeat.js';
+import { DEFAULT_PLANNING_CONFIG } from '../../modules/planning.js';
 
 export const MODULE_CATALOG = {
     world: { id: 'world', label: 'World State & Outfits', phase: 1, category: 'trackers', defaultEnabled: true },
@@ -28,6 +29,7 @@ export const MODULE_CATALOG = {
     combat: { id: 'combat', label: 'Tactical / Traditional / Lewd Combat', phase: 2, category: 'rpg', defaultEnabled: false },
     narratedCombat: { id: 'narratedCombat', label: 'Narrated Combat Tracker (enemy HP, stats, skills)', phase: 2, category: 'rpg', defaultEnabled: false },
     defeat: { id: 'defeat', label: 'Defeat State (losses that stick)', phase: 2, category: 'narrative', defaultEnabled: false },
+    planning: { id: 'planning', label: 'Story Plans (experimental: small hints towards later story beats)', phase: 2, category: 'narrative', defaultEnabled: false },
     // Phase 3 active module
     scripting: { id: 'scripting', label: 'Two-Tier Card Scripting & EventPacks', phase: 3, category: 'scripting', defaultEnabled: false },
     // Phase 4 active module
@@ -157,7 +159,7 @@ export const TAB_CONFIG_KEYS = {
     blueprints: ['blueprintId', 'modules'],
     workers: ['workers', 'decisions'],
     decisions: ['decisions'],
-    trackers: ['world', 'bonds', 'notebook', 'customTrackers', 'chatter', 'worldProgression'],
+    trackers: ['world', 'bonds', 'notebook', 'customTrackers', 'chatter', 'worldProgression', 'planning'],
     npcs: ['npcs'],
     lorebook: ['lorebook'],
     writing: ['writingCraft'],
@@ -199,6 +201,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
                 cardParser: '',
                 castingDirector: '',
                 offscreenLife: '',
+                planner: '',
                 maps: '',
             },
         },
@@ -268,6 +271,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
             characterCardFilter: [],
         },
         defeat: deepClone(DEFAULT_DEFEAT_CONFIG),
+        planning: deepClone(DEFAULT_PLANNING_CONFIG),
         combat: {
             style: 'tactical', // 'narration' | 'tactical' | 'traditional'
             gridSize: 10,

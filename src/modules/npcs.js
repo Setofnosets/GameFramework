@@ -660,6 +660,34 @@ export const npcsModule = {
             }
         }
 
+        // Someone a story plan brought in from the Library is on the page now. The Clerk may have made
+        // a thin record of them first, so this fills it in. The second time only adds what was held back.
+        if ((isUser || String(ctx.source).startsWith('plan_cast')) && Array.isArray(delta.adopt)) {
+            for (const item of delta.adopt) {
+                const name = String(item?.name || '').trim();
+                if (!name || state.ignoredNames.some(x => x.toLowerCase() === name.toLowerCase())) continue;
+                const fresh = createNpcRecord(liftSectionKeys(item, npcCardLayout(ctx.config, item)), seq);
+                const key = whoIs(state.records, name);
+                if (!key) {
+                    let newKey = slugKey(name);
+                    while (state.records[newKey]) newKey += '_2';
+                    state.records[newKey] = fresh;
+                    applied.push(`+NPC ${name}`);
+                    continue;
+                }
+                const rec = state.records[key];
+                const isEmpty = (v) => !v || (typeof v === 'object' ? !Object.keys(v).length : !String(v).trim());
+                const again = Boolean(fresh.sourceCard?.libraryId) && rec.sourceCard?.libraryId === fresh.sourceCard.libraryId;
+                for (const [k, v] of Object.entries(fresh)) {
+                    if (['name', 'history', 'lastSeenSeq', 'injection'].includes(k) || isEmpty(v)) continue;
+                    if (k === 'secrets' || k === 'aliases') rec[k] = [...new Set([...(rec[k] || []), ...v])];
+                    else if (k === 'sections') rec[k] = again ? { ...v, ...rec[k] } : { ...rec[k], ...v };
+                    else if (!again || isEmpty(rec[k])) rec[k] = v;
+                }
+                applied.push(`${rec.name}: record filled in`);
+            }
+        }
+
         // Ignore / unignore names
         if (delta.ignoreName) {
             const name = String(delta.ignoreName).trim();

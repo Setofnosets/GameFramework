@@ -46,6 +46,9 @@ import { chatterModule } from '../modules/chatter.js';
 import { narratedCombatModule } from '../modules/narrated-combat.js';
 import { defeatModule } from '../modules/defeat.js';
 import { createDefeatDirector } from './defeat-director.js';
+import { planningModule } from '../modules/planning.js';
+import { isPlanBlocked } from '../modules/plan-run.js';
+import { createPlanDirector } from './plan-director.js';
 import { writingCraftModule } from '../modules/writing-craft.js';
 import { rpgSheetModule, progressionSnapshotOutdated, hasFightingPlayer } from '../modules/rpg-sheet.js';
 import { advancementSnapshotOutdated } from '../core/rulesets/advancement.js';
@@ -114,6 +117,7 @@ function scriptStateChanged(before, after) {
 export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     const modules = {
         defeat: defeatModule,
+        planning: planningModule,
         world: worldModule,
         notebook: notebookModule,
         bonds: bondsModule,
@@ -142,6 +146,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     let lewdCooldownTurns = 0;
     let turnCounter = 0;
     let clerkArmedForChat = false;
+    let generationType = 'normal';
     let activeTurnLedger = createTurnLedger();
     let pendingScriptEvents = [];
     let activeCyoaSlots = null;
@@ -187,6 +192,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             chatter: chatterModule,
             narratedCombat: narratedCombatModule,
             defeat: defeatModule,
+            planning: planningModule,
             rpgSheet: rpgSheetModule,
             economy: economyModule,
             factions: factionsModule,
@@ -241,10 +247,14 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             latestAssistantText,
             recentText: getRecentText(4),
             combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+            askPlan: plans.asksAfter(),
             signal,
         });
         if (!post?.ok || post.skipped) return null;
-        if (getContext()?.chatId === chatId) defeat.onDecision(post.defeatVerdict, msgIndex, swipe);
+        if (getContext()?.chatId === chatId) {
+            defeat.onDecision(post.defeatVerdict, msgIndex, swipe);
+            plans.onDecision(post.planVerdict, msgIndex, swipe);
+        }
 
         if (post.customDirectives?.length) {
             pendingDecisionDirectives.push(...post.customDirectives);
@@ -305,6 +315,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         onReport: ({ updates, msgIndex, swipe }) => {
             if (updates.narratedCombat?.end?.outcome === 'defeat') defeat.onNarratedDefeat(updates.narratedCombat.end.summary, msgIndex, swipe);
             defeat.onClerkReport(updates.defeat, msgIndex, swipe);
+            plans.onClerkReport(updates.storyNote, msgIndex, swipe);
         },
         onStateChanged: () => {
             refreshAllUi();
@@ -350,6 +361,19 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         onChanged: () => runtimeApi.refreshAllUi(),
         onToast: (toast) => uiCallbacks.onToasts?.([toast]),
     });
+    const plans = createPlanDirector({
+        store,
+        getConfig,
+        getRuntime: () => runtimeApi,
+        stampLastUser: () => scriptTurns.stampLastUser(),
+        isBlocked: () => isPlanBlocked({
+            config: getConfig(),
+            state: store.getAllState(),
+            combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+            pendingCombatOutcome,
+        }),
+        onChanged: () => refreshAllUi(),
+    });
     const raceDrafts = createRaceDraftRunner({
         store,
         getConfig,
@@ -375,6 +399,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     function getRecentText(limit = 4) {
         const chat = getContext()?.chat || [];
         return chat.slice(-limit).map(m => String(m?.mes || '')).join('\n');
+    }
+
+    function getLastUserText() {
+        return String((getContext()?.chat || []).findLast(m => m?.is_user)?.mes || '');
     }
 
     function getActiveScripts() {
@@ -499,7 +527,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     async function runScriptsPreTurn(outgoingChat, type) {
         const liveChat = getContext()?.chat || [];
         const active = getActiveScripts();
-        const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+        const userText = getLastUserText();
         const commands = new Map(active.map(s => [s.id, parseCommandInvocation(userText, s.commandPrefix)]));
 
         const turn = scriptTurns.begin(userText);
@@ -616,6 +644,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             state: store.getAllState(),
             modules,
             recentText: getRecentText(4),
+            userText: getLastUserText(),
             userName: name1 || getContext()?.name1 || 'User',
             activeLoreEntries: lorebook.getActiveEntries(),
             lorePromptZones: lorebook.getPromptZones(),
@@ -981,6 +1010,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
     // ── Pre-Turn Generation Interceptor ─────────────────────────────────────
     async function interceptor(chat, _contextSize, _abort, type) {
+        generationType = type || 'normal';
         if (type === 'quiet') return;
         const config = getConfig();
         if (!config.enabled) return;
@@ -1008,9 +1038,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             beginTurnHandoff(liveChat, type);
             defeat.checkParty(type);
             await defeat.settled(config.workers?.sendGuardTimeoutMs ?? 30000);
+            plans.beginTurn(type);
             syncNativeTools(runtimeApi);
         }
-        const userText = String([...liveChat].reverse().find(m => m?.is_user)?.mes || '');
+        const userText = getLastUserText();
         const recentMessages = liveChat.slice(-6);
         const recentText = getRecentText(4);
         const fullState = store.getAllState();
@@ -1050,8 +1081,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 pinnedLoreIds: lorebook.getPinnedIds(),
                 keywordLoreIds: lorebook.getKeywordIds(),
                 combatBoardActive: Boolean(activeCombat || activeLewdCombat),
+                askPlan: plans.asksBefore(type),
             });
             if (decRes?.ok && !decRes.skipped) {
+                plans.onPlayerVerdict(decRes.planVerdict, type);
                 if (config.modules?.lorebookAgent && !loreZeroApi) {
                     const expandedTerms = [
                         ...(decRes.expandedLoreEntities || []),
@@ -1163,6 +1196,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             state: store.getAllState(),
             modules,
             recentText: getRecentText(4),
+            userText: getLastUserText(),
             userName: name1 || getContext()?.name1 || 'User',
             activeLoreEntries: lorebook.getActiveEntries(),
             lorePromptZones: lorebook.getPromptZones(),
@@ -1173,6 +1207,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             activeCyoaSlots,
             pendingDecisionDirectives,
             lastNarratorText,
+            planAllowed: !['quiet', 'impersonate'].includes(generationType),
         });
 
         lastXray = composed.xray;
@@ -1199,6 +1234,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         }
 
         if (!eventData.dryRun) {
+            plans.onPromptSent(composed.planNote);
             pendingScriptEvents = [];
             pendingDecisionDirectives = [];
             if (store.getState('economy')?.pendingPlayerActions?.length) {
@@ -1244,17 +1280,22 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
         // Counted before the post-turn checks read how long the defeat has lasted.
         if (canAutoRun) defeat.onReply(idx);
+        if (canAutoRun && type !== 'continue') plans.onReply(idx);
+        let checks = Promise.resolve();
         const clerkRuns = config.workers?.autoRunClerk !== false && canAutoRun;
         if (clerkRuns) {
-            clerk.enqueueClerkTurn({
+            checks = clerk.enqueueClerkTurn({
                 msgIndex: idx,
                 swipe: typeof msg.swipe_id === 'number' ? msg.swipe_id : 0,
                 reason: 'message_received',
             });
         } else if (canAutoRun && config.decisions?.enabled) {
-            handlePostTurnDecisions({ latestAssistantText: String(msg.mes || ''), msgIndex: idx }).catch(() => {});
+            checks = handlePostTurnDecisions({ latestAssistantText: String(msg.mes || ''), msgIndex: idx });
         }
         if (canAutoRun) {
+            const swipe = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
+            checks.catch(() => {}).then(() => { if (getContext()?.chat?.[idx] === msg) return plans.afterReply(idx, swipe); })
+                .catch(err => console.warn('[GameFramework] Story plans:', err));
             turnCounter += 1;
             const decChronicleGate = Boolean(config.decisions?.enabled && config.decisions?.tasks?.lorebookChronicleGate?.enabled);
             if (!decChronicleGate && config.modules?.lorebookAgent && turnCounter % (config.lorebook?.runEveryTurns || 2) === 0) {
@@ -1374,6 +1415,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
             lorebook.resetCache();
             decisions.resetSessionState();
             decisions.setBranchHistory(loadChatRuntimeSlot('decisionBranchHistory', []));
+            plans.reset();
             invalidateChatCommitGuards();
             store.invalidateCache();
             store.stampAll();
@@ -1422,6 +1464,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         clerk,
         decisions,
         defeat,
+        plans,
         lorebook,
         worldProg,
         casting,

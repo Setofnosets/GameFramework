@@ -11,6 +11,7 @@
 import { getContext } from '../host/st.js';
 import { resolveBondFields } from '../modules/bonds.js';
 import { npcCardLayout, exportPortableNpcs, importPortableNpcs } from '../modules/npcs.js';
+import { isPlanLog } from '../modules/plan-run.js';
 import { sectionInputsHtml, readSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import { isEmptySectionValue } from '../core/entities/card-sections.js';
 import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-library-modal.js';
@@ -804,13 +805,15 @@ export function openPromptLogModal(runtime) {
     const listHtml = entries.map((e, idx) => {
         const ts = new Date(e.at).toLocaleTimeString();
         const combined = (e.messages || []).map(m => `[${m.role.toUpperCase()}]\n${m.content}`).join('\n\n---\n\n');
+        const spoiler = isPlanLog(e);
         return `
             <details style="border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:8px;margin-bottom:8px;">
                 <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
                     <span><strong>${esc(e.job)}</strong> — ${esc(ts)} (~${e.tokenEstimate} tokens)</span>
                     <button type="button" class="gf-btn gf-pl-copy" data-idx="${idx}">Copy</button>
                 </summary>
-                <pre style="white-space:pre-wrap;font-size:0.8em;max-height:240px;overflow:auto;margin-top:8px;">${esc(combined)}</pre>
+                ${spoiler ? '<div class="gf-muted-sm">Contains story plans. Click the text to reveal it.</div>' : ''}
+                <pre class="${spoiler ? 'gf-spoiler' : ''}" style="white-space:pre-wrap;font-size:0.8em;max-height:240px;overflow:auto;margin-top:8px;">${esc(combined)}</pre>
             </details>
         `;
     }).join('');
@@ -824,6 +827,8 @@ export function openPromptLogModal(runtime) {
     `;
 
     const { backdrop } = openModal('gf-prompt-log-modal', 'Clerk Prompt Log', html, { maxWidth: '820px' });
+
+    backdrop.querySelectorAll('.gf-spoiler').forEach(el => el.addEventListener('click', () => el.classList.add('revealed')));
 
     backdrop.querySelectorAll('.gf-pl-copy').forEach(btn => {
         btn.addEventListener('click', (ev) => {

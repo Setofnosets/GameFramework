@@ -19,7 +19,7 @@ export function stripReasoning(text) {
     return s.trim();
 }
 
-function tryParse(str) {
+export function tryParse(str) {
     const t = String(str || '').trim();
     if (!t) return { value: null, error: 'empty' };
     try {
@@ -34,7 +34,7 @@ function tryParse(str) {
 }
 
 /** Yields every balanced top-level {...} span, string- and escape-aware. */
-function* balancedObjects(source) {
+export function* balancedObjects(source) {
     let cursor = 0;
     while (cursor < source.length) {
         const start = source.indexOf('{', cursor);
