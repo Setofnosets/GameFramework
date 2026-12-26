@@ -24,7 +24,7 @@ function hostCtx({ character = '', user = '' } = {}) {
  * for card scripts to inspect without mutating host modules directly.
  * Pure JS — zero DOM/SillyTavern dependencies.
  */
-export function buildHostStateSnapshot({ world = null, rpgSheet = null, economy = null, names = {}, decisions = null } = {}) {
+export function buildHostStateSnapshot({ world = null, rpgSheet = null, economy = null, names = {}, decisions = null, persona = null } = {}) {
     const pc = rpgSheet?.pc && typeof rpgSheet.pc === 'object' ? rpgSheet.pc : {};
     const sex = String(pc.sex || '').trim();
     const gender = String(pc.gender || '').trim();
@@ -71,13 +71,19 @@ export function buildHostStateSnapshot({ world = null, rpgSheet = null, economy 
 
     return {
         player: {
-            name: String(pc.name || names?.user || ''),
+            name: String(pc.name || persona?.name || names?.user || ''),
             level,
             sex,
             gender,
             isFemale,
             species: String(pc.species || ''),
             className: String(pc.className || pc.classId || ''),
+            appearance: String(pc.appearance || '').trim(),
+            bio: String(pc.bio || '').trim(),
+            personality: String(pc.personality || '').trim(),
+            sections: pc.sections && typeof pc.sections === 'object' ? deepClone(pc.sections) : {},
+            personaName: String(persona?.name || '').trim(),
+            personaDescription: String(persona?.description || '').trim(),
         },
         gold,
         items,
