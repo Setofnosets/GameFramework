@@ -97,6 +97,9 @@ function knownClassesLine(knownClasses = []) {
     return list.length ? `Campaign classes (reuse one if it fits): ${list.join(', ')}` : '';
 }
 
+/** The user's typed direction for a Fit-into-Story prompt, or '' when there is none. */
+const userDirectionLine = (note) => (String(note || '').trim() ? `- USER DIRECTION (highest priority): ${String(note).trim()}` : '');
+
 /** For "Regenerate": shows the AI the version the user passed on, so the next one is a different take. */
 function previousVersionBlock(prev) {
     if (!prev) return '';
@@ -899,7 +902,7 @@ export async function buildCharacterDraftFromSource({
                     content: [
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
-                        String(steeringNote || '').trim() ? `- USER DIRECTION (highest priority): ${String(steeringNote).trim()}` : '',
+                        userDirectionLine(steeringNote),
                         sectionPromptBits(sectionSpec).line,
                         `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${rulesetHasSpells(schema) ? ', "cantrips": ["..."], "spells": { "1": ["..."] }' : ''}${sectionPromptBits(sectionSpec).tail}${trk.tail} }`,
                         trk.line,
@@ -970,6 +973,7 @@ export async function adaptLibraryNpcWithAi({
     profileId = '',
     maxTokens = 2000,
     sectionSpec = null,
+    steeringNote = '',
 } = {}) {
     const base = libraryRecordToNpcRecord(record);
     if (typeof sendLlmRequest !== 'function') return { npc: base, source: 'deterministic' };
@@ -989,6 +993,7 @@ export async function adaptLibraryNpcWithAi({
                     content: [
                         'You are the GameFramework NPC Adapter. Fit this NPC into the current story while preserving their core identity.',
                         STORY_FIT_RULES,
+                        userDirectionLine(steeringNote),
                         sec.line,
                         `Return ONLY valid JSON: { "role": "", "whereToFind": "", "background": "", "agenda": "", "notes": "", "innerCircle": [], "secrets": [], "storyHook": "1-2 sentences: where they are now and why they might cross paths with the player", "appearance": "only if it must change", "personality": "only if it must change"${sec.tail} }`,
                     ].filter(Boolean).join('\n'),

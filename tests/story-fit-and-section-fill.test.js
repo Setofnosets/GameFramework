@@ -145,6 +145,15 @@ describe('character creator direction and regenerate', () => {
         expect(promptOf(llmCalls[1])).not.toMatch(/USER DIRECTION|PREVIOUS VERSION/);
     });
 
+    it('passes the direction when a Library character is fitted as an NPC', async () => {
+        llmImpl = async () => JSON.stringify({ role: 'Envoy' });
+        llmCalls.length = 0;
+        await adaptLibraryNpcWithAi({ record: rec, worldContext: 'Mars', steeringNote: 'She is the PC\'s old rival.' });
+        await adaptLibraryNpcWithAi({ record: rec, worldContext: 'Mars' });
+        expect(llmCalls[0].messages[0].content).toContain('- USER DIRECTION (highest priority): She is the PC\'s old rival.');
+        expect(promptOf(llmCalls[1])).not.toMatch(/USER DIRECTION/);
+    });
+
     it('shows the AI the previous version when regenerating', async () => {
         llmImpl = async () => REPLY;
         llmCalls.length = 0;
