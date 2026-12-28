@@ -29,10 +29,11 @@ import {
     buildCombatAiDecisionQuestion,
     selectCombatAiMoveFromDecision,
 } from '../core/decisions/decisions.js';
+import { DEFAULT_DC, difficultyQuestion, readDifficulty, resolveSkillCheck } from '../core/rulesets/skill-check.js';
 import { planNpcInjection, normalizeInjection } from '../core/entities/npc-casting.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 
-export function createDecisionsController({ store, getConfig, logPrompt = null, onBranchHistoryChanged = null } = {}) {
+export function createDecisionsController({ store, getConfig, logPrompt = null, onBranchHistoryChanged = null, onBranchFallback = null } = {}) {
     // Set while a swipe or regeneration rewrites a turn: the tiers from before that turn.
     let rewriteBase = null;
 
@@ -405,6 +406,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         who = 'PC',
         forAction = 'Action',
         context = '',
+        skill = '',
         branches = [],
         rng = null,
     } = {}) {
@@ -426,12 +428,9 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             rewriteBase = null;
         }
 
-        const characterSummary = resolveBranchActorSummary({
-            who,
-            state: store.getAllState(),
-            userName: name1 || getContext()?.name1 || '',
-            config: cfg,
-        });
+        const actor = { who, state: store.getAllState(), userName: name1 || getContext()?.name1 || '', config: cfg };
+        const characterSummary = resolveBranchActorSummary(actor);
+        const check = resolveSkillCheck({ ...actor, skill });
 
         const built = buildNarrativeBranchQuestion({
             who,
@@ -444,6 +443,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             steeringNotes: brCfg.steeringNotes || '',
             pacingMomentum: Boolean(brCfg.pacingMomentum),
             recentTiers: lastDecisionsState.branchHistory,
+            check,
         });
 
         const res = await runDecisionsRequest({
@@ -453,17 +453,25 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             sessionId: getContext()?.chatId || '',
         });
 
+        const answer = res.ok ? res.answers?.branch : null;
+        const unanswered = answer?.type !== 'choice';
+        if (unanswered) {
+            try { onBranchFallback?.({ forAction, error: res.ok ? 'the model gave no answer' : (res.error || 'request failed') }); } catch { /* ignore */ }
+        }
+
         const resolved = resolveNarrativeBranchDecision({
             who,
             forAction,
             branches: built.branches,
-            answer: res.ok ? res.answers?.branch : null,
+            answer,
             resolutionStyle: brCfg.resolutionStyle || 'weighted_roll',
             bias: brCfg.bias ?? 0,
             temperature: brCfg.temperature ?? 1.0,
             failForwardBoost: brCfg.failForwardBoost ?? 0,
             pacingMomentum: Boolean(brCfg.pacingMomentum),
             recentTiers: lastDecisionsState.branchHistory,
+            check,
+            dc: check ? ((res.ok && readDifficulty(res.answers?.difficulty)) || DEFAULT_DC) : null,
             rng,
         });
 
@@ -472,7 +480,18 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             try { onBranchHistoryChanged?.([...lastDecisionsState.branchHistory]); } catch { /* ignore */ }
         }
 
-        return { ...resolved, transport: res.transport, latencyMs: res.latencyMs };
+        return { ...resolved, unanswered, transport: res.transport, latencyMs: res.latencyMs };
+    }
+
+    /** How hard the scene makes an action, as a DC; null when the model gave no answer. */
+    async function judgeDifficulty({ who = 'PC', forAction = '', recentText = '' } = {}) {
+        const res = await runDecisionsRequest({
+            job: 'decisions_difficulty',
+            state: { who, forAction, recentScene: String(recentText || '').slice(-1600) },
+            questions: { difficulty: difficultyQuestion() },
+            sessionId: getContext()?.chatId || '',
+        });
+        return res.ok ? readDifficulty(res.answers?.difficulty) : null;
     }
 
     async function verifyCombatToolCall({ kind = 'combat', participants = [], recentText = '' } = {}) {
@@ -620,6 +639,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         runLoreAmbiguityRerank,
         runPostTurnPass,
         resolveNarrativeBranch,
+        judgeDifficulty,
         verifyCombatToolCall,
         chooseCombatTurn,
         testDecisionsConnection,

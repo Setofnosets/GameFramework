@@ -180,13 +180,13 @@ describe('Verdict writing orders', () => {
         cfg.decisions.tasks.branchResolution.resolutionStyle = 'argmax';
         startRuntime();
         stMocks.sendLlmRequest.mockResolvedValue('{"answers":{"branch":{"type":"choice","choice":"lose","probabilities":{"win":0.1,"cost":0.1,"lose":0.8}}}}');
-        const out = await stMocks.tools.get('ResolveNarrativeBranch').action({ who: 'Alex', forAction: 'Hold', branches: BRANCHES });
+        const out = await stMocks.tools.get('ResolveNarrativeBranch').action({ who: 'Alex', forAction: 'Hold', skill: 'none', branches: BRANCHES });
         expect(out).toContain('[FAILURE] Lose');
         expect(out).toContain('The goal is not reached');
-        const dice = await stMocks.tools.get('RollTheDice').action({ who: 'Alex', forAction: 'Hold', dc: 99, formula: '1d6', onFailure: 'The guard hears it.' });
+        const dice = await stMocks.tools.get('RollTheDice').action({ who: 'Alex', forAction: 'Hold', skill: 'none', dc: 99, formula: '1d6', onFailure: 'The guard hears it.' });
         expect(dice).toContain('FAILURE\nStakes agreed before the roll: The guard hears it.');
         expect(dice).toContain('Writing orders');
-        expect(await stMocks.tools.get('ResolveNarrativeBranch').action({ branches: BRANCHES.slice(0, 2) })).toContain('Failure guardrail');
+        expect(await stMocks.tools.get('ResolveNarrativeBranch').action({ skill: 'none', branches: BRANCHES.slice(0, 2) })).toContain('Failure guardrail');
     });
 });
 

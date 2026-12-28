@@ -5,6 +5,7 @@
 
 import { deepClone } from '../core/store/json-patch.js';
 import { computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
+import { NO_SKILL_STAT, defaultSkillStat } from '../core/rulesets/skill-stats.js';
 import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import { resolveCardProfile } from '../core/entities/card-profiles.js';
@@ -76,6 +77,16 @@ export function openSheetEditor({ runtime }) {
             unit.cantrips = cantripVal.split(',').map(x => x.trim()).filter(Boolean)
                 .map(name => prevCantrips.get(name.toLowerCase()) || { name, category: 'Cantrip', description: '', effect: '' });
         }
+    }
+
+    /** `auto` = what "Auto" resolves to; undefined for a skill that has no name yet. */
+    function statOptions(current, auto) {
+        const opt = (v, label) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(label)}</option>`;
+        return [
+            opt('', auto === undefined ? 'Auto stat' : `Auto (${auto || 'none'})`),
+            opt(NO_SKILL_STAT, 'No stat'),
+            ...(schema.attributes || []).map(a => opt(a.id, a.id)),
+        ].join('');
     }
 
     function render() {
@@ -184,11 +195,12 @@ export function openSheetEditor({ runtime }) {
                     <div class="gf-form-inline">
                         <input id="se-sk-name" class="gf-input" placeholder="Skill name" style="flex:1;" />
                         <input id="se-sk-bonus" type="number" class="gf-input" value="2" style="width:65px;" />
+                        <select id="se-sk-stat" class="gf-input" style="width:110px;" title="Attribute added to this skill">${statOptions('')}</select>
                         <input id="se-sk-desc" class="gf-input" placeholder="Description" style="flex:1;" />
                         <input id="se-sk-eff" class="gf-input" placeholder="Mechanical effect" style="flex:1;" />
                         <button type="button" id="se-add-sk" class="gf-btn-xs">+ Add Skill</button>
                     </div>
-                    <div class="gf-chips">${(pc.skills || []).map((s, i) => `<span class="gf-chip">${esc(s.name)} +${s.bonus} <button type="button" class="gf-icon-btn se-del-sk" data-i="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`).join('')}</div>
+                    <div class="gf-chips">${(pc.skills || []).map((s, i) => `<span class="gf-chip">${esc(typeof s === 'string' ? s : s.name)} ${derived.skills[i].total >= 0 ? '+' : ''}${derived.skills[i].total} <select class="gf-input se-sk-stat" data-i="${i}" style="width:auto;padding:0 4px;" title="Attribute added to this skill" aria-label="Attribute for ${esc(typeof s === 'string' ? s : s.name)}">${statOptions(s?.statId || '', defaultSkillStat(typeof s === 'string' ? s : s.name, schema))}</select> <button type="button" class="gf-icon-btn se-del-sk" data-i="${i}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`).join('')}</div>
 
                     <div class="gf-section-label">Traits (${(pc.traits || []).length})</div>
                     <div class="gf-form-inline">
@@ -307,13 +319,19 @@ export function openSheetEditor({ runtime }) {
             if (!name) return;
             pc.skills = [...(pc.skills || []), {
                 name,
-                statId: '',
+                statId: backdrop.querySelector('#se-sk-stat').value,
                 bonus: Number(backdrop.querySelector('#se-sk-bonus').value) || 0,
                 description: backdrop.querySelector('#se-sk-desc').value.trim(),
                 effect: backdrop.querySelector('#se-sk-eff').value.trim(),
             }];
             render();
         });
+        backdrop.querySelectorAll('.se-sk-stat').forEach(sel => sel.addEventListener('change', () => {
+            syncInputsToUnit(pc);
+            const sk = pc.skills[Number(sel.dataset.i)];
+            pc.skills[Number(sel.dataset.i)] = { ...(typeof sk === 'string' ? { name: sk, bonus: 0 } : sk), statId: sel.value };
+            render();
+        }));
         backdrop.querySelectorAll('.se-del-sk').forEach(b => b.addEventListener('click', () => { pc.skills.splice(Number(b.dataset.i), 1); render(); }));
         backdrop.querySelector('#se-add-tr').addEventListener('click', () => {
             const name = backdrop.querySelector('#se-tr-name').value.trim();

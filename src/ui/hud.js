@@ -655,7 +655,7 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                     ${sec.saves && Object.keys(derived.saves).length ? `<div class="gf-section-label">Saves</div><div class="gf-chips">${Object.entries(derived.saves).map(([k, v]) => `<span class="gf-chip">${esc(k)} ${v >= 0 ? '+' : ''}${v}</span>`).join('')}</div>` : ''}
                     ${sec.skills && derived.skills.length ? `<div class="gf-section-label">Skills</div><div class="gf-chips">${derived.skills.map(s => {
                         const raw = (pc.skills || []).find(x => (typeof x === 'string' ? x : x.name) === s.name);
-                        const r = normalizeRichEntry(raw || s, 'Skill');
+                        const r = normalizeRichEntry(raw && typeof raw === 'object' ? { ...raw, statId: s.statId } : (raw || s), 'Skill');
                         const g = skillChipDecor(pc, adv, s.name);
                         const tip = tipAttr({ title: `${r.name || s.name} (${s.total >= 0 ? '+' : ''}${s.total})`, badge: 'Skill', description: r.description || `Proficiency in ${s.name}.`, effect: r.effect || `Total modifier ${s.total >= 0 ? '+' : ''}${s.total} on ${s.name} checks.`, meta: [r.meta, g.meta].filter(Boolean).join(' • ') });
                         return `<span class="gf-chip gf-has-tip${g.cls}"${g.style} ${tip}>${esc(s.name)} ${s.total >= 0 ? '+' : ''}${s.total}${g.dot}</span>`;

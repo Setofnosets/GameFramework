@@ -23,6 +23,7 @@ import { buildThinkingCapNudge, buildPovReminder, detectPovDrift } from '../../m
 import { DEFEAT_CYOA_NOTE, DEFEAT_CYOA_SLOTS, buildDefeatLock, isDefeatOn } from '../../modules/defeat.js';
 import { activeRun, buildAwayNote, buildPlanNote, isPlanBlocked, planScene, withholdPlanFact } from '../../modules/plan-run.js';
 import { combatAftermathOrders } from './verdict-orders.js';
+import { listRollableSkills } from '../rulesets/skill-check.js';
 import { resolveEffectiveBranchConfig, buildNarrativeBranchRubric } from '../decisions/decisions.js';
 
 /**
@@ -96,6 +97,10 @@ export function composePromptZones({
     const branchRubric = effBranch.branchesActive ? buildNarrativeBranchRubric(effBranch.branchConfig) : '';
     // RNG queue for prose fights: Narration style on the combat module, or the standalone tracker.
     const narrationQueue = Boolean((config?.combat?.style === 'narration' && enabled.combat) || isNarratedCombatOn(config, { combatBoardActive }));
+    // Skills count only while something can roll them: the sheet is on, and dice or decisions are too.
+    const checkSkills = (effBranch.diceActive || effBranch.branchesActive) && !combatBoardActive
+        ? listRollableSkills({ state, config })
+        : [];
     const diceDirs = buildDiceDirectives({
         strictness: effBranch.diceActive ? effBranch.diceStrictness : 'off',
         branchStrictness: effBranch.branchStrictness,
@@ -104,6 +109,7 @@ export function composePromptZones({
         boardActive: combatBoardActive,
         decisionsBranchMode: effBranch.decisionsBranchMode,
         branchRubric,
+        skillChecks: checkSkills.length > 0,
     });
     if (diceDirs.staticText) {
         staticParts.push({ id: 'dice_rules', label: 'Dice & Resolution Rules', text: diceDirs.staticText });
@@ -353,8 +359,8 @@ export function composePromptZones({
 
     if (enabled.cyoa && defeat?.phase !== 'ended') {
         const cyoaText = defeat
-            ? buildCyoaDirective(config.cyoa, DEFEAT_CYOA_SLOTS, DEFEAT_CYOA_NOTE)
-            : buildCyoaDirective(config.cyoa, activeCyoaSlots);
+            ? buildCyoaDirective(config.cyoa, DEFEAT_CYOA_SLOTS, DEFEAT_CYOA_NOTE, checkSkills)
+            : buildCyoaDirective(config.cyoa, activeCyoaSlots, '', checkSkills);
         if (cyoaText) {
             dynamicCandidates.push({
                 id: 'cyoa',
