@@ -28,7 +28,7 @@ import { buildCardParseMessages, parseCardParseResponse, mergeCardDraft } from '
 import { aiSectionSpecForConfig } from '../src/core/entities/card-sections.js';
 import { formatStoryContext } from '../src/core/prompt/story-context.js';
 import { gatherStoryContext } from '../src/host/story-context.js';
-import { adaptLibraryNpcWithAi, buildCharacterDraftFromSource } from '../src/host/character-creator.js';
+import { adaptLibraryNpcWithAi, buildCharacterDraftFromSource, generateCharacterWithAi, isAiDraft } from '../src/host/character-creator.js';
 import { createLibraryCharacterRecord } from '../src/core/entities/character-library.js';
 
 const DIPLOMAT = {
@@ -127,6 +127,46 @@ describe('library / creator adapters', () => {
         const d = await buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode: 'fit_story', worldContext: 'Mars', sectionSpec: spec });
         expect(d.bio).toBe('Envoy on Mars.');
         expect(d.sections).toEqual({ goals: ['end the strike'] });
+    });
+});
+
+describe('character creator direction and regenerate', () => {
+    const rec = createLibraryCharacterRecord({ name: 'Selene', role: 'Diplomat', personality: 'Calm' });
+    const REPLY = JSON.stringify({ name: 'Selene', className: 'Negotiator', bio: 'Envoy on Mars.', traits: ['Cold Read'] });
+    const promptOf = (call) => call.messages.map(m => m.content).join('\n');
+    const fit = (extra) => buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode: 'fit_story', worldContext: 'Mars', ...extra });
+
+    it('passes the direction to Fit into Story, and leaves the line out when blank', async () => {
+        llmImpl = async () => REPLY;
+        llmCalls.length = 0;
+        await fit({ steeringNote: ' She owes the dock union money. ' });
+        await fit({ steeringNote: '  ' });
+        expect(llmCalls[0].messages[0].content).toContain('- USER DIRECTION (highest priority): She owes the dock union money.');
+        expect(promptOf(llmCalls[1])).not.toMatch(/USER DIRECTION|PREVIOUS VERSION/);
+    });
+
+    it('shows the AI the previous version when regenerating', async () => {
+        llmImpl = async () => REPLY;
+        llmCalls.length = 0;
+        const first = await fit();
+        await fit({ previousDraft: first });
+        await generateCharacterWithAi({ concept: 'A smuggler', previousDraft: first });
+        for (const call of llmCalls.slice(1)) {
+            expect(promptOf(call)).toMatch(/PREVIOUS VERSION/);
+            expect(promptOf(call)).toMatch(/Envoy on Mars/);
+        }
+    });
+
+    it('tells AI drafts from fallbacks, so a failed regenerate can keep the old draft', async () => {
+        llmImpl = async () => REPLY;
+        expect(isAiDraft(await fit())).toBe(true);
+        expect(isAiDraft(await generateCharacterWithAi({}))).toBe(true);
+        const card = { sourceType: 'st_card', sourceData: DIPLOMAT, mode: 'as_is', sortWithAi: true };
+        expect(isAiDraft(await buildCharacterDraftFromSource(card))).toBe(true);
+        llmImpl = async () => { throw new Error('offline'); };
+        expect(isAiDraft(await fit())).toBe(false);
+        expect(isAiDraft(await generateCharacterWithAi({}))).toBe(false);
+        expect(isAiDraft(await buildCharacterDraftFromSource(card))).toBe(false);
     });
 });
 
