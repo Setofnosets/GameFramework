@@ -229,7 +229,7 @@ export function generateRngQueue(rng = null, { includeD100 = false, count = 6 } 
 /**
  * Builds Static & Dynamic Zone directives for the 3-level Dice Strictness dial.
  */
-export function buildDiceDirectives({ strictness = 'off', branchStrictness = null, useQueue = false, queueText = '', boardActive = false, decisionsBranchMode = 'off', branchRubric = '' } = {}) {
+export function buildDiceDirectives({ strictness = 'off', branchStrictness = null, useQueue = false, queueText = '', boardActive = false, decisionsBranchMode = 'off', branchRubric = '', skillChecks = false } = {}) {
     const effBranchStrict = decisionsBranchMode !== 'off' ? (branchStrictness || (strictness !== 'off' ? strictness : 'dramatic')) : 'off';
     if (strictness === 'off' && effBranchStrict === 'off') return { staticText: '', dynamicText: '' };
 
@@ -265,6 +265,12 @@ export function buildDiceDirectives({ strictness = 'off', branchStrictness = nul
     }
 
     const staticLines = [scopeLine, mechLine];
+    if (skillChecks) {
+        staticLines.push(useQueue && decisionsBranchMode === 'off'
+            ? 'For anyone on the RPG Sheet, add the exact total shown there; never invent a bonus.'
+            : 'For anyone on the RPG Sheet, name the "skill" that fits in the tool call and leave the bonus out: the game adds it from the sheet.');
+        staticLines.push('When the player\'s message ends with a skill in [brackets], they chose a skill check: resolve it with that skill.');
+    }
     if (decisionsBranchMode !== 'off' && branchRubric) {
         staticLines.push(branchRubric);
     }

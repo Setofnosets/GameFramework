@@ -5,8 +5,16 @@
 
 import { getContext } from '../host/st.js';
 import { parseCyoaChoices, normalizeChoiceText } from '../core/prompt/cyoa.js';
+import { splitChoiceSkill } from '../core/rulesets/skill-check.js';
 
 const HIDDEN_CLASS = 'gf-cyoa-raw-hidden';
+
+// Set by the entrypoint: the player's skills with their live bonuses, empty when nothing can be rolled.
+let getCheckSkills = () => [];
+
+export function setCyoaSkillSource(fn) {
+    getCheckSkills = typeof fn === 'function' ? fn : () => [];
+}
 
 function fillTextarea(text, autoSend = false) {
     const ta = document.getElementById('send_textarea');
@@ -88,14 +96,22 @@ export function decorateCyoaMessage(msgIndex) {
     const wrap = document.createElement('div');
     wrap.className = 'gf-cyoa-wrap';
 
+    const skills = getCheckSkills();
     choices.forEach((choiceText, idx) => {
+        const { text, skill } = splitChoiceSkill(choiceText, skills);
         const row = document.createElement('div');
         row.className = 'gf-cyoa-row';
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'gf-cyoa-btn';
-        btn.textContent = `${idx + 1}. ${choiceText}`;
+        btn.textContent = `${idx + 1}. ${text}`;
+        if (skill) {
+            const tag = document.createElement('span');
+            tag.className = 'gf-badge gf-cyoa-skill';
+            tag.textContent = `${skill.name} ${skill.bonus >= 0 ? '+' : ''}${skill.bonus}`;
+            btn.append(' ', tag);
+        }
         btn.title = 'Click to fill input; Shift+Click to send immediately';
         btn.addEventListener('click', (e) => fillTextarea(choiceText, e.shiftKey));
 

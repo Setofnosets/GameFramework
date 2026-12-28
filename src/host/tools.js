@@ -10,6 +10,7 @@ import { buildToolDescription, buildToolSchemaFromActions, extractToolArgs } fro
 import { branchVerdictOrders, diceVerdictOrders } from '../core/prompt/verdict-orders.js';
 import { areStakesRequired, isDefeatOn, stakesHint } from '../modules/defeat.js';
 import { hasFightingPlayer } from '../modules/rpg-sheet.js';
+import { DIFFICULTY_GUIDE, findSheetUnit, listRollableSkills, resolveSkillCheck, splitChoiceSkill, stripFlatBonus } from '../core/rulesets/skill-check.js';
 import { canTriggerLewdTool } from '../core/combat/lewd-combat.js';
 
 const MANAGED_TOOLS = [
@@ -44,12 +45,34 @@ export function syncNativeTools(runtime) {
     const registerDice = !boardActive && effBranch.diceActive;
     const registerBranches = !boardActive && effBranch.branchesActive && Boolean(runtime.decisions);
 
+    // Shared skill check: the AI names a skill, the bonus comes from the sheet.
+    const pcSkills = listRollableSkills({ state: runtime.store.getAllState?.() || {}, config: cfg });
+    const skillParam = pcSkills.length ? {
+        skill: { type: 'string', description: `The skill, attribute or save this uses, for anyone on the RPG Sheet; the game adds its bonus. The player has: ${pcSkills.map(s => s.name).join(', ')}. "none" for pure luck.` },
+    } : {};
+    /** { check, rollable, error }: `rollable` = the actor has a sheet, so typed bonuses don't count. */
+    const readCheck = (args) => {
+        const liveCfg = runtime.getConfig();
+        const actor = { who: args?.who || 'PC', state: runtime.store.getAllState?.() || {}, userName: runtime.getUserName?.() || '' };
+        const unit = findSheetUnit(actor);
+        const skills = unit ? listRollableSkills({ unit, state: actor.state, config: liveCfg }) : [];
+        if (!skills.length) return { check: null, rollable: false };
+        const isPc = unit === actor.state.rpgSheet.pc;
+        const picked = isPc ? splitChoiceSkill(runtime.getLastUserText?.() || '', skills).skill?.name : '';
+        const asked = String(args?.skill || '').trim();
+        const skill = (!asked || asked.toLowerCase() === 'none') && picked ? picked : asked;
+        if (!skill) {
+            return { rollable: true, error: `Error: not resolved. Call again with "skill": one of ${skills.map(s => s.name).join(', ')}, or "none".` };
+        }
+        return { rollable: true, skill, check: resolveSkillCheck({ ...actor, skill, config: liveCfg }) };
+    };
+
     // Stakes: with the Defeat State on, the cost of losing is named before anything is resolved.
     const needStakes = areStakesRequired(cfg);
     const lossHint = isDefeatOn(cfg) ? stakesHint(runtime.store.getState('defeat')) : '';
     const stakesParam = (id, description) => (needStakes ? { [id]: { type: 'string', description: `${description}${lossHint}` } } : {});
     const rollStakes = stakesParam('onFailure', 'What happens if this fails, stated before rolling: one concrete change for the worse, never "nothing happens".');
-    const rollRequired = ['who', 'forAction', 'dc', ...(needStakes ? ['onFailure'] : [])];
+    const rollRequired = ['who', 'forAction', ...(pcSkills.length ? ['skill'] : []), 'dc', ...(needStakes ? ['onFailure'] : [])];
     const missingStakes = (args) => needStakes && !String(args?.onFailure || '').trim()
         ? 'Error: not rolled. Call again with "onFailure": one concrete thing that happens if this fails.'
         : '';
@@ -61,6 +84,14 @@ export function syncNativeTools(runtime) {
 
     // 1a. Commitment-Protocol Dice Tools (decoupled from ResolveNarrativeBranch)
     if (registerDice) {
+        // Roll-under: a bonus raises the target, 5 points for each +1 (what +1 is worth on a d20).
+        const rollPercentile = ({ who, forAction, dc, check }, args) => rollResult(resolveCommittedRoll({
+            who,
+            forAction: check ? `${forAction}, ${check.label}` : forAction,
+            formula: '1d100',
+            dc: check && Number.isFinite(Number(dc)) ? Math.max(1, Math.min(99, Number(dc) + check.effective * 5)) : dc,
+        }), args);
+
         ToolManager.registerFunctionTool({
             name: 'RollTheDice',
             displayName: 'RollTheDice (GameFramework)',
@@ -70,8 +101,9 @@ export function syncNativeTools(runtime) {
                 properties: {
                     who: { type: 'string', description: 'Character making the check' },
                     forAction: { type: 'string', description: 'Action being attempted' },
-                    formula: { type: 'string', description: 'Dice formula, e.g. 1d20+4' },
-                    dc: { type: 'number', description: 'Committed Difficulty Class before rolling' },
+                    ...skillParam,
+                    formula: { type: 'string', description: pcSkills.length ? 'Dice only, e.g. 1d20. Add a bonus only for someone who is not on the RPG Sheet.' : 'Dice formula, e.g. 1d20+4' },
+                    dc: { type: 'number', description: `Committed Difficulty Class before rolling. For a d20: ${DIFFICULTY_GUIDE}.` },
                     compare: { type: 'string', enum: ['auto', 'gte', 'lte'], description: 'Comparison mode (auto: d100 roll-under, else gte)' },
                     ...rollStakes,
                 },
@@ -80,11 +112,23 @@ export function syncNativeTools(runtime) {
             action: async (args) => {
                 const missing = missingStakes(args);
                 if (missing) return missing;
+                const { check, rollable, error } = readCheck(args);
+                if (error) return error;
+                const who = args?.who || 'PC';
+                const forAction = args?.forAction || 'Check';
+                const formula = rollable ? stripFlatBonus(args?.formula) : (args?.formula || '1d20');
+                if (/^1?d100$/i.test(formula) && args?.compare !== 'gte') return rollPercentile({ who, forAction, dc: args?.dc, check }, args);
+                let dc = args?.dc;
+                // With decisions on, the model sets the difficulty from the scene; the narrator's number is the fallback.
+                if (check && effBranch.branchesActive && /^1?d20$/i.test(formula) && Number.isFinite(Number(dc))) {
+                    dc = await runtime.decisions?.judgeDifficulty?.({ who, forAction, recentText: runtime.getRecentText?.(4) || '' }) ?? dc;
+                }
                 const res = resolveCommittedRoll({
-                    who: args?.who || 'PC',
-                    forAction: args?.forAction || 'Check',
-                    formula: args?.formula || '1d20',
-                    dc: args?.dc,
+                    who,
+                    forAction: check ? `${forAction}, ${check.label}` : forAction,
+                    formula,
+                    modifier: check?.effective || 0,
+                    dc,
                     compare: args?.compare || 'auto',
                 });
                 return rollResult(res, args);
@@ -101,7 +145,8 @@ export function syncNativeTools(runtime) {
                 properties: {
                     who: { type: 'string' },
                     forAction: { type: 'string' },
-                    dc: { type: 'number', description: 'Target threshold' },
+                    ...skillParam,
+                    dc: { type: 'number', description: pcSkills.length ? 'Target threshold for someone unskilled; the game raises it for the skill' : 'Target threshold' },
                     ...rollStakes,
                 },
                 required: rollRequired,
@@ -109,13 +154,9 @@ export function syncNativeTools(runtime) {
             action: async (args) => {
                 const missing = missingStakes(args);
                 if (missing) return missing;
-                const res = resolveCommittedRoll({
-                    who: args?.who || 'PC',
-                    forAction: args?.forAction || 'Percentile Check',
-                    formula: '1d100',
-                    dc: args?.dc,
-                });
-                return rollResult(res, args);
+                const { check, error } = readCheck(args);
+                if (error) return error;
+                return rollPercentile({ who: args?.who || 'PC', forAction: args?.forAction || 'Percentile Check', dc: args?.dc, check }, args);
             },
         });
     }
@@ -140,6 +181,7 @@ export function syncNativeTools(runtime) {
                 properties: {
                     who: { type: 'string', description: 'Character attempting the action' },
                     forAction: { type: 'string', description: 'Action or dilemma being resolved' },
+                    ...skillParam,
                     context: { type: 'string', description: 'Relevant situational leverage, hazards and stakes. List the opposition\'s advantages as fully as the character\'s own.' },
                     branches: {
                         type: 'array',
@@ -156,13 +198,16 @@ export function syncNativeTools(runtime) {
                         },
                     },
                 },
-                required: ['who', 'forAction', 'branches'],
+                required: ['who', 'forAction', ...Object.keys(skillParam), 'branches'],
             },
             action: async (args) => {
+                const { skill, error } = readCheck(args);
+                if (error) return error;
                 const res = await runtime.decisions.resolveNarrativeBranch({
                     who: args?.who || 'PC',
                     forAction: args?.forAction || 'Action',
                     context: args?.context || '',
+                    skill: skill || '',
                     branches: args?.branches || [],
                 });
                 return res.ok ? `${res.formatted}\n${branchVerdictOrders(res.chosen.tier)}` : `Error: ${res.error}`;

@@ -13,6 +13,7 @@ import { defeatCheckQuestion, defeatCheckState, isDefeatOn, pendingDefeatCheck }
 import { activeRun, planQuestionsAfter, planQuestionsBefore, readPlanAnswersAfter, readPlanAnswersBefore } from '../../modules/plan-run.js';
 import { narrativeUnitView } from '../../modules/player-card.js';
 import { computeDerivedSheetStats, getRuleset } from '../rulesets/rulesets.js';
+import { checkBranchShift, difficultyQuestion } from '../rulesets/skill-check.js';
 
 export const BUILT_IN_DECISIONS = {
     branchResolution: {
@@ -1450,6 +1451,7 @@ export function buildNarrativeBranchQuestion({
     steeringNotes = '',
     pacingMomentum = false,
     recentTiers = [],
+    check = null, // a resolved skill check: its bonus is applied to the odds afterwards
 } = {}) {
     const norm = normalizeBranches(branches);
     const criteria = {};
@@ -1457,8 +1459,9 @@ export function buildNarrativeBranchQuestion({
         criteria[b.id] = `[Tier: ${b.tier}] ${b.label}: ${b.description}`;
     }
     const baseInstr = instructions || 'Evaluate the plausibility of each candidate narrative branch given the character sheet, active statuses, and scene context.';
-    const instrParts = [
-        `${baseInstr} Assign higher probability to outcomes that fit ${who}'s capabilities, conditions, and leverage.`,
+    const instrParts = [check
+        ? baseInstr
+        : `${baseInstr} Assign higher probability to outcomes that fit ${who}'s capabilities, conditions, and leverage.`,
     ];
     if (tonePreset && BRANCH_TONE_PRESETS[tonePreset]?.evaluationHint) {
         instrParts.push(BRANCH_TONE_PRESETS[tonePreset].evaluationHint);
@@ -1467,11 +1470,21 @@ export function buildNarrativeBranchQuestion({
     if (trimmedNotes) {
         instrParts.push(`User house rules & steering priorities: ${trimmedNotes}`);
     }
+    if (check) {
+        // Last, so it wins over hints that mention stats: the bonus must not count twice.
+        instrParts.push(`Judge the situation only: conditions, opposition and leverage. ${who}'s ${check.name} skill is added to the odds separately, so do not count how skilled they are.`);
+    }
+    let character = characterSummary;
+    if (check && character) {
+        character = { ...character };
+        delete character.attributes;
+        delete character.skills;
+    }
     const state = {
         who,
         forAction,
         context: String(context || ''),
-        ...(characterSummary ? { character: characterSummary } : {}),
+        ...(character ? { character } : {}),
         ...(pacingMomentum && Array.isArray(recentTiers) && recentTiers.length
             ? { recentBranchOutcomes: recentTiers.slice(-5) }
             : {}),
@@ -1485,6 +1498,7 @@ export function buildNarrativeBranchQuestion({
                 instructions: instrParts.join(' '),
                 criteria,
             },
+            ...(check ? { difficulty: difficultyQuestion() } : {}),
         },
     };
 }
@@ -1544,6 +1558,8 @@ export function resolveNarrativeBranchDecision({
     failForwardBoost = 0,
     pacingMomentum = false,
     recentTiers = [],
+    check = null,
+    dc = null,
     rng = null,
 } = {}) {
     const norm = normalizeBranches(branches);
@@ -1572,12 +1588,15 @@ export function resolveNarrativeBranchDecision({
     const clampedTemp = Math.max(0.35, Math.min(2.5, Number(temperature) || 1.0));
     const clampedFf = Math.max(0, Math.min(1, Number(failForwardBoost) || 0));
     const momentumShift = pacingMomentum ? computePacingMomentumShift(recentTiers) : 0;
-    const probs = applyBranchSteeringProbabilities(rawProbs, norm, {
+    const steered = applyBranchSteeringProbabilities(rawProbs, norm, {
         bias,
         temperature: clampedTemp,
         failForwardBoost: clampedFf,
         momentumShift,
     });
+    // The skill check tilts the finished odds, so tone and bias settings can't crowd it out.
+    const checkShift = checkBranchShift(check, dc);
+    const probs = checkShift ? applyBranchSteeringProbabilities(steered, norm, { bias: checkShift }) : steered;
     const style = resolutionStyle === 'argmax' ? 'argmax' : 'weighted_roll';
 
     let chosen = norm[0];
@@ -1602,7 +1621,8 @@ export function resolveNarrativeBranchDecision({
         ? `${baseModeLabel} · Momentum ${momentumShift > 0 ? '+' : ''}${momentumShift}`
         : baseModeLabel;
     const probSummary = norm.map(b => `${b.label} ${Math.round((probs[b.id] || 0) * 100)}%`).join(', ');
-    const formatted = `⚖️ ${who} (${forAction}) — ${modelAnswered ? 'Decision Model' : 'Even odds, the Decision Model did not answer'} [${modeLabel}]: [${probSummary}] → Chosen Path: [${chosen.tier.toUpperCase()}] ${chosen.label} — ${chosen.description}`;
+    const checkLabel = check ? `, ${check.label} vs difficulty ${dc}` : '';
+    const formatted = `⚖️ ${who} (${forAction}${checkLabel}) — ${modelAnswered ? 'Decision Model' : 'Even odds, the Decision Model did not answer'} [${modeLabel}]: [${probSummary}] → Chosen Path: [${chosen.tier.toUpperCase()}] ${chosen.label} — ${chosen.description}`;
 
     return {
         ok: true,
@@ -1613,6 +1633,9 @@ export function resolveNarrativeBranchDecision({
         temperature: clampedTemp,
         failForwardBoost: clampedFf,
         momentumShift,
+        check,
+        dc,
+        checkShift,
         roll,
         rawProbabilities: rawProbs,
         probabilities: probs,

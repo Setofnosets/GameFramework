@@ -337,6 +337,7 @@ describe('Narrative Branch Resolution (Dice Alternative) & Tool Coexistence', ()
         const toolOut = await stMocks.registeredTools.get('ResolveNarrativeBranch').action({
             who: 'Alex',
             forAction: 'Pick lock',
+            skill: 'none',
             context: 'Rusty mechanism',
             branches,
         });
@@ -657,6 +658,7 @@ describe('Proposal Tier-Spread Guardrail (validateProposedBranches & ResolveNarr
         const singleTierOut = await tool.action({
             who: 'Alex',
             forAction: 'Pick the lock',
+            skill: 'none',
             context: 'Iron door in watchtower',
             branches: [
                 { id: 's1', label: 'Clean Pick', tier: 'success', description: 'Opens quietly.' },
@@ -668,6 +670,7 @@ describe('Proposal Tier-Spread Guardrail (validateProposedBranches & ResolveNarr
         const allPositiveOut = await tool.action({
             who: 'Alex',
             forAction: 'Charm the sentry',
+            skill: 'none',
             context: 'Bluffing at the gate',
             branches: [
                 { id: 't1', label: 'Dazzling Bluff', tier: 'triumph', description: 'Sentry hands over the keys.' },

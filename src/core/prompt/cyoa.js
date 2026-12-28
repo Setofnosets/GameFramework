@@ -19,7 +19,7 @@ export const STARTER_CYOA_CONTEXT_SLOTS = [
     { type: 'NORMAL', label: 'De-escalate / Parley', mode: 'decision', trigger: 'Heated argument, negotiation, surrender, or persuading hostile or reluctant NPCs' },
 ];
 
-export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null, note = '') {
+export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null, note = '', skills = []) {
     let slots;
     if (Array.isArray(activeSlotsOverride) && activeSlotsOverride.length) {
         slots = activeSlotsOverride;
@@ -45,6 +45,9 @@ export function buildCyoaDirective(cyoaConfig = {}, activeSlotsOverride = null, 
         `At the very end of your narrative reply, append exactly ${slots.length} distinct, actionable next-turn choices inside <choices>...</choices>, each wrapped in <button>...</button> (concise, concrete, non-repetitive):`,
         ...slotLines,
         ...(note ? [note] : []),
+        ...(skills.length ? [
+            `When a choice is risky enough to need a skill check, end its text with the one skill it uses in square brackets, like: Slip past the patrol [${skills[0].name}]. Only these skills exist: ${skills.map(s => s.name).join(', ')}. Never write a bonus or a difficulty. Leave safe choices untagged.`,
+        ] : []),
         '</CYOA_Instructions>',
     ].join('\n');
 }

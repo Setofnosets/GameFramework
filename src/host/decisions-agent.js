@@ -29,6 +29,7 @@ import {
     buildCombatAiDecisionQuestion,
     selectCombatAiMoveFromDecision,
 } from '../core/decisions/decisions.js';
+import { DEFAULT_DC, difficultyQuestion, readDifficulty, resolveSkillCheck } from '../core/rulesets/skill-check.js';
 import { planNpcInjection, normalizeInjection } from '../core/entities/npc-casting.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 
@@ -405,6 +406,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         who = 'PC',
         forAction = 'Action',
         context = '',
+        skill = '',
         branches = [],
         rng = null,
     } = {}) {
@@ -426,12 +428,9 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             rewriteBase = null;
         }
 
-        const characterSummary = resolveBranchActorSummary({
-            who,
-            state: store.getAllState(),
-            userName: name1 || getContext()?.name1 || '',
-            config: cfg,
-        });
+        const actor = { who, state: store.getAllState(), userName: name1 || getContext()?.name1 || '', config: cfg };
+        const characterSummary = resolveBranchActorSummary(actor);
+        const check = resolveSkillCheck({ ...actor, skill });
 
         const built = buildNarrativeBranchQuestion({
             who,
@@ -444,6 +443,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             steeringNotes: brCfg.steeringNotes || '',
             pacingMomentum: Boolean(brCfg.pacingMomentum),
             recentTiers: lastDecisionsState.branchHistory,
+            check,
         });
 
         const res = await runDecisionsRequest({
@@ -470,6 +470,8 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             failForwardBoost: brCfg.failForwardBoost ?? 0,
             pacingMomentum: Boolean(brCfg.pacingMomentum),
             recentTiers: lastDecisionsState.branchHistory,
+            check,
+            dc: check ? ((res.ok && readDifficulty(res.answers?.difficulty)) || DEFAULT_DC) : null,
             rng,
         });
 
@@ -479,6 +481,17 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         }
 
         return { ...resolved, unanswered, transport: res.transport, latencyMs: res.latencyMs };
+    }
+
+    /** How hard the scene makes an action, as a DC; null when the model gave no answer. */
+    async function judgeDifficulty({ who = 'PC', forAction = '', recentText = '' } = {}) {
+        const res = await runDecisionsRequest({
+            job: 'decisions_difficulty',
+            state: { who, forAction, recentScene: String(recentText || '').slice(-1600) },
+            questions: { difficulty: difficultyQuestion() },
+            sessionId: getContext()?.chatId || '',
+        });
+        return res.ok ? readDifficulty(res.answers?.difficulty) : null;
     }
 
     async function verifyCombatToolCall({ kind = 'combat', participants = [], recentText = '' } = {}) {
@@ -626,6 +639,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
         runLoreAmbiguityRerank,
         runPostTurnPass,
         resolveNarrativeBranch,
+        judgeDifficulty,
         verifyCombatToolCall,
         chooseCombatTurn,
         testDecisionsConnection,

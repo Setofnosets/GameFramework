@@ -36,6 +36,8 @@ import { shouldAutoTriggerClerk } from '../modules/clerk-protocol.js';
 import { createStateStore } from '../core/store/store.js';
 import { composePromptZones } from '../core/prompt/composer.js';
 import { isXpFreeStory, stripXpFromChat } from '../core/prompt/no-xp.js';
+import { resolveEffectiveBranchConfig } from '../core/decisions/decisions.js';
+import { listRollableSkills } from '../core/rulesets/skill-check.js';
 import { stripOldCyoaFromChat } from '../core/prompt/cyoa.js';
 
 import { worldModule } from '../modules/world.js';
@@ -404,6 +406,19 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
     function getRecentText(limit = 4) {
         const chat = getContext()?.chat || [];
         return chat.slice(-limit).map(m => String(m?.mes || '')).join('\n');
+    }
+
+    function getUserName() {
+        return name1 || getContext()?.name1 || '';
+    }
+
+    /** The player's skills with live bonuses; empty when nothing in this chat can roll them. */
+    function getCheckSkills() {
+        const config = getConfig();
+        const eff = resolveEffectiveBranchConfig(config);
+        return config.enabled && (eff.diceActive || eff.branchesActive)
+            ? listRollableSkills({ state: store.getAllState(), config })
+            : [];
     }
 
     function getLastUserText() {
@@ -1496,6 +1511,9 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         getConfig,
         getCharKey,
         getRecentText,
+        getLastUserText,
+        getUserName,
+        getCheckSkills,
         getLastXray: () => lastXray,
         computeDryRunXray,
         refreshAllUi: () => { syncNativeTools(runtimeApi); refreshAllUi(); },

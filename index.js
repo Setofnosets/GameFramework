@@ -9,7 +9,7 @@ import { applyTheme } from './src/ui/themes.js';
 import { createHudController } from './src/ui/hud.js';
 import { createPresentBarController } from './src/ui/present-bar.js';
 import { createReplyPillController } from './src/ui/reply-pill.js';
-import { decorateCyoaMessage, decorateAllCyoaMessages } from './src/ui/cyoa-ui.js';
+import { decorateCyoaMessage, decorateAllCyoaMessages, setCyoaSkillSource } from './src/ui/cyoa-ui.js';
 import { createSettingsModalController } from './src/ui/settings-modal.js';
 import { createCombatBoardController } from './src/ui/combat-board.js';
 import { renderLewdCombatModal } from './src/ui/lewd-combat-board.js';
@@ -39,6 +39,7 @@ function initGameFramework() {
                 applyTheme(cfg.ui?.theme, cfg.ui?.accentColor);
                 hud?.render();
                 presentBar?.render();
+                decorateAllCyoaMessages(); // skill bonuses on the choices follow the sheet
                 replyPill?.renderAll();
                 settingsModal?.refreshHeader();
                 classWidget?.render();
@@ -59,6 +60,7 @@ function initGameFramework() {
         },
     });
 
+    setCyoaSkillSource(() => runtime.getCheckSkills());
     runtime.wireEvents();
 
     const cfg = runtime.getConfig();
