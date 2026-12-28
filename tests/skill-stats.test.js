@@ -46,8 +46,8 @@ describe('Skills use their attribute', () => {
         expect(keepSkillStats([{ name: 'Intimidation', statId: 'STR' }], [{ name: 'intimidation', bonus: 3 }])[0]).toMatchObject({ statId: 'STR', bonus: 3 });
         const st = { ...rpgSheetModule.empty(), pc: { ...createDefaultPc('Kira', '', dnd), skills: [{ name: 'Intimidation', statId: 'STR', bonus: 2 }] } };
         const delta = { pc: { skills: [{ name: 'Intimidation', statId: '', bonus: 2 }] } };
-        expect(rpgSheetModule.applyLoadoutToUnit(st, delta, { source: 'clerk' }).state.pc.skills[0].statId).toBe('STR');
-        expect(rpgSheetModule.applyLoadoutToUnit(st, delta, { source: 'user' }).state.pc.skills[0].statId).toBe('');
+        expect(rpgSheetModule.apply(st, delta, { source: 'clerk' }).state.pc.skills[0].statId).toBe('STR');
+        expect(rpgSheetModule.apply(st, delta, { source: 'user' }).state.pc.skills[0].statId).toBe('');
     });
 });
 
