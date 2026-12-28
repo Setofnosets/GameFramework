@@ -11,6 +11,7 @@ import { evaluateFormula } from '../scripting/declarative-engine.js';
 import { normalizeProgression } from './progression.js';
 import { serializeAdvancement, proficiencyBonus } from './advancement.js';
 import { normalizeCardProfile } from '../entities/card-profiles.js';
+import { skillStatId } from './skill-stats.js';
 
 export const DEFAULT_SHEET_SECTIONS = {
     combatLines: true,
@@ -84,6 +85,7 @@ export const RULESET_PACKS = {
         ],
         roles: { meleeStat: 'STR', rangedStat: 'AGI', defenseStat: 'AGI', casterStat: 'INT', hpStat: 'VIT', willpowerStat: 'WIS' },
         skills: ['Acrobatics', 'Charm', 'Scouting', 'Tactics', 'Arcane', 'Craft'],
+        skillStats: { Craft: 'INT', Tactics: 'INT' },
         derivedFormulas: { baseAc: '10 + mod.AGI', critChance: '5 + floor(LUK / 2)' },
         defenseLabel: 'Evade/Def',
         resources: ['HP', 'Willpower', 'MP'],
@@ -163,6 +165,7 @@ export const RULESET_PACKS = {
         ],
         roles: { meleeStat: 'BODY', rangedStat: 'QI', defenseStat: 'QI', casterStat: 'COMP', hpStat: 'BODY', willpowerStat: 'SOUL' },
         skills: ['Sword Intent', 'Alchemy', 'Formation', 'Qinggong', 'Meditation'],
+        skillStats: { 'Sword Intent': 'BODY', Alchemy: 'COMP', Formation: 'COMP', Qinggong: 'QI', Meditation: 'SOUL' },
         derivedFormulas: { baseAc: '10 + mod.QI' },
         defenseLabel: 'Guard',
         resources: ['HP', 'Dao Heart', 'Qi Pool'],
@@ -228,12 +231,13 @@ export function computeDerivedSheetStats(character = {}, schema = RULESET_PACKS.
     const skillBonuses = classBonuses?.skills || {};
     const skills = (character.skills || []).map(sk => {
         const name = typeof sk === 'string' ? sk : sk.name;
-        const statMod = sk.statId && modifiers[sk.statId] !== undefined ? modifiers[sk.statId] : 0;
+        const statId = skillStatId(sk, sc);
+        const statMod = statId ? (modifiers[statId] || 0) : 0;
         const classB = Number(skillBonuses[name?.toLowerCase()] || 0);
         const base = typeof sk === 'object' ? (Number(sk.bonus) || 0) : 0;
         return {
             name,
-            statId: sk.statId || '',
+            statId,
             bonus: base + classB,
             total: base + statMod + classB,
         };

@@ -32,7 +32,7 @@ import {
 import { planNpcInjection, normalizeInjection } from '../core/entities/npc-casting.js';
 import { resolveAllTrackers } from '../modules/custom-trackers.js';
 
-export function createDecisionsController({ store, getConfig, logPrompt = null, onBranchHistoryChanged = null } = {}) {
+export function createDecisionsController({ store, getConfig, logPrompt = null, onBranchHistoryChanged = null, onBranchFallback = null } = {}) {
     // Set while a swipe or regeneration rewrites a turn: the tiers from before that turn.
     let rewriteBase = null;
 
@@ -453,11 +453,17 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             sessionId: getContext()?.chatId || '',
         });
 
+        const answer = res.ok ? res.answers?.branch : null;
+        const unanswered = answer?.type !== 'choice';
+        if (unanswered) {
+            try { onBranchFallback?.({ forAction, error: res.ok ? 'the model gave no answer' : (res.error || 'request failed') }); } catch { /* ignore */ }
+        }
+
         const resolved = resolveNarrativeBranchDecision({
             who,
             forAction,
             branches: built.branches,
-            answer: res.ok ? res.answers?.branch : null,
+            answer,
             resolutionStyle: brCfg.resolutionStyle || 'weighted_roll',
             bias: brCfg.bias ?? 0,
             temperature: brCfg.temperature ?? 1.0,
@@ -472,7 +478,7 @@ export function createDecisionsController({ store, getConfig, logPrompt = null, 
             try { onBranchHistoryChanged?.([...lastDecisionsState.branchHistory]); } catch { /* ignore */ }
         }
 
-        return { ...resolved, transport: res.transport, latencyMs: res.latencyMs };
+        return { ...resolved, unanswered, transport: res.transport, latencyMs: res.latencyMs };
     }
 
     async function verifyCombatToolCall({ kind = 'combat', participants = [], recentText = '' } = {}) {

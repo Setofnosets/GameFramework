@@ -12,6 +12,7 @@ import { isNarratedCombatOn } from '../../modules/narrated-combat.js';
 import { defeatCheckQuestion, defeatCheckState, isDefeatOn, pendingDefeatCheck } from '../../modules/defeat.js';
 import { activeRun, planQuestionsAfter, planQuestionsBefore, readPlanAnswersAfter, readPlanAnswersBefore } from '../../modules/plan-run.js';
 import { narrativeUnitView } from '../../modules/player-card.js';
+import { computeDerivedSheetStats, getRuleset } from '../rulesets/rulesets.js';
 
 export const BUILT_IN_DECISIONS = {
     branchResolution: {
@@ -1551,6 +1552,7 @@ export function resolveNarrativeBranchDecision({
     }
 
     const rawProbs = {};
+    let modelAnswered = true;
     if (answer && answer.type === 'choice' && answer.probabilities) {
         for (const b of norm) {
             rawProbs[b.id] = Math.max(0, Number(answer.probabilities[b.id]) || 0);
@@ -1561,6 +1563,7 @@ export function resolveNarrativeBranchDecision({
             rawProbs[b.id] = b.id === answer.choice ? 0.85 : otherShare;
         }
     } else {
+        modelAnswered = false;
         for (const b of norm) {
             rawProbs[b.id] = 1 / norm.length;
         }
@@ -1599,7 +1602,7 @@ export function resolveNarrativeBranchDecision({
         ? `${baseModeLabel} · Momentum ${momentumShift > 0 ? '+' : ''}${momentumShift}`
         : baseModeLabel;
     const probSummary = norm.map(b => `${b.label} ${Math.round((probs[b.id] || 0) * 100)}%`).join(', ');
-    const formatted = `⚖️ ${who} (${forAction}) — Decision Model [${modeLabel}]: [${probSummary}] → Chosen Path: [${chosen.tier.toUpperCase()}] ${chosen.label} — ${chosen.description}`;
+    const formatted = `⚖️ ${who} (${forAction}) — ${modelAnswered ? 'Decision Model' : 'Even odds, the Decision Model did not answer'} [${modeLabel}]: [${probSummary}] → Chosen Path: [${chosen.tier.toUpperCase()}] ${chosen.label} — ${chosen.description}`;
 
     return {
         ok: true,
@@ -1627,6 +1630,9 @@ export function resolveBranchActorSummary({ who = 'PC', state = {}, userName = '
 
     const sheetOn = !config?.modules || Boolean(config.modules.rpgSheet);
 
+    const schema = getRuleset(config?.rpg?.rulesetId || rpg?.rulesetId, config?.rpg?.customSchemas);
+    const signed = (n) => `${n >= 0 ? '+' : ''}${n}`;
+
     const summarizeUnit = (u, role, extra = {}) => (!sheetOn ? {
         role,
         ...narrativeUnitView(config, u),
@@ -1640,7 +1646,8 @@ export function resolveBranchActorSummary({ who = 'PC', state = {}, userName = '
         hp: `${u.hp ?? 25}/${u.maxHp ?? 25}`,
         willpower: `${u.willpower ?? 20}/${u.maxWillpower ?? 20}`,
         attributes: u.attributes || {},
-        skills: (u.skills || []).map(s => (typeof s === 'string' ? s : `${s.name}(+${s.bonus ?? 0})`)),
+        // Same totals as the sheet and the narrator's prompt: training + attribute + class bonus.
+        skills: computeDerivedSheetStats(u, schema, {}, u.classBonuses || {}).skills.map(s => `${s.name}(${signed(s.total)})`),
         statuses: (u.statuses || []).map(s => (typeof s === 'string' ? s : s.name)).filter(Boolean),
         ...extra,
     });

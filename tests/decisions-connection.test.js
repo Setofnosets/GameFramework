@@ -1106,7 +1106,7 @@ describe('Branch Actor Grounding (resolveBranchActorSummary)', () => {
             hp: '30/32',
             willpower: '18/20',
             attributes: { DEX: 17 },
-            skills: ['Acrobatics(+6)'],
+            skills: ['Acrobatics(+9)'], // +6 training, +3 from DEX 17
             statuses: ['Focused'],
             outfit: 'Dark cloak',
             condition: 'Slightly winded',

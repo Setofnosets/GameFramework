@@ -351,6 +351,10 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
         getConfig,
         logPrompt: (job, msgs) => clerk.logPrompt(job, msgs),
         onBranchHistoryChanged: (hist) => saveChatRuntimeSlot('decisionBranchHistory', hist),
+        onBranchFallback: ({ error }) => uiCallbacks.onToasts?.([{
+            level: 'warning',
+            text: `Decisions model unavailable (${String(error).slice(0, 120)}). This outcome was picked without it.`,
+        }]),
     });
     decisions.setBranchHistory(loadChatRuntimeSlot('decisionBranchHistory', []));
     const defeat = createDefeatDirector({

@@ -10,6 +10,7 @@ import { diffTimeHours } from '../core/time/clock.js';
 import { createSeededRng } from '../core/dice/dice.js';
 import { STARTER_CLASSES, applyClassProgression } from '../core/rulesets/classes.js';
 import { getRuleset, computeDerivedSheetStats } from '../core/rulesets/rulesets.js';
+import { NO_SKILL_STAT, keepSkillStats } from '../core/rulesets/skill-stats.js';
 import { normalizeCardSectionsData, resolveSectionLayout, sectionPromptLines } from '../core/entities/card-sections.js';
 import {
     resolveCardProfile,
@@ -82,7 +83,7 @@ export function normalizeRichEntry(entry, fallbackCategory = '') {
     }
     const usesMeta = entry.maxUses ? `Uses: ${entry.uses ?? entry.maxUses}/${entry.maxUses}` : '';
     const durMeta = entry.duration ? `Duration: ${entry.duration}` : '';
-    const statMeta = entry.statId ? `Stat: ${entry.statId}` : '';
+    const statMeta = entry.statId && entry.statId !== NO_SKILL_STAT ? `Stat: ${entry.statId}` : '';
     const meta = [entry.meta, usesMeta, durMeta, statMeta].filter(Boolean).join(' • ');
     return {
         name: String(entry.name || entry.title || ''),
@@ -373,10 +374,23 @@ export function protectBoughtSkillRanks(unit, incoming) {
         } else {
             const merged = typeof next[idx] === 'string' ? { name: next[idx], statId: '' } : next[idx];
             merged.bonus = typeof old === 'object' ? Number(old.bonus) || 0 : 0;
+            if (!merged.statId && old?.statId) merged.statId = old.statId;
             next[idx] = merged;
         }
     }
     return next;
+}
+
+/** A companion's attributes and skills for the prompt, only what the sheet really holds. */
+function unitStatParts(unit, schema, flags) {
+    const derived = computeDerivedSheetStats(unit, schema, {}, unit.classBonuses || {});
+    const signed = (n) => `${n >= 0 ? '+' : ''}${n}`;
+    const attrs = flags.attributes
+        ? Object.keys(derived.scores).filter(id => unit.attributes?.[id] !== undefined)
+            .map(id => `${id} ${derived.scores[id]}${schema.modifierMode !== 'none' ? ` (${signed(derived.modifiers[id])})` : ''}`)
+        : [];
+    const skills = flags.skills ? derived.skills.map(s => `${s.name} ${signed(s.total)}`) : [];
+    return `${attrs.length ? ` | Attr: ${attrs.join(', ')}` : ''}${skills.length ? ` | Skills: ${skills.join(', ')}` : ''}`;
 }
 
 /** Units holding progress (unspent points or bought upgrades) that a system switch would clear. */
@@ -722,6 +736,11 @@ export const rpgSheetModule = {
                         applied.push('PC.sections');
                         continue;
                     }
+                    if (fromAi && f === 'skills') {
+                        state.pc.skills = keepSkillStats(state.pc.skills, deepClone(delta.pc.skills));
+                        applied.push('PC.skills');
+                        continue;
+                    }
                     state.pc[f] = f === 'sections' || f === 'customSections'
                         ? normalizeCardSectionsData({ [f]: delta.pc[f] })[f]
                         : deepClone(delta.pc[f]);
@@ -826,7 +845,7 @@ export const rpgSheetModule = {
                     target.skills = protectBoughtSkillRanks(target, v);
                     continue;
                 }
-                target[k] = deepClone(v);
+                target[k] = fromAi && k === 'skills' ? keepSkillStats(target.skills, deepClone(v)) : deepClone(v);
             }
             applied.push(`Updated Party ${target.name}`);
         }
@@ -1017,7 +1036,8 @@ export const rpgSheetModule = {
             const showLvl = Boolean(mf.levelXp && mLvl);
             const mParen = mf.identity || mf.classInfo || showLvl ? ` (${showLvl ? `${mLvl} ` : ''}${mf.identity && m.species ? `${m.species} ` : ''}${mf.classInfo ? m.className : ''})` : '';
             const mPools = mf.resources ? formatPoolsLine(m, mp) : '';
-            return `- Ally ${m.name}${mParen}${mh.stats ? `: ${mh.stats}` : ''}${mf.levelXp ? mAdv : ''}${mPools ? ` | ${mPools}` : ''}${un ? ` | Unspent: ${un}` : ''}`;
+            const mStats = unitStatParts(m, schema, mf);
+            return `- Ally ${m.name}${mParen}${mh.stats ? `: ${mh.stats}` : ''}${mf.levelXp ? mAdv : ''}${mPools ? ` | ${mPools}` : ''}${un ? ` | Unspent: ${un}` : ''}${mStats}`;
         });
         if (partyLines.length) lines.push('Party:', ...partyLines);
 
