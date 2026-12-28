@@ -12,6 +12,7 @@ import {
     commitCharacterDraftToRuntime,
     completeDraftWithAi,
     emptyDraftFields,
+    isAiDraft,
     rulesetHasSpells,
 } from '../host/character-creator.js';
 import {
@@ -83,6 +84,9 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
     let selectedPersonaId = '';
     let searchFilter = '';
     let sortWithAi = true; // As-Is from an ST card / persona: let the AI sort the text into the sheet
+    let steering = ''; // the user's direction for "Fit into Story"
+    let lastRun = null; // re-runs the AI step that built the draft; null when no AI was involved
+    let otherDraft = null; // the version "Regenerate" replaced (or the newer one, after going back)
     let busy = false;
     // Levels mean nothing on a narrative card, but combat boards still scale with them.
     const usesLevels = Boolean(cfg.modules?.rpgSheet || cfg.modules?.combat);
@@ -329,31 +333,83 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         try { await fn(); } finally { busy = false; render(); }
     }
 
+    /** Builds a new draft. `run(previousDraft)` is kept for "Regenerate" when it asks the AI. */
+    async function buildDraft(run, { usesAi, pending, done }) {
+        statusMsg = pending;
+        render();
+        draft = await run(null);
+        otherDraft = null;
+        lastRun = usesAi ? run : null;
+        statusMsg = done(draft);
+    }
+
+    /** Runs the last AI step again with the current direction and inputs. The old version stays one click away. */
+    function regenerate() {
+        const current = readDraftFromPreviewInputs();
+        if (busy || !current || !lastRun) return;
+        saveScratchInputs();
+        draft = current;
+        void runBusy(async () => {
+            statusMsg = `Regenerating ${current.name}...`;
+            render();
+            const next = await lastRun(isAiDraft(current) ? current : null);
+            if (!isAiDraft(next)) {
+                statusMsg = 'The AI gave no usable reply, so this draft was kept. Try again, or check the connection.';
+                return;
+            }
+            otherDraft = current;
+            draft = next;
+            statusMsg = `Regenerated: ${next.name} (${next.className}). "Previous version" brings the last one back.`;
+        });
+    }
+
+    /** "Regenerate", plus a switch between the new version and the one it replaced. */
+    function regenerateButtonsHtml() {
+        if (!lastRun) return '';
+        return `
+            ${otherDraft ? `<button type="button" class="gf-btn gf-cc-swap" ${busy ? 'disabled' : ''} title="Switch between the last two versions. Your edits to both are kept."><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Previous version</button>` : ''}
+            <button type="button" class="gf-btn gf-cc-regen" ${busy ? 'disabled' : ''} title="Runs the AI again on the same character, with the fields and direction above as they are now"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Regenerate</button>`;
+    }
+
+    /** Same field as the NPC card import's "Direction for the AI". */
+    const directionHtml = () => `
+        <label style="display:block;margin-bottom:8px;">Direction for Fit into Story (optional)
+            <textarea class="gf-input gf-cc-steer" rows="2" placeholder="e.g. They arrived last week and owe the harbor guild money." style="width:100%;">${esc(steering)}</textarea>
+        </label>`;
+
     function bindList() {
         body.querySelectorAll('.gf-cc-lib-asis, .gf-cc-lib-ai').forEach(b => b.addEventListener('click', () => runBusy(async () => {
             const rec = listLibraryCharacters().find(c => c.id === b.dataset.id);
             if (!rec) return;
             const mode = b.classList.contains('gf-cc-lib-ai') ? 'fit_story' : 'as_is';
-            statusMsg = mode === 'fit_story' ? `Adapting "${rec.name}" to current story...` : `Loading "${rec.name}" As-Is...`;
-            render();
-            draft = await buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, ...getAiOpts() });
-            statusMsg = `Draft ready: ${draft.name} [${draft.source}]`;
+            await buildDraft(
+                previousDraft => buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, steeringNote: steering, previousDraft, ...getAiOpts() }),
+                {
+                    usesAi: mode === 'fit_story',
+                    pending: mode === 'fit_story' ? `Adapting "${rec.name}" to current story...` : `Loading "${rec.name}" As-Is...`,
+                    done: d => `Draft ready: ${d.name} [${d.source}]`,
+                },
+            );
         })));
 
         body.querySelectorAll('.gf-cc-card-asis, .gf-cc-card-ai').forEach(b => b.addEventListener('click', () => runBusy(async () => {
             let card = cardItems()[Number(b.dataset.idx)];
             if (!card) return;
             const mode = b.classList.contains('gf-cc-card-ai') ? 'fit_story' : 'as_is';
-            statusMsg = mode === 'fit_story'
-                ? `Adapting "${card.name}" to current story...`
-                : (sortWithAi ? `Sorting "${card.name}" into the sheet (As-Is)...` : `Loading "${card.name}" As-Is...`);
-            render();
-            if (card.shallow && card.avatar) {
-                const full = await hydrateCharacterCard(card.avatar);
-                if (full) card = full;
-            }
-            draft = await buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, sortWithAi, ...getAiOpts() });
-            statusMsg = `Draft ready from ST Card: ${draft.name} [${draft.source}]`;
+            const sort = sortWithAi;
+            await buildDraft(
+                async (previousDraft) => {
+                    if (card.shallow && card.avatar) card = await hydrateCharacterCard(card.avatar) || card;
+                    return buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, sortWithAi: sort, steeringNote: steering, previousDraft, ...getAiOpts() });
+                },
+                {
+                    usesAi: mode === 'fit_story' || sort,
+                    pending: mode === 'fit_story'
+                        ? `Adapting "${card.name}" to current story...`
+                        : (sort ? `Sorting "${card.name}" into the sheet (As-Is)...` : `Loading "${card.name}" As-Is...`),
+                    done: d => `Draft ready from ST Card: ${d.name} [${d.source}]`,
+                },
+            );
         })));
     }
 
@@ -395,6 +451,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 </div>
                 ${isLib ? '' : `<label class="gf-toggle-row" style="margin-bottom:6px;" title="As-Is never changes the character. With this on, the AI only moves the card's facts into the right sheet sections (class, traits, abilities, gear, appearance...). Off: a free local parse."><input type="checkbox" class="gf-cc-sort-ai" ${sortWithAi ? 'checked' : ''} /><span>As-Is: let AI sort the card into sheet sections (no changes to the character)</span></label>`}
                 <div class="gf-cc-list" style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">${listHtml()}</div>
+                ${directionHtml()}
             `;
         } else if (sourceTab === 'st_persona') {
             sourceHtml = `
@@ -407,6 +464,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                         </label>
                         <div class="gf-muted-sm" style="background:rgba(0,0,0,0.25);padding:6px 8px;border-radius:6px;max-height:80px;overflow:auto;">${esc(activePersona?.description || '(No persona description set)')}</div>
                         <label class="gf-toggle-row"><input type="checkbox" class="gf-cc-sort-ai" ${sortWithAi ? 'checked' : ''} /><span>As-Is: let AI sort the description into sheet sections (no changes to the character)</span></label>
+                        ${directionHtml()}
                         <div style="display:flex;gap:8px;">
                             <button type="button" class="gf-btn gf-cc-pers-asis"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Use As-Is</button>
                             <button type="button" class="gf-btn gf-btn-primary gf-cc-pers-ai"><i class="fa-solid fa-robot" aria-hidden="true"></i> Fit into Story (AI)</button>
@@ -455,6 +513,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                     ${draft.sourceType === 'st_card' ? `<label class="gf-toggle-row" title="Makes an empty SillyTavern persona named after this character and selects it. If a persona with that name already exists, it is selected and its description is kept. Default comes from Settings > RPG, Classes &amp; Combat."><input id="gf-cc-opt-card-persona" type="checkbox" ${cfg.rpg?.autoPersonaFromCard ? 'checked' : ''} /><span>Create &amp; select an empty SillyTavern Persona with this name</span></label>` : ''}
                 </div>
                 <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                    ${regenerateButtonsHtml()}
                     ${fillButtonHtml()}
                     <button type="button" class="gf-btn gf-btn-primary gf-cc-apply" ${busy ? 'disabled' : ''}><i class="fa-solid fa-check" aria-hidden="true"></i> Apply as Active PC</button>
                 </div>
@@ -497,28 +556,33 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
 
 
         body.querySelector('.gf-cc-ai')?.addEventListener('click', () => runBusy(async () => {
-            const f = saveScratchInputs();
-            statusMsg = 'Generating character with AI...';
-            render();
-            const pc = await generateCharacterWithAi({
-                genre: f.genre || 'fantasy',
-                name: f.name,
-                species: f.species,
-                archetype: f.archetype,
-                concept: f.concept,
-                level: Number(f.level || 1),
-                gearTier: f.gearTier || 'starter',
-                ...getAiOpts(),
-                // The creator reads more of the chat and the card's first message than other adapters.
-                worldContext: gatherStoryContext(runtime, { detailed: true, recentCount: 12, maxChars: 9000 }),
+            saveScratchInputs();
+            await buildDraft((previousDraft) => {
+                const f = scratch; // read again on each run, so a regenerate uses the fields as they are now
+                return generateCharacterWithAi({
+                    genre: f.genre || 'fantasy',
+                    name: f.name,
+                    species: f.species,
+                    archetype: f.archetype,
+                    concept: f.concept,
+                    level: Number(f.level || 1),
+                    gearTier: f.gearTier || 'starter',
+                    previousDraft,
+                    ...getAiOpts(),
+                    // The creator reads more of the chat and the card's first message than other adapters.
+                    worldContext: gatherStoryContext(runtime, { detailed: true, recentCount: 12, maxChars: 9000 }),
+                });
+            }, {
+                usesAi: true,
+                pending: 'Generating character with AI...',
+                done: pc => `Generated ${pc.name} (${pc.className}${usesLevels ? `, Lv.${pc.level}` : ''}) [${pc.source}]`,
             });
-            draft = pc;
-            statusMsg = `Generated ${pc.name} (${pc.className}${usesLevels ? `, Lv.${pc.level}` : ''}) [${pc.source}]`;
         }));
         body.querySelector('.gf-cc-quick')?.addEventListener('click', () => {
             const genre = body.querySelector('.gf-cc-genre')?.value || 'fantasy';
             const campaign = buildQuickStartCampaign({ genre, schema: runtime.getActiveSchema?.() });
             draft = { ...campaign.pc, worldSeed: campaign.world };
+            lastRun = otherDraft = null;
             statusMsg = `Quick Start ready: ${campaign.pc.name} @ ${campaign.world.location}`;
             render();
         });
@@ -540,6 +604,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 knownClasses: collectKnownClassNames(runtime),
                 trackerSpec: trackerSpec(),
             });
+            lastRun = otherDraft = null;
             statusMsg = `Built deterministic draft for ${draft.name}. Use "Fill the rest with AI" below to complete the other sections.`;
             render();
         });
@@ -550,13 +615,28 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         body.querySelectorAll('.gf-cc-pers-asis, .gf-cc-pers-ai').forEach(b => b.addEventListener('click', () => runBusy(async () => {
             if (!activePersona) return;
             const mode = b.classList.contains('gf-cc-pers-ai') ? 'fit_story' : 'as_is';
-            statusMsg = mode === 'fit_story'
-                ? `Adapting Persona "${activePersona.name}"...`
-                : (sortWithAi ? `Sorting Persona "${activePersona.name}" into the sheet (As-Is)...` : `Loading Persona "${activePersona.name}" As-Is...`);
-            render();
-            draft = await buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, sortWithAi, ...getAiOpts() });
-            statusMsg = `Draft ready from ST Persona: ${draft.name} [${draft.source}]`;
+            const sort = sortWithAi;
+            await buildDraft(
+                previousDraft => buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, sortWithAi: sort, steeringNote: steering, previousDraft, ...getAiOpts() }),
+                {
+                    usesAi: mode === 'fit_story' || sort,
+                    pending: mode === 'fit_story'
+                        ? `Adapting Persona "${activePersona.name}"...`
+                        : (sort ? `Sorting Persona "${activePersona.name}" into the sheet (As-Is)...` : `Loading Persona "${activePersona.name}" As-Is...`),
+                    done: d => `Draft ready from ST Persona: ${d.name} [${d.source}]`,
+                },
+            );
         })));
+
+        body.querySelector('.gf-cc-steer')?.addEventListener('input', e => { steering = e.target.value; });
+        body.querySelector('.gf-cc-regen')?.addEventListener('click', regenerate);
+        body.querySelector('.gf-cc-swap')?.addEventListener('click', () => {
+            const current = readDraftFromPreviewInputs();
+            saveScratchInputs();
+            [draft, otherDraft] = [otherDraft, current];
+            statusMsg = `Showing the other version: ${draft.name}.`;
+            render();
+        });
 
         body.querySelector('.gf-cc-fill')?.addEventListener('click', () => {
             const current = readDraftFromPreviewInputs();

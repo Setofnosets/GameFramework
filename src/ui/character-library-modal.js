@@ -107,6 +107,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
     let query = '';
     let editingId = null;
     let partyDraft = null;
+    let steering = ''; // direction for the "Fit Story" buttons; cleared once the character is added
     let statusMsg = '';
 
     function render() {
@@ -167,6 +168,11 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 </div>
             ` : ''}
 
+            ${all.length ? `
+                <label style="display:block;margin-bottom:8px;">Direction for Fit Story (optional)
+                    <textarea class="gf-input gf-lib-steer" rows="2" placeholder="e.g. They are the PC's old rival and now work for the city guard." style="width:100%;">${esc(steering)}</textarea>
+                </label>` : ''}
+
             <div style="display:flex;flex-direction:column;gap:8px;max-height:58vh;overflow:auto;">
                 ${all.length ? all.map(c => `
                     <div class="gf-card gf-lib-row" data-search="${esc(searchText(c))}" style="display:${matches(c) ? 'flex' : 'none'};gap:10px;align-items:flex-start;">
@@ -207,6 +213,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             const none = body.querySelector('.gf-lib-nomatch');
             if (none) none.style.display = shown ? 'none' : 'block';
         });
+        body.querySelector('.gf-lib-steer')?.addEventListener('input', e => { steering = e.target.value; });
         body.querySelector('.gf-lib-new')?.addEventListener('click', async () => {
             const rec = await saveCharacterToLibrary(createLibraryCharacterRecord({ name: 'New Character' }));
             editingId = rec.id;
@@ -293,6 +300,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             await commitCharacterDraftToRuntime(runtime, partyDraft, { target: 'party' });
             statusMsg = `Added "${partyDraft.name}" to the active party.`;
             partyDraft = null;
+            steering = '';
             render();
         });
 
@@ -324,6 +332,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 sourceType: 'library',
                 sourceData: rec,
                 mode: 'fit_story',
+                steeringNote: steering,
                 schema: runtime.getActiveSchema?.(),
                 knownClasses: collectKnownClassNames(runtime),
                 worldContext: gatherStoryContext(runtime, { exclude: rec.name }),
@@ -349,6 +358,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             render();
             const res = await adaptLibraryNpcWithAi({
                 record: rec,
+                steeringNote: steering,
                 worldContext: gatherStoryContext(runtime, { exclude: rec.name }),
                 sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
@@ -356,6 +366,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             runtime.store.recordUserEdit('npcs', { delta: { create: [res.npc] }, summary: `Added AI-adapted NPC ${rec.name}` });
             runtime.refreshAllUi?.();
             statusMsg = `Added "${rec.name}" to chat NPCs (${res.source}).`;
+            if (res.source === 'ai') steering = '';
             render();
         }));
         body.querySelectorAll('.gf-lib-edit').forEach(b => b.addEventListener('click', () => { editingId = b.dataset.id; render(); }));

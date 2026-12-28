@@ -97,6 +97,31 @@ function knownClassesLine(knownClasses = []) {
     return list.length ? `Campaign classes (reuse one if it fits): ${list.join(', ')}` : '';
 }
 
+/** The user's typed direction for a Fit-into-Story prompt, or '' when there is none. */
+const userDirectionLine = (note) => (String(note || '').trim() ? `- USER DIRECTION (highest priority): ${String(note).trim()}` : '');
+
+/** For "Regenerate": shows the AI the version the user passed on, so the next one is a different take. */
+function previousVersionBlock(prev) {
+    if (!prev) return '';
+    const names = (l) => (l || []).map(e => (typeof e === 'string' ? e : e?.name)).filter(Boolean);
+    const shown = {
+        name: prev.name,
+        species: prev.species || '',
+        className: prev.className,
+        bio: String(prev.bio || '').slice(0, 800),
+        traits: names(prev.traits),
+        abilities: names(prev.abilities),
+        gear: names(prev.gear),
+    };
+    return `PREVIOUS VERSION (the user asked for another take. Keep every given or source fact and any user direction, but make clearly different choices wherever they are open):\n${JSON.stringify(shown)}`;
+}
+
+/** True when a draft came from an AI reply rather than the deterministic fallback. */
+export function isAiDraft(draft) {
+    const src = String(draft?.source || '');
+    return src === 'ai' || src === 'ai_adapted' || src.endsWith('_sorted');
+}
+
 /** Class names this campaign already uses: Class Codex cards (custom classes included), the PC and party. */
 export function collectKnownClassNames(runtime) {
     const names = [];
@@ -382,6 +407,7 @@ export async function generateCharacterWithAi({
     worldContext = '',
     sectionSpec = null,
     trackerSpec = null,
+    previousDraft = null,
 } = {}) {
     const sec = sectionPromptBits(sectionSpec);
     const trk = trackerPromptBits(trackerSpec);
@@ -447,6 +473,7 @@ export async function generateCharacterWithAi({
                         `Create a Level ${fallback.level} ${fallback.genre} character. Gear Tier: ${fallback.gearTier}`,
                         `GIVEN FIELDS:\n${givenLines.join('\n')}`,
                         knownClassesLine(knownClasses),
+                        previousVersionBlock(previousDraft),
                         `CURRENT STORY:\n${worldContext ? String(worldContext).slice(0, 9000) : '(no details yet)'}`,
                     ].filter(Boolean).join('\n\n'),
                 },
@@ -777,6 +804,7 @@ export async function completeDraftWithAi(draft, {
 /**
  * Builds an editable PC/Party draft from any of the 4 sources:
  * 'scratch' | 'library' | 'st_card' | 'st_persona', in either 'as_is' (zero LLM) or 'fit_story' (AI with fallback).
+ * `steeringNote` (the user's direction) and `previousDraft` (regenerate) only affect 'fit_story'.
  */
 export async function buildCharacterDraftFromSource({
     sourceType = 'scratch',
@@ -794,6 +822,8 @@ export async function buildCharacterDraftFromSource({
     sectionSpec = null,
     trackerSpec = null,
     sortWithAi = false,
+    steeringNote = '',
+    previousDraft = null,
 } = {}) {
     let baseDraft;
     let fromStPersona = false;
@@ -872,6 +902,7 @@ export async function buildCharacterDraftFromSource({
                     content: [
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
+                        userDirectionLine(steeringNote),
                         sectionPromptBits(sectionSpec).line,
                         `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${rulesetHasSpells(schema) ? ', "cantrips": ["..."], "spells": { "1": ["..."] }' : ''}${sectionPromptBits(sectionSpec).tail}${trk.tail} }`,
                         trk.line,
@@ -897,6 +928,7 @@ export async function buildCharacterDraftFromSource({
                         baseDraft.sourceText ? `Full source text (more facts to draw from):\n${baseDraft.sourceText.slice(0, 6000)}` : '',
                         baseDraft.personality ? `Personality:\n${baseDraft.personality.slice(0, 600)}` : '',
                         baseDraft.sections && Object.keys(baseDraft.sections).length ? `Card sections:\n${JSON.stringify(baseDraft.sections)}` : '',
+                        previousVersionBlock(previousDraft),
                         `CURRENT STORY (the only setting that exists):\n${worldContext ? worldContext.slice(0, 5000) : '(no details yet)'}`,
                         recentText ? `Recent Story:\n${recentText.slice(0, 1000)}` : '',
                     ].filter(Boolean).join('\n\n'),
@@ -941,6 +973,7 @@ export async function adaptLibraryNpcWithAi({
     profileId = '',
     maxTokens = 2000,
     sectionSpec = null,
+    steeringNote = '',
 } = {}) {
     const base = libraryRecordToNpcRecord(record);
     if (typeof sendLlmRequest !== 'function') return { npc: base, source: 'deterministic' };
@@ -960,6 +993,7 @@ export async function adaptLibraryNpcWithAi({
                     content: [
                         'You are the GameFramework NPC Adapter. Fit this NPC into the current story while preserving their core identity.',
                         STORY_FIT_RULES,
+                        userDirectionLine(steeringNote),
                         sec.line,
                         `Return ONLY valid JSON: { "role": "", "whereToFind": "", "background": "", "agenda": "", "notes": "", "innerCircle": [], "secrets": [], "storyHook": "1-2 sentences: where they are now and why they might cross paths with the player", "appearance": "only if it must change", "personality": "only if it must change"${sec.tail} }`,
                     ].filter(Boolean).join('\n'),
