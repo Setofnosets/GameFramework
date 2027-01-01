@@ -13,6 +13,8 @@ import {
     libraryRecordToNpcRecord,
 } from '../core/entities/character-library.js';
 import { saveCharacterToLibrary } from './character-library.js';
+import { applyPortraitLook } from './portrait-look.js';
+import { portraitSrcForSource } from '../core/entities/portrait-look.js';
 import { buildRaceDraft, slugifyRace } from '../core/class-system/races.js';
 import { inferClassFromContext, kitForGivenClass } from '../core/entities/class-inference.js';
 import { STORY_FIT_RULES } from '../core/prompt/story-context.js';
@@ -99,6 +101,9 @@ function knownClassesLine(knownClasses = []) {
 
 /** The user's typed direction for a Fit-into-Story prompt, or '' when there is none. */
 const userDirectionLine = (note) => (String(note || '').trim() ? `- USER DIRECTION (highest priority): ${String(note).trim()}` : '');
+
+/** Keeps a look that was read from the character's picture through a story fit. */
+const PORTRAIT_FIT_RULE = '- The Appearance was written from the character\'s picture. Keep its physical features (hair, eyes, skin, build, marks) exactly; only clothing and gear may change to suit the setting.';
 
 /** For "Regenerate": shows the AI the version the user passed on, so the next one is a different take. */
 function previousVersionBlock(prev) {
@@ -805,6 +810,8 @@ export async function completeDraftWithAi(draft, {
  * Builds an editable PC/Party draft from any of the 4 sources:
  * 'scratch' | 'library' | 'st_card' | 'st_persona', in either 'as_is' (zero LLM) or 'fit_story' (AI with fallback).
  * `steeringNote` (the user's direction) and `previousDraft` (regenerate) only affect 'fit_story'.
+ * `portrait` (from portraitOptions) also bases the appearance on the source's picture, in either mode;
+ * the draft's `portraitLook` says whether that worked.
  */
 export async function buildCharacterDraftFromSource({
     sourceType = 'scratch',
@@ -824,6 +831,7 @@ export async function buildCharacterDraftFromSource({
     sortWithAi = false,
     steeringNote = '',
     previousDraft = null,
+    portrait = null,
 } = {}) {
     let baseDraft;
     let fromStPersona = false;
@@ -879,10 +887,18 @@ export async function buildCharacterDraftFromSource({
         };
     }
 
+    const withPortrait = async (draft) => {
+        if (!portrait) return draft;
+        const r = await applyPortraitLook(draft, { src: portraitSrcForSource(sourceType, sourceData), sourceText: draft.sourceText || draft.bio, ...portrait });
+        return { ...r.fields, portraitLook: r.portraitLook };
+    };
+
     if (mode === 'as_is' && sortWithAi && baseDraft.sourceText && typeof sendLlmRequest === 'function') {
         const r = await completeDraftWithAi(baseDraft, { mode: 'sort', sourceText: baseDraft.sourceText, schema, sectionSpec, knownClasses, profileId, maxTokens, trackerSpec });
-        return withInferredTrackers({ ...r.draft, fromStPersona }, trackerSpec);
+        return withInferredTrackers({ ...await withPortrait(r.draft), fromStPersona }, trackerSpec);
     }
+    // Before the story fit, so the adapter works from the finished look.
+    baseDraft = await withPortrait(baseDraft);
     if (mode !== 'fit_story' || typeof sendLlmRequest !== 'function') {
         return withInferredTrackers({ ...baseDraft, fromStPersona }, trackerSpec);
     }
@@ -903,6 +919,7 @@ export async function buildCharacterDraftFromSource({
                         `You are the GameFramework Character Adapter. Adapt this character into the current story and ruleset. ${CLASS_CHOICE_RULE}`,
                         STORY_FIT_RULES.replace('Rewrite role, whereToFind, background, agenda, notes, innerCircle and secrets', 'Rewrite the bio (their history, occupation and where they are now)'),
                         userDirectionLine(steeringNote),
+                        baseDraft.portraitLook?.used ? PORTRAIT_FIT_RULE : '',
                         sectionPromptBits(sectionSpec).line,
                         `Return ONLY valid JSON: { "name": "...", "species": "...", "gender": "gender identity (woman, man, non-binary, ...)", "className": "...", "bio": "...", "appearance": "...", "personality": "...", "attributes": { ${attrKeys.map(k => `"${k}": 10`).join(', ')} }, "gear": ["..."], ${TRAIT_JSON_SHAPE}, ${ABILITY_JSON_SHAPE}${rulesetHasSpells(schema) ? ', "cantrips": ["..."], "spells": { "1": ["..."] }' : ''}${sectionPromptBits(sectionSpec).tail}${trk.tail} }`,
                         trk.line,
@@ -949,7 +966,7 @@ export async function buildCharacterDraftFromSource({
                 className: String(u.className || baseDraft.className).trim(),
                 classSource: u.className ? 'ai' : baseDraft.classSource,
                 bio: String(u.bio || baseDraft.bio || '').trim(),
-                appearance: String(u.appearance ?? baseDraft.appearance ?? '').trim(),
+                appearance: String(u.appearance || baseDraft.appearance || '').trim(),
                 personality: String(u.personality ?? baseDraft.personality ?? '').trim(),
                 attributes: mergedAttrs,
                 stats: mergedAttrs,
@@ -967,16 +984,19 @@ export async function buildCharacterDraftFromSource({
 }
 
 export async function adaptLibraryNpcWithAi({
-    record,
+    record: savedRecord,
     worldContext = '',
     recentText = '',
     profileId = '',
     maxTokens = 2000,
     sectionSpec = null,
     steeringNote = '',
+    portrait = null,
 } = {}) {
-    const base = libraryRecordToNpcRecord(record);
-    if (typeof sendLlmRequest !== 'function') return { npc: base, source: 'deterministic' };
+    const look = portrait ? await applyPortraitLook(savedRecord, { src: savedRecord?.portrait, sourceText: savedRecord?.background, ...portrait }) : null;
+    const portraitLook = look?.portraitLook;
+    const base = libraryRecordToNpcRecord(look?.fields || savedRecord);
+    if (typeof sendLlmRequest !== 'function') return { npc: base, source: 'deterministic', portraitLook };
     const sec = sectionPromptBits(sectionSpec);
     try {
         const dossier = {
@@ -994,6 +1014,7 @@ export async function adaptLibraryNpcWithAi({
                         'You are the GameFramework NPC Adapter. Fit this NPC into the current story while preserving their core identity.',
                         STORY_FIT_RULES,
                         userDirectionLine(steeringNote),
+                        portraitLook?.used ? PORTRAIT_FIT_RULE : '',
                         sec.line,
                         `Return ONLY valid JSON: { "role": "", "whereToFind": "", "background": "", "agenda": "", "notes": "", "innerCircle": [], "secrets": [], "storyHook": "1-2 sentences: where they are now and why they might cross paths with the player", "appearance": "only if it must change", "personality": "only if it must change"${sec.tail} }`,
                     ].filter(Boolean).join('\n'),
@@ -1036,10 +1057,11 @@ export async function adaptLibraryNpcWithAi({
                     sourceCard: base.sourceCard ? { ...base.sourceCard, mode: 'fit' } : base.sourceCard,
                 },
                 source: 'ai',
+                portraitLook,
             };
         }
     } catch { /* fallback below */ }
-    return { npc: base, source: 'deterministic' };
+    return { npc: base, source: 'deterministic', portraitLook };
 }
 
 const normCantrips = (list) => (Array.isArray(list) ? list : []).map(c => spellEntry(c, 'Cantrip'));

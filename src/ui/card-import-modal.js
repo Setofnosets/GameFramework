@@ -12,12 +12,16 @@ import {
     findLibraryEntryForCard,
     parseCardAsIs,
     adaptDraftToStory,
+    applyPortraitToDraft,
+    cardPortraitSrc,
     saveDraftToLibrary,
     draftToNpcInput,
     commitNpcToChat,
     importCardLorebook,
     formGroupInfo,
 } from '../host/card-importer.js';
+import { portraitLookNote } from '../host/portrait-look.js';
+import { portraitToggleHtml } from './portrait-thumb.js';
 import { addFormFromLibrary } from '../host/npc-forms.js';
 import { suggestTriggerFromNotes } from '../core/entities/npc-forms.js';
 import { normalizeStCard, cardBookToLoreEntries, extractCardFromPng, looksLikeStCard } from '../core/entities/card-import.js';
@@ -95,6 +99,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
     let mode = 'as_is';
     let steering = '';
     let useAi = true;
+    let usePortrait = false;
     let reparse = false;
     let withLore = false;
     let startFormId = '';
@@ -105,6 +110,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
     let libEntry = null;
     let abort = null;
 
+    const portraitSrc = () => cardPortraitSrc(fullCard, { fromFile: Boolean(selected?.file), filePortrait });
     const libFor = (card) => (card ? findLibraryEntryForCard(card) : null);
 
     function listHtml() {
@@ -150,6 +156,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
                 <label class="gf-toggle-row"><input id="gf-ci-ai" type="checkbox" ${useAi ? 'checked' : ''}> <span>Use AI to fill gaps & condense long fields${mode === 'fit' ? ' (base parse)' : ''}</span></label>` : ''}
             ${libEntry ? `
                 <label class="gf-toggle-row"><input id="gf-ci-reparse" type="checkbox" ${reparse ? 'checked' : ''}> <span>Re-parse the card (otherwise reuse the Library copy)</span></label>` : ''}
+            ${!fullCard || portraitSrc() ? portraitToggleHtml({ id: 'gf-ci-portrait', checked: usePortrait }) : ''}
             ${loreCount ? `
                 <label class="gf-toggle-row"><input id="gf-ci-lore" type="checkbox" ${withLore ? 'checked' : ''}> <span>Also import the card's embedded lorebook (${loreCount} entries) as a World Info book</span></label>` : ''}
             <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;">
@@ -297,6 +304,17 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
                     libEntry = await saveDraftToLibrary(fullCard, base, { portraitSrc: filePortrait });
                 }
             }
+            let lookNote = '';
+            const src = usePortrait ? portraitSrc() : '';
+            if (src) {
+                const parsedNote = status;
+                status = 'Reading the portrait…';
+                render();
+                const look = await applyPortraitToDraft(runtime, base, { src, rawCard: fullCard, signal: abort.signal });
+                base = look.draft;
+                lookNote = portraitLookNote(look.portraitLook);
+                status = parsedNote;
+            }
             if (mode === 'fit') {
                 status = 'Adapting to the current story…';
                 render();
@@ -312,6 +330,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
             } else {
                 draft = { ...base };
             }
+            status += lookNote;
         } catch (err) {
             status = err?.name === 'AbortError' ? 'Cancelled.' : `Error: ${err?.message || err}`;
         } finally {
@@ -438,6 +457,7 @@ export function openCardImportModal(runtime, { fileCard = null, filePortrait = '
         body.querySelectorAll('input[name="gf-ci-mode"]').forEach(r => r.addEventListener('change', () => { mode = r.value; render(); }));
         body.querySelector('#gf-ci-steer')?.addEventListener('input', (e) => { steering = e.target.value; });
         body.querySelector('#gf-ci-ai')?.addEventListener('change', (e) => { useAi = e.target.checked; });
+        body.querySelector('#gf-ci-portrait')?.addEventListener('change', (e) => { usePortrait = e.target.checked; });
         body.querySelector('#gf-ci-reparse')?.addEventListener('change', (e) => { reparse = e.target.checked; render(); });
         body.querySelector('#gf-ci-lore')?.addEventListener('change', (e) => { withLore = e.target.checked; });
         body.querySelector('#gf-ci-parse')?.addEventListener('click', doParse);

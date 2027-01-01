@@ -36,7 +36,8 @@ import { gatherStoryContext } from '../host/story-context.js';
 import { aiSectionSpecForConfig, resolveSectionLayout } from '../core/entities/card-sections.js';
 import { characterTrackerSpec, trackerValueToText, trackerValueFromText } from '../modules/character-trackers.js';
 import { sectionInputsHtml, readSectionInputs, mergeSectionInputs } from './card-sections-ui.js';
-import { thumbUrl, portraitHtml } from './portrait-thumb.js';
+import { portraitOptions, portraitLookNote } from '../host/portrait-look.js';
+import { thumbUrl, portraitHtml, portraitToggleHtml } from './portrait-thumb.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -84,6 +85,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
     let selectedPersonaId = '';
     let searchFilter = '';
     let sortWithAi = true; // As-Is from an ST card / persona: let the AI sort the text into the sheet
+    let usePortrait = false; // also base the appearance on the source's picture
     let steering = ''; // the user's direction for "Fit into Story"
     let lastRun = null; // re-runs the AI step that built the draft; null when no AI was involved
     let otherDraft = null; // the version "Regenerate" replaced (or the newer one, after going back)
@@ -326,6 +328,12 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         maxTokens: cfg.workers?.maxTokens || 1800,
     });
 
+    /** AI options for a card, Library or persona source, which can bring a picture. */
+    const sourceAiOpts = () => {
+        const opts = getAiOpts();
+        return { ...opts, portrait: portraitOptions(runtime.getConfig?.(), usePortrait, opts.profileId) };
+    };
+
     /** Runs one draft-building step with the buttons disabled (no double requests). */
     async function runBusy(fn) {
         if (busy) return;
@@ -340,7 +348,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
         draft = await run(null);
         otherDraft = null;
         lastRun = usesAi ? run : null;
-        statusMsg = done(draft);
+        statusMsg = done(draft) + portraitLookNote(draft.portraitLook);
     }
 
     /** Runs the last AI step again with the current direction and inputs. The old version stays one click away. */
@@ -359,7 +367,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             }
             otherDraft = current;
             draft = next;
-            statusMsg = `Regenerated: ${next.name} (${next.className}). "Previous version" brings the last one back.`;
+            statusMsg = `Regenerated: ${next.name} (${next.className}). "Previous version" brings the last one back.${portraitLookNote(next.portraitLook)}`;
         });
     }
 
@@ -383,7 +391,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             if (!rec) return;
             const mode = b.classList.contains('gf-cc-lib-ai') ? 'fit_story' : 'as_is';
             await buildDraft(
-                previousDraft => buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, steeringNote: steering, previousDraft, ...getAiOpts() }),
+                previousDraft => buildCharacterDraftFromSource({ sourceType: 'library', sourceData: rec, mode, steeringNote: steering, previousDraft, ...sourceAiOpts() }),
                 {
                     usesAi: mode === 'fit_story',
                     pending: mode === 'fit_story' ? `Adapting "${rec.name}" to current story...` : `Loading "${rec.name}" As-Is...`,
@@ -400,7 +408,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             await buildDraft(
                 async (previousDraft) => {
                     if (card.shallow && card.avatar) card = await hydrateCharacterCard(card.avatar) || card;
-                    return buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, sortWithAi: sort, steeringNote: steering, previousDraft, ...getAiOpts() });
+                    return buildCharacterDraftFromSource({ sourceType: 'st_card', sourceData: card, mode, sortWithAi: sort, steeringNote: steering, previousDraft, ...sourceAiOpts() });
                 },
                 {
                     usesAi: mode === 'fit_story' || sort,
@@ -451,6 +459,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                 </div>
                 ${isLib ? '' : `<label class="gf-toggle-row" style="margin-bottom:6px;" title="As-Is never changes the character. With this on, the AI only moves the card's facts into the right sheet sections (class, traits, abilities, gear, appearance...). Off: a free local parse."><input type="checkbox" class="gf-cc-sort-ai" ${sortWithAi ? 'checked' : ''} /><span>As-Is: let AI sort the card into sheet sections (no changes to the character)</span></label>`}
                 <div class="gf-cc-list" style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">${listHtml()}</div>
+                ${portraitToggleHtml({ cls: 'gf-cc-use-portrait', checked: usePortrait })}
                 ${directionHtml()}
             `;
         } else if (sourceTab === 'st_persona') {
@@ -464,6 +473,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
                         </label>
                         <div class="gf-muted-sm" style="background:rgba(0,0,0,0.25);padding:6px 8px;border-radius:6px;max-height:80px;overflow:auto;">${esc(activePersona?.description || '(No persona description set)')}</div>
                         <label class="gf-toggle-row"><input type="checkbox" class="gf-cc-sort-ai" ${sortWithAi ? 'checked' : ''} /><span>As-Is: let AI sort the description into sheet sections (no changes to the character)</span></label>
+                        ${portraitToggleHtml({ cls: 'gf-cc-use-portrait', checked: usePortrait })}
                         ${directionHtml()}
                         <div style="display:flex;gap:8px;">
                             <button type="button" class="gf-btn gf-cc-pers-asis"><i class="fa-solid fa-clipboard" aria-hidden="true"></i> Use As-Is</button>
@@ -543,6 +553,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             bindList();
         });
         body.querySelectorAll('.gf-cc-sort-ai').forEach(el => el.addEventListener('change', e => { sortWithAi = e.target.checked; }));
+        body.querySelector('.gf-cc-use-portrait')?.addEventListener('change', e => { usePortrait = e.target.checked; });
         body.querySelector('.gf-cc-want-trk')?.addEventListener('change', e => {
             saveScratchInputs();
             draft = readDraftFromPreviewInputs();
@@ -617,7 +628,7 @@ export function openCharacterCreatorModal(runtime = {}, { initialSource = 'scrat
             const mode = b.classList.contains('gf-cc-pers-ai') ? 'fit_story' : 'as_is';
             const sort = sortWithAi;
             await buildDraft(
-                previousDraft => buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, sortWithAi: sort, steeringNote: steering, previousDraft, ...getAiOpts() }),
+                previousDraft => buildCharacterDraftFromSource({ sourceType: 'st_persona', sourceData: activePersona, mode, sortWithAi: sort, steeringNote: steering, previousDraft, ...sourceAiOpts() }),
                 {
                     usesAi: mode === 'fit_story' || sort,
                     pending: mode === 'fit_story'

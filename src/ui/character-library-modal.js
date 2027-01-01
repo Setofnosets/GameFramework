@@ -26,6 +26,8 @@ import {
     adaptLibraryNpcWithAi,
     commitCharacterDraftToRuntime,
 } from '../host/character-creator.js';
+import { applyPortraitLook, portraitOptions, portraitLookNote } from '../host/portrait-look.js';
+import { portraitToggleHtml } from './portrait-thumb.js';
 import { confirmDialog } from './dialogs.js';
 
 function esc(s) {
@@ -108,7 +110,13 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
     let editingId = null;
     let partyDraft = null;
     let steering = ''; // direction for the "Fit Story" buttons; cleared once the character is added
+    let usePortrait = false; // also base the appearance on the saved portrait
     let statusMsg = '';
+
+    const portraitOpts = () => {
+        const cfg = runtime.getConfig?.() || {};
+        return portraitOptions(cfg, usePortrait, cfg.workers?.overrides?.wizards);
+    };
 
     function render() {
         const all = listLibraryCharacters();
@@ -171,7 +179,8 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             ${all.length ? `
                 <label style="display:block;margin-bottom:8px;">Direction for Fit Story (optional)
                     <textarea class="gf-input gf-lib-steer" rows="2" placeholder="e.g. They are the PC's old rival and now work for the city guard." style="width:100%;">${esc(steering)}</textarea>
-                </label>` : ''}
+                </label>
+                ${portraitToggleHtml({ cls: 'gf-lib-use-portrait', checked: usePortrait })}` : ''}
 
             <div style="display:flex;flex-direction:column;gap:8px;max-height:58vh;overflow:auto;">
                 ${all.length ? all.map(c => `
@@ -214,6 +223,7 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
             if (none) none.style.display = shown ? 'none' : 'block';
         });
         body.querySelector('.gf-lib-steer')?.addEventListener('input', e => { steering = e.target.value; });
+        body.querySelector('.gf-lib-use-portrait')?.addEventListener('change', e => { usePortrait = e.target.checked; });
         body.querySelector('.gf-lib-new')?.addEventListener('click', async () => {
             const rec = await saveCharacterToLibrary(createLibraryCharacterRecord({ name: 'New Character' }));
             editingId = rec.id;
@@ -314,12 +324,16 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
         body.querySelectorAll('.gf-lib-party-asis').forEach(b => b.addEventListener('click', async () => {
             const rec = getById(b.dataset.id);
             if (!rec) return;
+            const portrait = portraitOpts();
+            if (portrait) { statusMsg = `Reading the portrait of "${rec.name}"...`; render(); }
             partyDraft = await buildCharacterDraftFromSource({
                 sourceType: 'library',
                 sourceData: rec,
                 mode: 'as_is',
                 schema: runtime.getActiveSchema?.(),
+                portrait,
             });
+            if (portrait) statusMsg = `Preview ready for "${partyDraft.name}".${portraitLookNote(partyDraft.portraitLook)}`;
             render();
         }));
         body.querySelectorAll('.gf-lib-party-ai').forEach(b => b.addEventListener('click', async () => {
@@ -338,16 +352,24 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 worldContext: gatherStoryContext(runtime, { exclude: rec.name }),
                 sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                portrait: portraitOpts(),
             });
-            statusMsg = `Preview ready for "${partyDraft.name}".`;
+            statusMsg = `Preview ready for "${partyDraft.name}".${portraitLookNote(partyDraft.portraitLook)}`;
             render();
         }));
-        body.querySelectorAll('.gf-lib-npc-asis').forEach(b => b.addEventListener('click', () => {
+        body.querySelectorAll('.gf-lib-npc-asis').forEach(b => b.addEventListener('click', async () => {
             const rec = getById(b.dataset.id);
             if (!rec || !runtime.store) return;
-            runtime.store.recordUserEdit('npcs', { delta: { create: [libraryRecordToNpcRecord(rec)] }, summary: `Added NPC ${rec.name} from Library` });
+            const portrait = portraitOpts();
+            let look = null;
+            if (portrait) {
+                statusMsg = `Reading the portrait of "${rec.name}"...`;
+                render();
+                look = await applyPortraitLook(rec, { src: rec.portrait, sourceText: rec.background, ...portrait });
+            }
+            runtime.store.recordUserEdit('npcs', { delta: { create: [libraryRecordToNpcRecord(look?.fields || rec)] }, summary: `Added NPC ${rec.name} from Library` });
             runtime.refreshAllUi?.();
-            statusMsg = `Added "${rec.name}" to chat NPCs (As-Is).`;
+            statusMsg = `Added "${rec.name}" to chat NPCs (As-Is).${portraitLookNote(look?.portraitLook)}`;
             render();
         }));
         body.querySelectorAll('.gf-lib-npc-ai').forEach(b => b.addEventListener('click', async () => {
@@ -362,10 +384,11 @@ export function openCharacterLibraryModal(runtime = {}, { onOpenInCreator = null
                 worldContext: gatherStoryContext(runtime, { exclude: rec.name }),
                 sectionSpec: aiSectionSpecForConfig(runtime.getConfig?.() || {}),
                 profileId: cfg.workers?.overrides?.wizards || cfg.workers?.defaultClerkProfileId || '',
+                portrait: portraitOpts(),
             });
             runtime.store.recordUserEdit('npcs', { delta: { create: [res.npc] }, summary: `Added AI-adapted NPC ${rec.name}` });
             runtime.refreshAllUi?.();
-            statusMsg = `Added "${rec.name}" to chat NPCs (${res.source}).`;
+            statusMsg = `Added "${rec.name}" to chat NPCs (${res.source}).${portraitLookNote(res.portraitLook)}`;
             if (res.source === 'ai') steering = '';
             render();
         }));
