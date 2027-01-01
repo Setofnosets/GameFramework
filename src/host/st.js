@@ -100,6 +100,14 @@ export async function sendLlmRequest({ profileId = '', messages = [], maxTokens 
     const ctx = getContext();
     const targetProfileId = profileId || getActiveConnectionProfileId();
 
+    // Only Chat Completion profiles take message parts; the other routes would turn a picture into "[object Object]".
+    if (messages.some(m => Array.isArray(m?.content))) {
+        const api = listConnectionProfiles().find(p => p.id === targetProfileId)?.api;
+        if (!api) throw new Error('reading pictures needs a Connection Profile with a model that can read images');
+        const type = ctx?.CONNECT_API_MAP?.[api]?.selected;
+        if (type && type !== 'openai') throw new Error('reading pictures needs a Chat Completion connection profile');
+    }
+
     try {
         if (targetProfileId && typeof ctx?.ConnectionManagerRequestService?.sendRequest === 'function') {
             let res = await ctx.ConnectionManagerRequestService.sendRequest(

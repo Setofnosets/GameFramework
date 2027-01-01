@@ -10,6 +10,8 @@
  */
 
 import { sendLlmRequest, hydrateCharacterCard } from './st.js';
+import { applyPortraitLook } from './portrait-look.js';
+import { portraitSrcForSource } from '../core/entities/portrait-look.js';
 import { cardToSheetFields, sectionPromptBits, readSections } from './character-creator.js';
 import { parseClerkResponse } from '../modules/clerk-protocol.js';
 import { CARD_PROMPT_LIMITS } from '../modules/player-card.js';
@@ -140,6 +142,8 @@ function buildMessages({ unit, isPc, userName, concept, parsed, fitStory, keepFi
  * Generates narrative card fields for `unit`.
  * Returns { ok, fields, aiUsed, error }. `fields` holds only what was generated, for `applyNarrativeFields`.
  * When the AI fails but there is a source, the local parse is returned together with the error.
+ * `portrait` (from portraitOptions) also bases the appearance on the source's picture; a source can bring
+ * its own `portraitSrc` (card files). `portraitLook` in the result says whether that worked.
  */
 export async function generateNarrativeCard({
     unit = {},
@@ -152,6 +156,7 @@ export async function generateNarrativeCard({
     fitStory = false,
     keepFilled = true,
     storyContext = '',
+    portrait = null,
     signal = null,
 } = {}) {
     const notes = String(concept || '').trim();
@@ -165,7 +170,7 @@ export async function generateNarrativeCard({
     // A Library character brings its own one-off sections along.
     const shape = { ...unit, customSections: mergeSectionDefs(unit.customSections, src?.type === 'library' ? src.data?.customSections : []) };
     const allSpec = sectionSpecFor(config, shape);
-    const parsed = src ? sourceToNarrativeFields(src, { sectionIds: allSpec.ids, userName: isPc ? '' : userName }) : null;
+    let parsed = src ? sourceToNarrativeFields(src, { sectionIds: allSpec.ids, userName: isPc ? '' : userName }) : null;
     const parts = keepFilled
         ? emptyNarrativeParts(shape, config)
         : { name: true, fields: NARRATIVE_TEXT_FIELDS, sections: allSpec.ids };
@@ -173,12 +178,28 @@ export async function generateNarrativeCard({
         return { ok: false, fields: null, aiUsed: false, error: 'Every field is already filled. Untick "Keep what is already filled in" to rewrite the card.' };
     }
 
-    if (!useAi) {
-        if (!parsed) return { ok: false, fields: null, aiUsed: false, error: 'Pick a character, or turn AI on.' };
-        return { ok: true, fields: parsed, aiUsed: false, error: null };
+    let portraitLook;
+    if (portrait && parsed && !parts.fields.includes('appearance')) {
+        portraitLook = { used: false, error: 'the card keeps the appearance it already has' };
+    } else if (portrait && parsed) {
+        const r = await applyPortraitLook(parsed, {
+            src: src.portraitSrc ?? portraitSrcForSource(src.type, src.data),
+            sourceText: parsed.sourceText,
+            maxChars: CARD_PROMPT_LIMITS.appearance,
+            signal,
+            ...portrait,
+        });
+        portraitLook = r.portraitLook;
+        parsed = r.fields;
+        if (portraitLook.used) parsed.sourceText = `## Appearance (final, written from their picture and the text; use this one)\n${parsed.appearance}\n\n${parsed.sourceText}`;
     }
 
-    const fail = (error) => ({ ok: Boolean(parsed), fields: parsed, aiUsed: false, error });
+    if (!useAi) {
+        if (!parsed) return { ok: false, fields: null, aiUsed: false, error: 'Pick a character, or turn AI on.' };
+        return { ok: true, fields: parsed, aiUsed: false, error: null, portraitLook };
+    }
+
+    const fail = (error) => ({ ok: Boolean(parsed), fields: parsed, aiUsed: false, error, portraitLook });
     const spec = sectionSpecFor(config, shape, parts.sections);
     // A rewrite of the whole card uses the source's own name, not the previous character's.
     const promptUnit = !keepFilled && parsed ? { ...shape, name: parsed.name } : shape;
@@ -205,7 +226,7 @@ export async function generateNarrativeCard({
         }
         // The persona already names the player: leave the placeholder so the card keeps following it.
         if (isPc && userName && fields.name === userName && isPlaceholderName(unit.name)) fields.name = '';
-        return { ok: true, fields, aiUsed: true, error: null };
+        return { ok: true, fields, aiUsed: true, error: null, portraitLook };
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
         return fail(String(err?.message || err));

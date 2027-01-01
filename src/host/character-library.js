@@ -23,7 +23,7 @@ import {
     sanitizePortraitRef,
 } from '../core/entities/character-library.js';
 
-function blobToDataUrl(blob) {
+export function blobToDataUrl(blob) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
@@ -47,7 +47,8 @@ export async function fetchPortraitAsDataUrl(src) {
     }
 }
 
-async function downscaleDataUrlThumbnail(dataUrl, maxDim = 256) {
+/** Re-encodes an image as JPEG with its longest side at most `maxDim`. `background` fills transparent areas. */
+export async function downscaleDataUrl(dataUrl, maxDim = 256, { background = '' } = {}) {
     if (typeof document === 'undefined' || typeof Image === 'undefined') return dataUrl;
     return new Promise((resolve) => {
         const img = new Image();
@@ -59,7 +60,12 @@ async function downscaleDataUrlThumbnail(dataUrl, maxDim = 256) {
                 const canvas = document.createElement('canvas');
                 canvas.width = w;
                 canvas.height = h;
-                canvas.getContext('2d')?.drawImage(img, 0, 0, w, h);
+                const g = canvas.getContext('2d');
+                if (g && background) {
+                    g.fillStyle = background;
+                    g.fillRect(0, 0, w, h);
+                }
+                g?.drawImage(img, 0, 0, w, h);
                 resolve(canvas.toDataURL('image/jpeg', 0.82));
             } catch {
                 resolve(dataUrl);
@@ -80,7 +86,7 @@ export async function persistLibraryPortrait(src, name = 'character') {
     const filename = `gf_char_${slugifyCharacterName(name)}_${Date.now()}.${ext}`;
     const uploaded = await uploadLibraryPortraitFile(filename, payload.data);
     if (uploaded) return uploaded;
-    return await downscaleDataUrlThumbnail(clean, 256);
+    return await downscaleDataUrl(clean, 256);
 }
 
 // ── Form groups (linked forms of the same character) ─────────────────────

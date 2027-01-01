@@ -320,6 +320,7 @@ export function createSettingsModalController(runtime) {
                     <div class="gf-form-row"><label>Combat AI / Architect</label><select class="gf-input gf-w-ov" data-k="combatAi">${makeOpts(ov.combatAi || '')}</select></div>
                     <div class="gf-form-row"><label>Compilers &amp; Wizards</label><select class="gf-input gf-w-ov" data-k="wizards">${makeOpts(ov.wizards || '')}</select></div>
                     <div class="gf-form-row"><label>Card Importer (NPC parse, story fit, form fit)</label><select class="gf-input gf-w-ov" data-k="cardParser">${makeOpts(ov.cardParser || '')}</select></div>
+                    <div class="gf-form-row"><label>Portrait Reader (needs a model that can read images)</label><select class="gf-input gf-w-ov" data-k="portraitReader">${makeOpts(ov.portraitReader || '')}</select></div>
                     <div class="gf-form-row"><label>Off-screen Life (what NPCs do while away)</label><select class="gf-input gf-w-ov" data-k="offscreenLife">${makeOpts(ov.offscreenLife || '')}</select></div>
                     <div class="gf-form-row"><label>Casting Director (who gets full NPC dossiers)</label><select class="gf-input gf-w-ov" data-k="castingDirector">${makeOpts(ov.castingDirector || '')}</select></div>
                     <div class="gf-form-row"><label>Story Planner (writes story plans)</label><select class="gf-input gf-w-ov" data-k="planner">${makeOpts(ov.planner || '')}</select></div>

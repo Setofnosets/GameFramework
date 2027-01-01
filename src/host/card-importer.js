@@ -35,6 +35,7 @@ import { whoIs } from '../core/entities/names.js';
 import { createNpcRecord } from '../modules/npcs.js';
 import { aiSectionSpecForConfig } from '../core/entities/card-sections.js';
 import { gatherStoryContext } from './story-context.js';
+import { applyPortraitLook, portraitOptions } from './portrait-look.js';
 
 /** Card sections the importer AI should fill (visible ones, in the user's order). */
 function sectionSpecFor(runtime) {
@@ -131,6 +132,26 @@ export async function parseCardAsIs(runtime, rawCard, { useAi = true, signal = n
         if (err?.name === 'AbortError') throw err;
         return { draft: mergeCardDraft(heuristic, null), heuristic, aiUsed: false, aiError: String(err?.message || err) };
     }
+}
+
+/** Full-size picture of a card: the file it was loaded from, or SillyTavern's own copy. */
+export function cardPortraitSrc(rawCard, { fromFile = false, filePortrait = '' } = {}) {
+    // A card file can name an avatar that belongs to someone else here, so only its own picture counts.
+    if (fromFile) return filePortrait;
+    const { avatar } = normalizeStCard(rawCard || {});
+    return avatar ? `/characters/${encodeURIComponent(avatar)}` : '';
+}
+
+/** Blends the card's picture into a draft's appearance. Returns { draft, portraitLook }. */
+export async function applyPortraitToDraft(runtime, draft, { src = '', rawCard = null, signal = null } = {}) {
+    const r = await applyPortraitLook(draft, {
+        ...portraitOptions(runtime.getConfig?.(), true, cardParserProfile(runtime)),
+        src,
+        sourceText: rawCard ? resolveCardMacros(normalizeStCard(rawCard).description, draft.name, userLabel()) : '',
+        signal,
+        log: (label, messages) => runtime.clerk?.logPrompt?.(label, messages),
+    });
+    return { draft: r.fields, portraitLook: r.portraitLook };
 }
 
 /**

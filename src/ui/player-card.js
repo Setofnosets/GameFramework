@@ -9,12 +9,13 @@ import { unitPools, blockFlags, normalizeResourceDef, DEFAULT_VITALS } from '../
 import { resolveSectionLayout } from '../core/entities/card-sections.js';
 import { sectionKvHtml, sectionInputsHtml, readSectionInputs, mergeSectionInputs, addCardSectionFormHtml, readAddCardSectionForm } from './card-sections-ui.js';
 import { normalizeRichEntry } from '../modules/rpg-sheet.js';
-import { thumbUrl, portraitHtml } from './portrait-thumb.js';
+import { thumbUrl, portraitHtml, portraitToggleHtml } from './portrait-thumb.js';
+import { portraitOptions, portraitLookNote } from '../host/portrait-look.js';
 import { tipAttr } from './tooltip.js';
 import { openSaveToLibraryDialog } from './character-library-modal.js';
 import { extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
 import { getContext, listCharacterCards, listSillyTavernPersonas } from '../host/st.js';
-import { listLibraryCharacters } from '../host/character-library.js';
+import { listLibraryCharacters, blobToDataUrl } from '../host/character-library.js';
 import { gatherStoryContext } from '../host/story-context.js';
 import { generateNarrativeCard, applyNarrativeFields, readCardFile } from '../host/narrative-card-generator.js';
 
@@ -122,6 +123,7 @@ function generatePanelHtml(gen, items) {
                     <span class="gf-muted-sm">${gen.fileCard ? esc(gen.fileCard.name || gen.fileCard.data?.name || 'Card loaded') : 'No file chosen.'}</span>
                 </div>` : ''}
             ${hasSource ? `<label class="gf-toggle-row" title="Off: a free local parse that copies the text as it is. Long text stays on the card but is cut short in the prompt."><input id="pce-gen-ai" type="checkbox" ${gen.useAi ? 'checked' : ''} ${dis} /><span>Use AI to sort and shorten it to card length</span></label>` : ''}
+            ${hasSource && !(gen.type === 'file' && gen.fileCard && !gen.filePortrait) ? portraitToggleHtml({ id: 'pce-gen-portrait', checked: gen.usePortrait, disabled: gen.busy }) : ''}
             ${hasSource && aiOn ? `<label class="gf-toggle-row"><input id="pce-gen-fit" type="checkbox" ${gen.fitStory ? 'checked' : ''} ${dis} /><span>Fit the character into the current story</span></label>` : ''}
             ${aiOn ? `
                 <div class="gf-form-row">
@@ -164,7 +166,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
     backdrop.className = 'gf-modal-backdrop';
 
     const gen = {
-        open: generate, type: 'none', pick: '', search: '', fileCard: null, concept: '',
+        open: generate, type: 'none', pick: '', search: '', fileCard: null, filePortrait: '', usePortrait: false, concept: '',
         useAi: true, fitStory: false, keepFilled: true, busy: false, status: '', undo: null,
     };
     let personas = [];
@@ -187,7 +189,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
         if (gen.busy) return;
         sync();
         let source = null;
-        if (gen.type === 'file') source = gen.fileCard ? { type: 'st_card', data: gen.fileCard } : null;
+        if (gen.type === 'file') source = gen.fileCard ? { type: 'st_card', data: gen.fileCard, portraitSrc: gen.filePortrait } : null;
         else if (gen.type !== 'none') {
             const item = genItems().find(i => i.id === gen.pick);
             source = item ? { type: gen.type, data: item.data } : null;
@@ -217,6 +219,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
                 fitStory: gen.fitStory,
                 keepFilled: gen.keepFilled,
                 storyContext: gatherStoryContext(runtime, { exclude: unit.name, detailed: true, maxChars: 9000 }),
+                portrait: portraitOptions(config, gen.usePortrait && Boolean(source) && (gen.type !== 'file' || Boolean(gen.filePortrait)), config.workers?.overrides?.wizards),
                 signal: abort.signal,
             });
         } catch (err) {
@@ -231,6 +234,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
             gen.status = res.error
                 ? `The AI did not answer (${res.error}), so the text was copied from the character as it is. Review it below.`
                 : 'Done. Review it below, then press Save Card.';
+            gen.status += portraitLookNote(res.portraitLook);
         } else {
             gen.status = res.error || 'Nothing was generated.';
         }
@@ -241,7 +245,7 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
         gen.open = backdrop.querySelector('.pce-gen')?.open ?? gen.open;
         for (const [k, id, prop] of [
             ['type', '#pce-gen-type', 'value'], ['search', '#pce-gen-search', 'value'], ['concept', '#pce-gen-concept', 'value'],
-            ['useAi', '#pce-gen-ai', 'checked'], ['fitStory', '#pce-gen-fit', 'checked'], ['keepFilled', '#pce-gen-keep', 'checked'],
+            ['useAi', '#pce-gen-ai', 'checked'], ['fitStory', '#pce-gen-fit', 'checked'], ['usePortrait', '#pce-gen-portrait', 'checked'], ['keepFilled', '#pce-gen-keep', 'checked'],
         ]) {
             const el = backdrop.querySelector(id);
             if (el) gen[k] = el[prop];
@@ -305,7 +309,9 @@ export function openPlayerCardEditor(runtime, key = 'pc', { generate = false } =
             const file = e.target.files?.[0];
             if (!file) return;
             try {
+                gen.filePortrait = '';
                 gen.fileCard = await readCardFile(file);
+                if (/\.png$/i.test(file.name) || file.type === 'image/png') gen.filePortrait = await blobToDataUrl(file);
                 gen.status = `Loaded "${file.name}".`;
             } catch (err) {
                 gen.fileCard = null;

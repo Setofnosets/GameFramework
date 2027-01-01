@@ -199,6 +199,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
                 combatAi: '',
                 wizards: '',
                 cardParser: '',
+                portraitReader: '',
                 castingDirector: '',
                 offscreenLife: '',
                 planner: '',
