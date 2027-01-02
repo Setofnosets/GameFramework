@@ -253,7 +253,11 @@ export function composePromptZones({
     if (enabled.npcs && modules.npcs?.projectForPrompt && state.npcs) {
         const p = modules.npcs.projectForPrompt(state.npcs, projCtx);
         if (p?.fullText) {
-            dynamicCandidates.push({ id: 'npcs', label: 'Relevant NPCs', priority: 8, ...p });
+            const { colorText, ...npcPart } = p;
+            dynamicCandidates.push({ id: 'npcs', label: 'Relevant NPCs', priority: 8, ...npcPart });
+            if (colorText && planAllowed) {
+                dynamicCandidates.push({ id: 'dialogue_colors', label: 'Dialogue Colors', priority: 9, required: true, fullText: colorText });
+            }
         }
     }
 
@@ -449,10 +453,10 @@ export function composePromptZones({
     }
 
     const infoBlocks = budgeted.included
-        .filter(x => !['npcs', 'cyoa', 'thinking_cap'].includes(x.id))
+        .filter(x => !['npcs', 'dialogue_colors', 'cyoa', 'thinking_cap'].includes(x.id))
         .map(x => x.activeText);
     const otherDynamic = budgeted.included
-        .filter(x => ['npcs', 'cyoa', 'thinking_cap'].includes(x.id))
+        .filter(x => ['npcs', 'dialogue_colors', 'cyoa', 'thinking_cap'].includes(x.id))
         .map(x => x.activeText);
 
     const dynamicSections = [];

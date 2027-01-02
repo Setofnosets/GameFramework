@@ -5,6 +5,7 @@
  *   run right after manual swaps and after every Clerk turn that triggered one.
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import { getContext, sendLlmRequest, name1 } from './st.js';
 import {
     buildFormFitMessages,
@@ -41,7 +42,7 @@ function recentTranscript(turns = 8) {
     const chat = getContext()?.chat || [];
     const user = String(name1 || '').trim() || 'User';
     return chat.slice(-turns)
-        .map(m => `${m.is_user ? user : (m.name || 'Narrator')}: ${String(m.mes || '').replace(/<think>[\s\S]*?<\/think>/gi, '').slice(0, 1500)}`)
+        .map(m => `${m.is_user ? user : (m.name || 'Narrator')}: ${stripDialogueColors(m.mes || '').replace(/<think>[\s\S]*?<\/think>/gi, '').slice(0, 1500)}`)
         .join('\n\n');
 }
 

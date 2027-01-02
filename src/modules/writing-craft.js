@@ -4,6 +4,8 @@
  * Pure JS — zero DOM/SillyTavern dependencies.
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
+
 export const STORY_CONFIG_FIELDS = [
     { id: 'pov', label: 'POV', placeholder: 'e.g. third-person limited, first-person' },
     { id: 'pace', label: 'Pace', placeholder: 'e.g. slow burn, steady, brisk' },
@@ -291,7 +293,7 @@ export function scanChatSlop(messages, topN = 10) {
     const counts = new Map();
     const texts = (messages || [])
         .filter(m => m && !m.is_user && typeof m.mes === 'string')
-        .map(m => m.mes.toLowerCase().replace(/[^a-z'\s]/g, ' '));
+        .map(m => stripDialogueColors(m.mes).toLowerCase().replace(/[^a-z'\s]/g, ' '));
 
     for (const t of texts) {
         const words = t.split(/\s+/).filter(Boolean);

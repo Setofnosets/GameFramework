@@ -27,10 +27,12 @@ import {
     openBondsEditor,
     openNotebookEditor,
     openNpcBankEditor,
+    colorDotHtml,
     openCustomTrackerEditor,
 } from './tracker-editors.js';
 import { openCharacterCreatorModal } from './character-creator-modal.js';
 import { openCharacterLibraryModal, openSaveToLibraryDialog } from './character-library-modal.js';
+import { dialogueColorsOn, resolveDialogueColors } from '../core/entities/dialogue-color.js';
 import { extractIdentityFromNpc, extractCharacterFromSheetUnit } from '../core/entities/character-library.js';
 import { updateScopedConfig } from '../host/storage.js';
 import { tipAttr } from './tooltip.js';
@@ -394,12 +396,13 @@ export function createHudController(runtime, { onOpenSettings, onToggleCompanion
                 container.appendChild(empty);
                 return container;
             }
+            const colors = dialogueColorsOn(cfg) ? resolveDialogueColors(state.records) : {};
             for (const [key, rec] of records) {
                 const card = document.createElement('div');
                 card.className = 'gf-card';
                 const vitals = [rec.age, rec.gender, rec.sex && rec.sex !== rec.gender ? rec.sex : '', rec.orientation].filter(Boolean).join(' · ');
                 card.innerHTML = `
-                    <div class="gf-card-title">${esc(rec.name)} ${vitals ? `<span class="gf-badge">${esc(vitals)}</span>` : ''}</div>
+                    <div class="gf-card-title"><span>${colorDotHtml(colors[key])}${esc(rec.name)}</span> ${vitals ? `<span class="gf-badge">${esc(vitals)}</span>` : ''}</div>
                     ${rec.role ? `<div class="gf-kv"><span>Role</span><span>${esc(rec.role)}</span></div>` : ''}
                     ${rec.whereToFind ? `<div class="gf-kv"><span>Haunt</span><span>${esc(rec.whereToFind)}</span></div>` : ''}
                     ${rec.appearance ? `<div class="gf-muted-sm">${esc(rec.appearance)}</div>` : ''}

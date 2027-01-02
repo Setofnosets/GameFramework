@@ -21,6 +21,7 @@ import { openCardImportModal } from './card-import-modal.js';
 import { npcFormsPanelHtml, bindNpcFormsPanel } from './npc-forms-panel.js';
 import { injectionSwitchHtml, contextPreviewHtml, bindNpcCastingControls, INJECTION_BADGE } from './npc-casting-panel.js';
 import { normalizeInjection } from '../core/entities/npc-casting.js';
+import { NO_DIALOGUE_COLOR, dialogueColorsOn, normalizeDialogueColor, resolveDialogueColors } from '../core/entities/dialogue-color.js';
 import { npcLifePanelHtml, bindNpcLifePanel } from './npc-life-panel.js';
 import { extractCardFromPng, looksLikeStCard } from '../core/entities/card-import.js';
 import { importLibraryPackagesFromText } from '../host/character-library.js';
@@ -346,6 +347,51 @@ export function openNotebookEditor(runtime) {
 // Remembers whether the "Ignored names" section was open, since the editor re-renders after each change.
 let npcIgnoreOpen = false;
 
+/** Small swatch in front of an NPC's name; nothing for an NPC who is never colored. */
+export function colorDotHtml(color) {
+    return color && color !== NO_DIALOGUE_COLOR ? `<span class="gf-color-dot" style="background:${esc(color)}" title="Dialogue color ${esc(color)}"></span> ` : '';
+}
+
+function dialogueColorHtml(color, colorsOn) {
+    const on = color !== NO_DIALOGUE_COLOR;
+    const hex = on ? color : '';
+    return `
+        <div class="gf-npc-color" style="grid-column:span 2;">
+            <label class="gf-toggle-row"><input id="gf-npc-color-on" type="checkbox" ${on ? 'checked' : ''}> <span>Write their dialogue in color</span></label>
+            <div class="gf-form-inline">
+                <input id="gf-npc-color-pick" type="color" value="${esc(hex || '#ffffff')}" aria-label="Pick a dialogue color">
+                <input id="gf-npc-color-hex" class="gf-input" value="${esc(hex)}" maxlength="7" placeholder="Automatic" aria-label="Dialogue color as a hex code">
+                <span id="gf-npc-color-sample" style="color:${esc(hex || 'inherit')}">"This is how I sound."</span>
+            </div>
+            <div class="gf-muted-sm">${colorsOn ? 'Leave the code empty to get a free color automatically.' : 'Dialogue colors are off in Settings, under NPC Registry.'}</div>
+        </div>`;
+}
+
+/** Keeps picker, hex code and sample in step. */
+function bindDialogueColor(root) {
+    const pick = root.querySelector('#gf-npc-color-pick');
+    const hex = root.querySelector('#gf-npc-color-hex');
+    const sample = root.querySelector('#gf-npc-color-sample');
+    const on = root.querySelector('#gf-npc-color-on');
+    if (!pick || !hex) return;
+    const show = () => {
+        const c = normalizeDialogueColor(hex.value);
+        const valid = c && c !== NO_DIALOGUE_COLOR;
+        if (valid) pick.value = c;
+        sample.style.color = on.checked && valid ? c : '';
+    };
+    pick.addEventListener('input', () => { hex.value = pick.value; on.checked = true; show(); });
+    hex.addEventListener('input', () => { if (hex.value.trim()) on.checked = true; show(); });
+    on.addEventListener('change', show);
+}
+
+/** The edited color: '#rrggbb', 'none', '' for automatic, or null when the code is not a color. */
+function readDialogueColor(root) {
+    if (!root.querySelector('#gf-npc-color-on')?.checked) return NO_DIALOGUE_COLOR;
+    const raw = root.querySelector('#gf-npc-color-hex')?.value.trim() || '';
+    return raw ? normalizeDialogueColor(raw) || null : '';
+}
+
 export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     const state = runtime.store.getState('npcs') || { records: {}, ignoredNames: [] };
     const entries = Object.entries(state.records || {});
@@ -353,9 +399,13 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
     const rec = selectedKey ? state.records[selectedKey] : null;
     const layout = rec ? npcCardLayout(runtime.getConfig(), rec) : [];
 
+    const colorsOn = dialogueColorsOn(runtime.getConfig());
+    const colors = resolveDialogueColors(state.records);
+    const color = colors[selectedKey] || '';
+
     const listHtml = entries.map(([k, r]) => `
         <button type="button" class="gf-btn gf-npc-select" data-key="${esc(k)}" style="width:100%;text-align:left;margin-bottom:4px;${k === selectedKey ? 'font-weight:bold;outline:1px solid currentColor;' : ''}">
-            ${INJECTION_BADGE[normalizeInjection(r.injection)] ? `<span title="${esc(normalizeInjection(r.injection))}">${INJECTION_BADGE[normalizeInjection(r.injection)]}</span> ` : ''}${r.life?.enabled ? '<span title="Lives off-screen"><i class="fa-solid fa-moon" aria-hidden="true"></i></span> ' : ''}${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
+            ${INJECTION_BADGE[normalizeInjection(r.injection)] ? `<span title="${esc(normalizeInjection(r.injection))}">${INJECTION_BADGE[normalizeInjection(r.injection)]}</span> ` : ''}${r.life?.enabled ? '<span title="Lives off-screen"><i class="fa-solid fa-moon" aria-hidden="true"></i></span> ' : ''}${colorsOn ? colorDotHtml(colors[k]) : ''}${esc(r.name || k)} ${r.role ? `<span class="gf-muted">— ${esc(r.role)}</span>` : ''}
         </button>
     `).join('');
 
@@ -381,6 +431,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
  
             ${addCardSectionFormHtml('gf-npc-cs')}
             <label style="grid-column:span 2;">Portrait URL<input id="gf-npc-portrait" class="gf-input" value="${esc(rec.portrait || '')}"></label>
+            ${dialogueColorHtml(color, colorsOn)}
             <label style="grid-column:span 2;display:flex;align-items:center;gap:6px;">
                 <input id="gf-npc-imageonly" type="checkbox" ${rec.imageOnly ? 'checked' : ''}> Image-Only (withhold from prose injection)
             </label>
@@ -489,6 +540,12 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
 
     backdrop.querySelector('#gf-npc-save')?.addEventListener('click', () => {
         if (!selectedKey) return;
+        const newColor = readDialogueColor(backdrop);
+        if (newColor === null) {
+            window.toastr?.error?.('The dialogue color is not a hex code like #4fc3f7.', 'GameFramework');
+            backdrop.querySelector('#gf-npc-color-hex')?.focus();
+            return;
+        }
         const updates = [];
         backdrop.querySelectorAll('.gf-npc-field').forEach(el => {
             const field = el.dataset.field;
@@ -505,6 +562,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         }
         updates.push({ key: selectedKey, field: 'portrait', op: '~', value: backdrop.querySelector('#gf-npc-portrait')?.value || '' });
         updates.push({ key: selectedKey, field: 'imageOnly', op: '~', value: Boolean(backdrop.querySelector('#gf-npc-imageonly')?.checked) });
+        if (newColor !== color) updates.push({ key: selectedKey, field: 'dialogueColor', op: '~', value: newColor });
         recordUserEdit(runtime, 'npcs', { update: updates }, `Edited NPC ${rec?.name || selectedKey}`);
         openNpcBankEditor(runtime, { focusKey: selectedKey });
     });
@@ -553,6 +611,7 @@ export function openNpcBankEditor(runtime, { focusKey, ctxOpen = false } = {}) {
         });
     });
 
+    bindDialogueColor(backdrop);
     const reopen = (key) => openNpcBankEditor(runtime, { focusKey: key || selectedKey });
     if (rec) bindNpcFormsPanel(backdrop, runtime, selectedKey, rec, reopen);
     if (rec) bindNpcLifePanel(backdrop, runtime, selectedKey, rec, reopen, (delta, summary) => recordUserEdit(runtime, 'npcs', delta, summary));

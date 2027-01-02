@@ -7,6 +7,7 @@
  * - Persists Working Memory and AI Summary Cache in `chatMetadata.gf_lore_state`.
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import {
     getContext,
     loadWorldInfo,
@@ -454,7 +455,7 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
 
         // Match ST keywords across recent + user text
         const recentProse = [
-            ...(Array.isArray(recentMessages) ? recentMessages.map(m => (typeof m === 'string' ? m : String(m?.mes ?? m?.content ?? ''))) : []),
+            ...(Array.isArray(recentMessages) ? recentMessages.map(m => stripDialogueColors(typeof m === 'string' ? m : (m?.mes ?? m?.content ?? ''))) : []),
             String(userText || ''),
         ].join('\n');
         const keywordHits = [];
@@ -509,7 +510,7 @@ export function createLorebookAgentController({ getConfig, onUpdated }) {
         // Build state-grounded query channels (Proposal A)
         const channels = cfg.useStateChannels
             ? extractStateQueryChannels(state, recentMessages, userText)
-            : { high: userText ? [userText] : [], medium: [], base: recentMessages.slice(-4).map(m => (typeof m === 'string' ? m : String(m?.mes ?? m?.content ?? ''))) };
+            : { high: userText ? [userText] : [], medium: [], base: recentMessages.slice(-4).map(m => stripDialogueColors(typeof m === 'string' ? m : (m?.mes ?? m?.content ?? ''))) };
 
         // Optional Stage-1/Stage-2 Taxonomy candidate scoping (Proposal B)
         let candidateFilterSet = null;

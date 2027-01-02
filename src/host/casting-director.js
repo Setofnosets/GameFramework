@@ -5,6 +5,7 @@
  * NPCs never need it — they are always injected.
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import { getContext, sendLlmRequest, name1 } from './st.js';
 import { createChatCommitGuard, chatCommitResult } from './pass-affinity.js';
 import {
@@ -76,7 +77,7 @@ export function createCastingDirector({ store, getConfig, onUpdated }) {
         if (!chatId) return { ok: false, skipped: 'no chat' };
         const canCommit = createChatCommitGuard(chatId, () => getContext()?.chatId);
         const chat = getContext()?.chat || [];
-        const recentText = chat.slice(-8).map(m => `${m?.name || (m?.is_user ? 'User' : 'Narrator')}: ${String(m?.mes || '')}`).join('\n');
+        const recentText = chat.slice(-8).map(m => `${m?.name || (m?.is_user ? 'User' : 'Narrator')}: ${stripDialogueColors(m?.mes || '')}`).join('\n');
 
         const messages = buildCastingMessages({
             candidates: snap.candidates,

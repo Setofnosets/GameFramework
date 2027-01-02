@@ -41,6 +41,14 @@ import {
 } from '../core/entities/card-sections.js';
 import { planNpcInjection, normalizeInjection, stubLine, isNpcPresent } from '../core/entities/npc-casting.js';
 import { normalizeLife, applyLifeUpdate, formatLifeLines, lifeStubSuffix } from '../core/entities/npc-life.js';
+import {
+    buildDialogueColorDirective,
+    dialogueColorsOn,
+    dropTakenColor,
+    fillDialogueColors,
+    normalizeDialogueColor,
+    resolveDialogueColors,
+} from '../core/entities/dialogue-color.js';
 
 export const NPC_DEFAULT_FIELDS = [
     { id: 'name', label: 'Name', type: 'text', system: 'name', fixed: true, persistent: true, updatable: false },
@@ -232,6 +240,7 @@ export function createNpcRecord(data = {}, seq = 0) {
         hook: String(data.hook || ''),
         injection: normalizeInjection(data.injection),
         portrait: data.portrait || '',
+        dialogueColor: normalizeDialogueColor(data.dialogueColor),
         imageOnly: Boolean(data.imageOnly),
         ...normalizeCardSectionsData(data),
         lastSeenSeq: seq,
@@ -346,6 +355,7 @@ export function exportPortableNpcs(records = {}) {
             current: deepClone(r.current || []),
             ...(r.life ? { life: deepClone(r.life) } : {}),
             portrait: sanitizePortraitUrl(r.portrait),
+            dialogueColor: normalizeDialogueColor(r.dialogueColor),
             imageOnly: Boolean(r.imageOnly),
             sections: deepClone(r.sections || {}),
             customSections: deepClone(r.customSections || []),
@@ -374,11 +384,13 @@ export function importPortableNpcs(json, { mode = 'merge', existing = {} } = {})
         const clean = { ...item, name, portrait: sanitizePortraitUrl(item.portrait) };
         const existingKey = whoIs(records, name);
         if (existingKey && mode === 'merge') {
-            records[existingKey] = { ...records[existingKey], ...createNpcRecord(clean, records[existingKey].lastSeenSeq || 0), history: records[existingKey].history || [] };
+            const before = records[existingKey];
+            const fresh = createNpcRecord(clean, before.lastSeenSeq || 0);
+            records[existingKey] = { ...before, ...fresh, dialogueColor: fresh.dialogueColor || before.dialogueColor || '', history: before.history || [] };
         } else {
             let key = slugKey(name);
             while (records[key]) key += '_2';
-            records[key] = createNpcRecord(clean, 0);
+            records[key] = dropTakenColor(createNpcRecord(clean, 0), records);
         }
         count++;
     }
@@ -569,6 +581,9 @@ export const npcsModule = {
 
         const seq = ctx.seq || 0;
         const isUser = ctx.source === 'user';
+        const colorsOn = dialogueColorsOn(ctx.config);
+        // Before anything changes, so nobody's color moves because somebody else got one.
+        if (colorsOn) fillDialogueColors(state.records);
 
         // Temporary current-state entries expire by turn count.
         if (seq) {
@@ -655,7 +670,8 @@ export const npcsModule = {
                 }
                 let key = slugKey(name);
                 while (state.records[key]) key += '_2';
-                state.records[key] = createNpcRecord(liftSectionKeys(item, npcCardLayout(ctx.config, item)), seq);
+                state.records[key] = dropTakenColor(createNpcRecord(liftSectionKeys(item, npcCardLayout(ctx.config, item)), seq), state.records);
+                if (colorsOn) fillDialogueColors(state.records);
                 applied.push(`+NPC ${name}`);
             }
         }
@@ -667,6 +683,7 @@ export const npcsModule = {
                 const name = String(item?.name || '').trim();
                 if (!name || state.ignoredNames.some(x => x.toLowerCase() === name.toLowerCase())) continue;
                 const fresh = createNpcRecord(liftSectionKeys(item, npcCardLayout(ctx.config, item)), seq);
+                dropTakenColor(fresh, state.records);
                 const key = whoIs(state.records, name);
                 if (!key) {
                     let newKey = slugKey(name);
@@ -741,6 +758,19 @@ export const npcsModule = {
                     rec.lastSeenSeq = seq;
                     rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: 'imageOnly', op: '~', value: rec.imageOnly, before, at: Date.now() });
                     applied.push(`${rec.name}.imageOnly (~)`);
+                    continue;
+                }
+
+                if (fieldName === 'dialogueColor') {
+                    if (!isUser) {
+                        notes.push(`Refused non-updatable field "${fieldName}" on ${rec.name}`);
+                        continue;
+                    }
+                    const before = rec.dialogueColor || '';
+                    rec.dialogueColor = normalizeDialogueColor(u.value);
+                    rec.lastSeenSeq = seq;
+                    rec.history.push({ id: `nh_${Date.now()}_${rec.history.length}`, seq, field: 'dialogueColor', op: '~', value: rec.dialogueColor, before, at: Date.now() });
+                    applied.push(`${rec.name}.dialogueColor (~)`);
                     continue;
                 }
 
@@ -874,6 +904,8 @@ export const npcsModule = {
             applied.push(`Deleted NPC ${name}`);
         }
 
+        if (colorsOn) fillDialogueColors(state.records);
+
         return { state, applied, notes };
     },
 
@@ -891,6 +923,7 @@ export const npcsModule = {
         });
         if (!picked.length && !stubs.length) return null;
         const presentLower = new Set((ctx.presentNames || []).map(n => String(n).toLowerCase()));
+        const colors = dialogueColorsOn(ctx.config) ? resolveDialogueColors(state.records) : {};
 
         const fmtFull = ({ rec }) => {
             const shown = new Set(npcCardLayout(ctx.config, rec).map(e => e.id));
@@ -938,6 +971,8 @@ export const npcsModule = {
         return {
             fullText: block(fmtFull).trim(),
             compactText: block(fmtCompact).trim(),
+            // Stubs too: any of them may walk in and speak in this very reply.
+            colorText: buildDialogueColorDirective([...picked, ...stubs].map(({ key, rec }) => ({ name: rec.name, color: colors[key] }))),
             plan: { full: picked.map(p => ({ key: p.key, name: p.rec.name, why: p.why })), stubs: stubs.map(s => s.key) },
         };
     },

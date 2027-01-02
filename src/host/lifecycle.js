@@ -44,6 +44,7 @@ import { worldModule } from '../modules/world.js';
 import { notebookModule } from '../modules/notebook.js';
 import { bondsModule } from '../modules/bonds.js';
 import { npcsModule } from '../modules/npcs.js';
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import { customTrackersModule } from '../modules/custom-trackers.js';
 import { chatterModule } from '../modules/chatter.js';
 import { narratedCombatModule } from '../modules/narrated-combat.js';
@@ -405,7 +406,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
 
     function getRecentText(limit = 4) {
         const chat = getContext()?.chat || [];
-        return chat.slice(-limit).map(m => String(m?.mes || '')).join('\n');
+        return chat.slice(-limit).map(m => stripDialogueColors(m?.mes || '')).join('\n');
     }
 
     function getUserName() {
@@ -1325,7 +1326,7 @@ export function createGameFrameworkRuntime({ uiCallbacks = {} } = {}) {
                 reason: 'message_received',
             });
         } else if (canAutoRun && config.decisions?.enabled) {
-            checks = handlePostTurnDecisions({ latestAssistantText: String(msg.mes || ''), msgIndex: idx });
+            checks = handlePostTurnDecisions({ latestAssistantText: stripDialogueColors(msg.mes || ''), msgIndex: idx });
         }
         if (canAutoRun) {
             const swipe = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;

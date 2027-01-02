@@ -4,6 +4,7 @@
  * Zero DOM / SillyTavern dependencies.
  */
 
+import { normalizeDialogueColor } from './dialogue-color.js';
 import { deepClone } from '../store/json-patch.js';
 import { getRuleset } from '../rulesets/rulesets.js';
 import { normalizeCardSectionsData } from './card-sections.js';
@@ -110,6 +111,7 @@ export function createLibraryCharacterRecord(input = {}) {
         secrets: Array.isArray(input.secrets) ? input.secrets.map(String).filter(Boolean) : [],
         canonLock: Array.isArray(input.canonLock) ? input.canonLock.map(String).filter(Boolean) : [],
         portrait: sanitizePortraitRef(input.portrait || input.portraitPath || ''),
+        dialogueColor: normalizeDialogueColor(input.dialogueColor),
         tags: Array.isArray(input.tags) ? [...new Set(input.tags.map(t => String(t).trim()).filter(Boolean))] : [],
         notes: String(input.notes || '').trim(),
         exampleLines: Array.isArray(input.exampleLines) ? input.exampleLines.map(String).filter(Boolean).slice(0, 5) : [],
@@ -153,6 +155,7 @@ export function extractIdentityFromNpc(npcRecord = {}) {
         notes: npcRecord.notes || '',
         exampleLines: npcRecord.exampleLines || [],
         portrait: npcRecord.portrait,
+        dialogueColor: npcRecord.dialogueColor,
         sections: npcRecord.sections,
         customSections: npcRecord.customSections,
         buildSnapshot: null,
@@ -243,6 +246,7 @@ export function libraryRecordToNpcRecord(libRec = {}) {
         exampleLines: Array.isArray(libRec.exampleLines) ? [...libRec.exampleLines] : [],
         sourceCard: libRec.sourceCard ? { ...libRec.sourceCard, libraryId: libRec.id || '' } : null,
         portrait: sanitizePortraitRef(libRec.portrait),
+        dialogueColor: normalizeDialogueColor(libRec.dialogueColor),
         ...sectionData(libRec),
     };
 }
