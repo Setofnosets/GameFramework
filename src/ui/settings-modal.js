@@ -891,6 +891,7 @@ export function createSettingsModalController(runtime) {
                     <label>One-line stubs for other known NPCs (0 = none)</label>
                     <input id="gf-npc-stubs" type="number" class="gf-input" min="0" max="40" value="${cfg.npcs?.maxStubs ?? 10}" />
                 </div>
+                <label class="gf-toggle-row"><input id="gf-npc-colors" type="checkbox" ${cfg.npcs?.dialogueColors !== false ? 'checked' : ''}> <span>Write each saved NPC's dialogue in their own color (change the colors in the NPC Bank Editor)</span></label>
                 <div class="gf-section-label">Casting Director (AI picks who gets the free full slots)</div>
                 ${decCastActive ? `
                     <div class="gf-card" style="padding:8px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-color:var(--gf-accent);">
@@ -938,6 +939,7 @@ export function createSettingsModalController(runtime) {
             body.querySelector('#gf-npc-limit').addEventListener('change', e => mutate('npcs', t => { t.npcs.injectionLimit = Number(e.target.value) || 3; }));
             const castCfg = (t) => { t.npcs.casting = { enabled: false, everyTurns: 4, onSceneChange: true, ...(t.npcs.casting || {}) }; return t.npcs.casting; };
             body.querySelector('#gf-npc-stubs').addEventListener('change', e => mutate('npcs', t => { t.npcs.maxStubs = Math.max(0, Number(e.target.value) || 0); }));
+            body.querySelector('#gf-npc-colors').addEventListener('change', e => mutate('npcs', t => { t.npcs.dialogueColors = e.target.checked; }));
             body.querySelector('#gf-cast-on').addEventListener('change', e => mutate('npcs', t => { castCfg(t).enabled = e.target.checked; }));
             body.querySelector('#gf-cast-every').addEventListener('change', e => mutate('npcs', t => { castCfg(t).everyTurns = Math.max(0, Number(e.target.value) || 0); }));
             const lifeCfg = (t) => { t.npcs.life = { enabled: false, everyTurns: 10, everyHours: 12, batchSize: 4, ...(t.npcs.life || {}) }; return t.npcs.life; };

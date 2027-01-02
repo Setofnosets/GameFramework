@@ -3,6 +3,7 @@
  * Pure JS — zero DOM/SillyTavern dependencies.
  */
 
+import { stripDialogueColors } from '../entities/dialogue-color.js';
 import { estimateTokens } from '../prompt/budgeter.js';
 
 export const SELECTIVE_LOGIC = Object.freeze({
@@ -296,9 +297,9 @@ function pushUnique(arr, seen, value) {
 }
 
 function extractMessageText(msg) {
-    if (typeof msg === 'string') return msg.trim();
+    if (typeof msg === 'string') return stripDialogueColors(msg).trim();
     if (!msg || typeof msg !== 'object') return '';
-    return String(msg.mes ?? msg.content ?? msg.text ?? '').trim();
+    return stripDialogueColors(msg.mes ?? msg.content ?? msg.text ?? '').trim();
 }
 
 const INACTIVE_QUEST_STATUS_RE = /^(completed|complete|done|failed|abandoned|archived|closed|resolved)$/i;

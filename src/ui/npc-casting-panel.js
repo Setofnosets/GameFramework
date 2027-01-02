@@ -5,6 +5,7 @@
  * - "Recast now" to run the casting director on demand
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import { getContext } from '../host/st.js';
 import { npcsModule } from '../modules/npcs.js';
 import { normalizeInjection } from '../core/entities/npc-casting.js';
@@ -41,7 +42,7 @@ function previewPlan(runtime) {
     const cfg = runtime.getConfig();
     const npcs = runtime.store.getState('npcs') || { records: {} };
     const presentNames = presentNamesFrom(runtime.store.getState('world'));
-    const recentText = (getContext()?.chat || []).slice(-4).map(m => String(m?.mes || '')).join('\n');
+    const recentText = (getContext()?.chat || []).slice(-4).map(m => stripDialogueColors(m?.mes || '')).join('\n');
     const p = npcsModule.projectForPrompt(npcs, { config: cfg, recentText, presentNames });
     return { plan: p?.plan || { full: [], stubs: [] }, npcs, cfg, presentNames };
 }

@@ -980,3 +980,7 @@ body.gf-mobile .gf-rich-popover { max-width: calc(100vw - 20px); }
 .gf-plan .gf-chips { margin: 8px 0 0; }
 .gf-plan-draft { margin-top: 6px; }
 .gf-plan-status { margin: 8px 0 6px; }
+.gf-color-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--gf-border); vertical-align: baseline; }
+.gf-npc-color .gf-form-inline { align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
+.gf-npc-color input[type="color"] { width: 40px; height: 30px; padding: 2px; border: 1px solid var(--gf-border); border-radius: var(--gf-radius-sm); background: none; cursor: pointer; }
+.gf-npc-color #gf-npc-color-hex { width: 110px; flex: 0 0 auto; }

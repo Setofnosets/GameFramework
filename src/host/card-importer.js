@@ -298,7 +298,9 @@ export function commitNpcToChat(runtime, npcInput, { overwrite = false } = {}) {
             const own = normalizeForm({ ...npcInput, id: libId, label: npcInput.name, libraryId: libId });
             rec.forms = prev.forms.map(f => (f.id === libId ? own : f));
         } else {
-            rec = { ...createNpcRecord(npcInput, prev.lastSeenSeq || 0), history: prev.history || [] };
+            const fresh = createNpcRecord(npcInput, prev.lastSeenSeq || 0);
+            // The color they already speak in here stays.
+            rec = { ...fresh, dialogueColor: prev.dialogueColor || fresh.dialogueColor, history: prev.history || [] };
             if (!npcInput.forms && prev.forms.length > 1) {
                 // Single-card re-import of the active form: keep the other forms and links.
                 rec.forms = prev.forms.map(f => (f.id === prev.activeFormId ? normalizeForm({ ...npcInput, id: f.id, label: npcInput.name, libraryId: f.libraryId }) : f));

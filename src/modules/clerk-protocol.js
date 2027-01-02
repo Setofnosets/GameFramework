@@ -5,6 +5,7 @@
  * Pure JS — zero DOM/SillyTavern dependencies.
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import { resolveBondFields } from './bonds.js';
 import { resolveAllTrackers } from './custom-trackers.js';
 import { clerkNpcStateView } from '../core/entities/npc-forms.js';
@@ -323,7 +324,7 @@ export function buildClerkMessages({
 
     const transcript = recentMessages
         .slice(-4)
-        .map(m => `${m.is_user ? userName : (m.name || 'Narrator')}: ${String(m.mes || '').slice(0, 1200)}`)
+        .map(m => `${m.is_user ? userName : (m.name || 'Narrator')}: ${stripDialogueColors(m.mes || '').slice(0, 1200)}`)
         .join('\n\n');
 
     const userParts = [

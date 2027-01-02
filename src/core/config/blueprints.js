@@ -225,6 +225,7 @@ export function createDefaultConfig(blueprintId = 'lite_rp') {
         npcs: {
             injectionLimit: 3,
             maxStubs: 10,
+            dialogueColors: true, // each saved NPC's spoken lines in their own color
             cardSections: { custom: [], overrides: {}, order: [] },
             casting: {
                 enabled: false,

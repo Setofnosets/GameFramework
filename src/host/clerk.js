@@ -3,6 +3,7 @@
  * Uses serialized execution, AbortController cancellation, and epoch-based chat commit guards.
  */
 
+import { stripDialogueColors } from '../core/entities/dialogue-color.js';
 import {
     getContext,
     sendLlmRequest,
@@ -71,7 +72,7 @@ export function classifyWorkerError(err, rawText = '') {
 }
 
 function stripThinkBlocks(text) {
-    return String(text || '')
+    return stripDialogueColors(text || '')
         .replace(/<think>[\s\S]*?<\/think>/gi, '')
         .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
         .trim();
